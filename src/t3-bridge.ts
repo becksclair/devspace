@@ -2212,6 +2212,26 @@ function trimSchema(name: string, schema: Record<string, unknown>): Record<strin
       break;
     }
   }
+  if (name === "t3_thread_launch" || name === "t3_thread_configure") {
+    const selection = properties.modelSelection;
+    if (isRecord(selection) && isRecord(selection.properties) && isRecord(selection.properties.options) && selection.properties.options.type === "object") {
+      // T3 advertises a map but also accepts the array it returns from launch and configure.
+      selection.properties.options = {
+        anyOf: [
+          selection.properties.options,
+          {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { id: { type: "string" }, value: { type: ["string", "boolean"] } },
+              required: ["id", "value"],
+            },
+          },
+          { type: "null" },
+        ],
+      };
+    }
+  }
   let required = Array.isArray(trimmed.required)
     ? trimmed.required.filter((key): key is string => typeof key === "string" && key in properties)
     : [];
