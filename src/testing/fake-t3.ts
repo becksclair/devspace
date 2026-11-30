@@ -296,7 +296,7 @@ interface CallContext {
   signal: AbortSignal;
 }
 
-const SERVER_INFO = { name: "T3 Code", version: "0.1.14-nightly.20261128.5372" };
+const SERVER_INFO = { name: "T3 Code", version: "0.1.14-nightly.20261130.5479" };
 const FULL_ACCESS_SCOPES = ["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"];
 const SUPPORTED_SCOPES = ["orchestration:read", "orchestration:operate"];
 const TOKEN_TTL_SECONDS = 2_592_000;
@@ -539,7 +539,31 @@ function checkTree(schema: JsonSchema, value: unknown, path: string, nested: boo
  * (`t3_queue` documents `beforeRunId: null`).
  */
 function validateArguments(tool: SnapshotTool, args: JsonObject): string | undefined {
+  const selection = args.modelSelection;
+  // The raw T3 schema advertises a map but the launch and configure handlers also accept pairs.
+  if ((tool.name === "t3_thread_launch" || tool.name === "t3_thread_configure") && isRecord(selection) && Array.isArray(selection.options)) {
+    const invalid = selection.options.findIndex((entry) => !isModelOptionPair(entry));
+    if (invalid >= 0) return `Expected a model option pair\n  at ["modelSelection"]["options"][${invalid}]`;
+    return checkObject(tool.inputSchema, { ...args, modelSelection: { ...selection, options: undefined } }, "");
+  }
   return checkObject(tool.inputSchema, args, "");
+}
+
+function isModelOptionPair(entry: unknown): entry is { id: string; value: string | boolean } {
+  return isRecord(entry) && typeof entry.id === "string" && entry.id.trim().length > 0
+    && (typeof entry.value === "boolean" || (typeof entry.value === "string" && entry.value.trim().length > 0));
+}
+
+/** T3 returns model options as pairs and omits absent or cleared options. */
+function normalizedThreadOptions(options: unknown): JsonObject {
+  const entries = Array.isArray(options) ? options : isRecord(options)
+    ? Object.entries(options).map(([id, value]) => ({ id, value }))
+    : undefined;
+  if (!entries) return {};
+  return { options: entries.filter(isModelOptionPair).map(({ id, value }) => ({
+    id: id.trim(),
+    value: typeof value === "string" ? value.trim() : value,
+  })) };
 }
 
 function invalidParams(tool: string, problem: string): Error {
@@ -1813,7 +1837,7 @@ export class FakeT3 {
 
     this.touch(thread);
     if (title !== undefined) {
-      thread.title = title;
+      thread.title = title.split(/[\r\n\u2028\u2029]/).map((line) => line.trim()).find(Boolean) ?? title;
     } else {
       thread.titleRegeneration = { requestId: commandId, startedAt: thread.updatedAt };
       this.later(this.completionDelayMs, () => {
@@ -2125,13 +2149,15 @@ export class FakeT3 {
         ? `mcp:launch:${sha256Hex(`client:${context.clientId}:${clientRequestId}`)}`
         : `mcp:${randomUUID()}`;
     const message = optString(args.message);
+    const selection: JsonObject = isRecord(args.modelSelection) ? args.modelSelection : DEFAULT_MODEL_SELECTION;
+    const { options, ...model } = selection;
     const thread = this.createThread({
       threadId,
       projectId: project.id,
       title: String(args.title),
       createdBy: "agent",
       creationSource: "mcp",
-      modelSelection: isRecord(args.modelSelection) ? { ...args.modelSelection } : { ...DEFAULT_MODEL_SELECTION },
+      modelSelection: { ...model, ...normalizedThreadOptions(options) },
       runtimeMode: optString(args.runtimeMode) ?? "full-access",
       interactionMode: optString(args.interactionMode) ?? "default",
       worktreePath: scratch
@@ -2605,7 +2631,7 @@ export class FakeT3 {
     thread.modelSelection = {
       instanceId,
       model: String(selection.model),
-      ...(selection.options !== undefined ? { options: structuredClone(selection.options) } : {}),
+      ...normalizedThreadOptions(selection.options),
     };
     thread.providerInstanceId = String(instanceId);
     thread.model = String(selection.model);
@@ -2643,6 +2669,10 @@ export class FakeT3 {
       record("merge_back", target.threadId);
       this.touch(target);
       return { sequence: this.nextSequence(), targetThreadId: target.threadId };
+    }
+    const sourcePoint = isRecord(args.sourcePoint) ? args.sourcePoint.type : undefined;
+    if ((sourcePoint === undefined || sourcePoint === "latest_stable") && !source.runs.some((run) => run.status === "completed")) {
+      throw new ToolFailure("orchestration_error", "No stable source run was found for fork source latest_stable.");
     }
     // A fork copies the source's history and setup; it is idle until it gets a message.
     const fork = this.createThread({
@@ -3120,7 +3150,10 @@ export class FakeT3 {
   }
 
   private renderItem(thread: ThreadRecord, item: ItemRecord, offset: number, maxChars: number): JsonObject {
-    const end = offset + maxChars;
+    const splitsPair = (index: number) => /[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(item.text.slice(index - 1, index + 1));
+    const start = offset > 0 && splitsPair(offset) ? offset - 1 : offset;
+    const boundary = start + maxChars;
+    const end = splitsPair(boundary) ? (boundary - 1 > start ? boundary - 1 : boundary + 1) : boundary;
     const truncated = end < item.text.length;
     return {
       position: item.position,
@@ -3134,7 +3167,7 @@ export class FakeT3 {
       type: item.type,
       status: item.status,
       title: item.title,
-      text: item.text.slice(offset, end),
+      text: item.text.slice(start, end),
       textTruncated: truncated,
       nextTextOffset: truncated ? end : null,
       updatedAt: item.updatedAt,

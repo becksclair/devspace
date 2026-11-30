@@ -42,6 +42,7 @@ import {
   checkCatalog,
   checkDescriptionRewrites,
   checkEnvironmentRejected,
+  checkThreadModelOptions,
   FULL_ACCESS_SCOPES,
   NEVER_EXPOSED_T3_TOOLS,
   ok,
@@ -55,7 +56,10 @@ import { cleanupScenarioThreads, runScenarios, type ScenarioContext, type Scenar
 type Json = Record<string, unknown>;
 type Target = "local" | "deployed";
 
-const LIVE_MODEL = { instanceId: "claudeAgent", model: "claude-haiku-5-5" };
+const DEFAULT_LIVE_MODEL = { instanceId: "claudeAgent", model: "claude-haiku-5-5" };
+const liveProvider = process.env.DEVSPACE_T3_TEST_PROVIDER?.trim();
+const liveModel = process.env.DEVSPACE_T3_TEST_MODEL?.trim();
+const LIVE_MODEL = liveProvider && liveModel ? { instanceId: liveProvider, model: liveModel } : DEFAULT_LIVE_MODEL;
 const LIVE_PROJECT = "No project";
 const SCENARIO_TIMEOUT_MS = 5 * 60_000;
 const WAIT_SLICE_MS = 25_000;
@@ -645,7 +649,8 @@ async function sampleExpansionShapes(call: T3Call, title: string, modelSelection
   const threadIds = [threadId];
   let watchAttempted = false;
   try {
-    await waitDone(call, threadId, SCENARIO_TIMEOUT_MS);
+    const wait = await waitDone(call, threadId, SCENARIO_TIMEOUT_MS);
+    assert.equal(wait.status, "completed", "the source run must complete before checking the fork contract");
     const configuration = await ok(call, "t3_thread_configure", { threadId });
     const configured = await ok(call, "t3_thread_configure", { threadId, modelSelection });
     const fork = await ok(call, "t3_thread_transfer", { threadId, action: "fork", title: `${title} fork` });
@@ -717,7 +722,7 @@ async function expansionContract(realCall: T3Call, fakeCall: T3Call, stamp: stri
 
   const title = `DevSpace bridge check ${stamp} contract tools`;
   const real = await sampleExpansionShapes(realCall, title, LIVE_MODEL);
-  const fake = await sampleExpansionShapes(fakeCall, title, LIVE_MODEL);
+  const fake = await sampleExpansionShapes(fakeCall, title, DEFAULT_LIVE_MODEL);
   compareKeys("thread configuration", [real.configuration], [fake.configuration], ["threadId", "modelSelection", "runtimeMode", "interactionMode"]);
   compareKeys("model change", [real.configured], [fake.configured], ["sequence"]);
   compareKeys("fork result", [real.fork], [fake.fork], ["sequence", "targetThreadId"]);
@@ -839,7 +844,7 @@ async function contractAssertions(options: {
     const title = `DevSpace bridge check ${stamp} contract`;
     const real = await sampleShapes(realCall, title, stamp, LIVE_MODEL);
     contractThreadId = real.threadId;
-    const fake = await sampleShapes(fakeCall, title, stamp, LIVE_MODEL);
+    const fake = await sampleShapes(fakeCall, title, stamp, DEFAULT_LIVE_MODEL);
     compareKeys("launch result", [real.launch], [fake.launch], BRIDGE_READS.launchResult);
     compareKeys("wait result", [real.wait], [fake.wait], BRIDGE_READS.waitResult);
     compareKeys("thread list envelope", [real.listEnvelope], [fake.listEnvelope], BRIDGE_READS.listEnvelope);
@@ -912,7 +917,8 @@ async function phase2Contract(
     assert.deepEqual(((fields.type ?? {}) as Json).enum, ["interval", "fixed_time", "once", "webhook"], `schedule types in ${what}`);
   }
 
-  const model = LIVE_MODEL;
+  // This contract stores a model on a project but never starts a turn with it.
+  const model = DEFAULT_LIVE_MODEL;
   const samples: Partial<Record<"real" | "fake", { project: Json; updated: Json; task: Json; listing: Json; capabilities: Json }>> = {};
   for (const [side, call, root] of [
     ["real", realCall, join(workDir, `contract-${stamp}`)],
@@ -1242,6 +1248,10 @@ async function runLocal(stamp: string): Promise<void> {
 
     await check("B38: every tool refuses a call that names another machine, and no thread is started", async () => {
       await checkEnvironmentRejected(call);
+    });
+
+    await check("model options round-trip through DevSpace without starting a run", async () => {
+      await checkThreadModelOptions(call, `DevSpace bridge check ${stamp} model options`);
     });
 
     await check("B4: the bridge minted through the CLI pairing flow at full access", async () => {
@@ -1582,8 +1592,11 @@ async function runDeployedChecks(endpoint: string, accessToken: string, stamp: s
 let target: Target | undefined;
 try {
   target = parseTarget(process.argv.slice(2));
+  if (Boolean(liveProvider) !== Boolean(liveModel)) {
+    fail("Set both DEVSPACE_T3_TEST_PROVIDER and DEVSPACE_T3_TEST_MODEL to select a live test model.");
+  }
   const stamp = newStamp();
-  progress(`t3-live (${target}): starting; real T3 threads are titled "DevSpace bridge check ${stamp} …"`);
+  progress(`t3-live (${target}): starting with ${LIVE_MODEL.instanceId}/${LIVE_MODEL.model}; real T3 threads are titled "DevSpace bridge check ${stamp} …"`);
   if (target === "local") await runLocal(stamp);
   else await runDeployed(stamp);
 } catch (error) {

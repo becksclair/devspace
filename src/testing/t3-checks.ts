@@ -71,7 +71,9 @@ export const EXPANSION_T3_TOOLS: Readonly<Record<string, readonly string[]>> = {
 const IN_THREAD_WORDING =
   /this thread|\binherit|\byours\b|end your turn|wakes? you\b|Omit `threadId`|end-of-work|\blink_pull_request\b|\bt3_environment_link\b|\bt3_environment_unlink\b|\bdelegate_task\b/i;
 /** T3 tools DevSpace never exposes, even though an outside client could list them. */
-export const NEVER_EXPOSED_T3_TOOLS = ["create_threads", "t3_project_delete", "task_status"] as const;
+export const NEVER_EXPOSED_T3_TOOLS = [
+  "create_threads", "t3_project_delete", "task_status", "t3_mcp_servers_read", "t3_mcp_server_update", "t3_thread_handoff",
+] as const;
 export const FULL_ACCESS_SCOPES = ["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -792,6 +794,13 @@ export async function checkReading(call: T3Call, fake: FakeT3): Promise<void> {
   assert.equal(shortItems[1]!.textTruncated, true);
   assert.equal(shortItems[1]!.nextTextOffset, 1500);
 
+  const unicode = fake.addThread({ title: "Reading Unicode", messages: [{ role: "user", text: "a😀b" }] });
+  const [unicodeItem] = records((await ok(call, "t3_thread_read", { threadId: unicode.threadId })).items);
+  const [unicodePage] = records((await ok(call, "t3_thread_read", {
+    threadId: unicode.threadId, itemId: unicodeItem?.itemId, textOffset: 2, maxCharsPerItem: 1,
+  })).items);
+  assert.deepEqual([unicodePage?.text, unicodePage?.nextTextOffset], ["😀", 3], "text offsets preserve surrogate pairs");
+
   // The tail window widens when the latest items are mostly activity.
   const sparse = fake.addThread({
     title: "Reading sparse thread",
@@ -997,7 +1006,7 @@ export async function checkThreadUpdate(call: T3Call, fake: FakeT3): Promise<voi
   assert.match(await fails(call, "t3_thread_update", { action: "rename", title: "No thread" }), /threadId/);
   assert.equal(fake.calls.length, mark, "nothing reached T3 without threadId");
 
-  const renamed = await ok(call, "t3_thread_update", { threadId, action: "rename", title: "After rename" });
+  const renamed = await ok(call, "t3_thread_update", { threadId, action: "rename", title: "After rename\nDiscard this line" });
   assert.equal(renamed.title, "After rename");
   const [renameArgs] = forwarded(fake, "t3_thread_update", mark);
   assert.ok(renameArgs && typeof renameArgs.clientRequestId === "string" && renameArgs.clientRequestId.length > 0, "rename gets a clientRequestId");
@@ -1408,8 +1417,35 @@ export async function checkPullRequests(call: T3Call, fake: FakeT3): Promise<voi
   for (const id of [threadId, many.threadId]) await ok(call, "t3_thread_organize", { threadId: id, action: "archive" });
 }
 
+/** T3 accepts both forms of model options, including the array returned by its own reads. */
+export async function checkThreadModelOptions(call: T3Call, title: string): Promise<void> {
+  const options = [{ id: "effort", value: "low" }, { id: "ultracode", value: false }];
+  for (const input of [{ " effort ": " low ", ultracode: false, retries: 2, " ": true, blank: "   " }, options]) {
+    const launched = await ok(call, "t3_thread_launch", {
+      title,
+      scratch: true,
+      generateTitle: false,
+      modelSelection: { ...HAIKU, options: input },
+    });
+    const threadId = String(launched.threadId);
+    try {
+      const selection = { ...HAIKU, options };
+      assert.deepEqual(launched.modelSelection, selection);
+      const configured = await ok(call, "t3_thread_configure", { threadId });
+      assert.deepEqual(configured.modelSelection, selection);
+      await ok(call, "t3_thread_configure", { threadId, modelSelection: { ...HAIKU, options: null } });
+      assert.deepEqual((await ok(call, "t3_thread_configure", { threadId })).modelSelection, HAIKU);
+      await ok(call, "t3_thread_configure", { threadId, modelSelection: configured.modelSelection });
+      assert.deepEqual((await ok(call, "t3_thread_configure", { threadId })).modelSelection, selection);
+    } finally {
+      await ok(call, "t3_thread_organize", { threadId, action: "archive" });
+    }
+  }
+}
+
 /** B35: read and set a thread's model; fork, merge back, and list context transfers. */
 export async function checkThreadConfigureAndTransfer(call: T3Call, fake: FakeT3): Promise<void> {
+  await checkThreadModelOptions(call, "Model options fixture");
   const { projectId } = fake.addProject({ title: "transfer-fixture" });
   const source = fake.addThread({
     projectId,
@@ -1466,6 +1502,11 @@ export async function checkThreadConfigureAndTransfer(call: T3Call, fake: FakeT3
   assert.deepEqual([noTarget.code, noTarget.message], ["invalid_request", "This action needs `targetThreadId`."]);
   const idleSource = JSON.parse(await fails(call, "t3_thread_transfer", { threadId: forkId, action: "merge_back", targetThreadId: threadId })) as Json;
   assert.equal(idleSource.code, "orchestration_error", "an idle fork has no run to merge back");
+  const idleFork = JSON.parse(await fails(call, "t3_thread_transfer", { threadId: forkId, action: "fork" })) as Json;
+  assert.deepEqual([idleFork.code, idleFork.message], ["orchestration_error", "No stable source run was found for fork source latest_stable."]);
+  const { threadId: failedId } = fake.addThread({ title: "Failed transfer source", status: "failed" });
+  const failedFork = JSON.parse(await fails(call, "t3_thread_transfer", { threadId: failedId, action: "fork" })) as Json;
+  assert.deepEqual(failedFork, idleFork, "a failed run does not qualify as a stable fork point");
   const missing = JSON.parse(await fails(call, "t3_thread_transfer", { threadId, action: "merge_back", targetThreadId: "missing-thread" })) as Json;
   assert.deepEqual(
     [missing._tag, missing.code, missing.message],
@@ -1476,7 +1517,7 @@ export async function checkThreadConfigureAndTransfer(call: T3Call, fake: FakeT3
   assert.equal(merged.targetThreadId, forkId);
   assert.equal(records((await ok(call, "t3_thread_transfer", { threadId, action: "status" })).transfers).length, 2);
 
-  for (const id of [threadId, forkId]) await ok(call, "t3_thread_organize", { threadId: id, action: "archive" });
+  for (const id of [threadId, forkId, failedId]) await ok(call, "t3_thread_organize", { threadId: id, action: "archive" });
 }
 
 /** B36: read one project, list a thread's branches and worktrees, and list linked environments. */

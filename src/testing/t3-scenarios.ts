@@ -48,7 +48,7 @@ export const SCENARIO_PROMPTS: {
 } = {
   reply: (word) => `Reply with exactly ${word}`,
   ask: (question, first, second) =>
-    `Use your AskUserQuestion tool to ask me exactly one question, '${question}', with exactly two options: '${first}' and '${second}'. After I answer, reply with only the option I picked, in lowercase, and nothing else.`,
+    `Use your user-question tool (request_user_input or AskUserQuestion) to ask me exactly one question, '${question}', with exactly two options: '${first}' and '${second}'. After I answer, reply with only the option I picked, in lowercase, and nothing else.`,
   sleep: (seconds) =>
     `Run exactly this shell command in the foreground and wait for it to exit: python3 -c 'import time; time.sleep(${seconds})'. Then reply with exactly DONE.`,
 };
@@ -731,7 +731,8 @@ async function threadTools(run: ScenarioRun): Promise<Record<string, unknown>> {
   const { ctx } = run;
   const launched = await launch(run, SCENARIO_PROMPTS.reply("OK"));
   const threadId = launched.threadId;
-  await waitForRun(run, threadId);
+  const wait = await waitForRun(run, threadId);
+  assert.equal(wait.status, "completed", "the source run must complete before forking");
 
   // The model and modes, then a write that sets the model the thread already has.
   const configuration = await callTool<ThreadConfiguration>(ctx, "t3_thread_configure", { threadId });

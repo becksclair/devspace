@@ -670,7 +670,7 @@ try {
     unlink_pull_requests: { valid: { threadId: "t", states: ["closed"] }, invalid: { threadId: "t" } },
     unlink_pull_request: { valid: { threadId: "t", url: "https://github.com/octocat/Hello-World/pull/7" }, invalid: { threadId: "t", number: "seven" } },
     t3_thread_configure: {
-      valid: { threadId: "t", modelSelection: { instanceId: "claudeAgent", model: "claude-haiku-5-5", options: [{ id: "effort", value: "low" }] } },
+      valid: { threadId: "t", modelSelection: { instanceId: "claudeAgent", model: "claude-haiku-5-5", options: { effort: "low" } } },
       invalid: { threadId: "t", modelSelection: { instanceId: "claudeAgent" } },
     },
     t3_thread_transfer: {
