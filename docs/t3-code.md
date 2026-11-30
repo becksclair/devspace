@@ -98,7 +98,7 @@ Such a pull request can still be linked, listed, and unlinked; only the watch is
 
 - T3 Code running on the same machine as the DevSpace process that serves the tools. In gateway mode that is the gateway host; remote nodes are not involved.
 - The T3 CLI at `~/.t3/bin/t3`. The defaults assume DevSpace runs as the OS user that runs T3 Code.
-- Verified against T3 Code `v0.1.14-nightly.20261128.5372`. T3 Code ships nightly; run the live suite after T3 updates that touch MCP or auth.
+- Verified against T3 Code `v0.1.14-nightly.20261130.5479` with Codex. T3 Code ships nightly; run the live suite after T3 updates that touch MCP or auth.
 
 ### Settings
 
@@ -228,6 +228,8 @@ Descriptions are T3's own, adapted for a caller outside a thread (`DESCRIPTION_R
 | `t3_project_read` | yes | One project's full record by `projectId`: `{ id, title, workspaceRoot, repositoryIdentity, defaultModelSelection, scripts, trackedFolders, … }`; `trackedFolders` lists the project's extra git folders, including the nested repositories T3 discovered (`discovered: true`). `t3_project_list` returns only titles and folders. Credentials in the remote URLs under `repositoryIdentity` are removed (also from `t3_project_create` and `t3_project_update` results). |
 | `t3_environment_links` | yes | The machines linked to this T3 Code: `{ environmentId, links: [{ environmentId, label, status, access, expiresAt, lastError }] }`, with `status` `reachable`, `unreachable`, or `expired`. DevSpace's own description; T3's `notListed` hint (it names a linking tool that is not exposed) is removed. |
 
+T3 Code `v0.1.14-nightly.20261130.5479` advertises an object for `modelSelection.options` on `t3_thread_launch` and `t3_thread_configure`. Both handlers also accept the `[{ id, value }]` array returned by T3, or `null` to omit or clear options. DevSpace accepts all three so the model selection returned by a read can be passed back to either tool. When replaying a launch, T3 returns the existing thread's model selection. Thread rename keeps the first nonblank line, and a `t3_thread_read` text offset inside a surrogate pair backs up to the start of that character.
+
 ### Not exposed
 
 - **Batch launch (`create_threads`).** T3 serves it only to agents inside a thread; a client outside one is told the tool does not exist. Start several threads with repeated `t3_thread_launch` calls.
@@ -240,6 +242,10 @@ Descriptions are T3's own, adapted for a caller outside a thread (`DESCRIPTION_R
 - **Workflow runs (`t3_workflow`; added in T3 Code `v0.1.12-nightly.20261123.5124`).** It starts, signals, resumes, and cancels T3's durable workflow runs, answers their questions, writes their store, and lists their hooks, the URL paths that start runs from outside. That is a kind of authority the bridge does not grant today: hooks are persistent outside triggers like the excluded webhook triggers, and a workflow's agent steps can run on a linked machine (each step carries an `environmentId`). Exposing it is a decision for the operator, not a contract-sync change. Start threads with `t3_thread_launch`, or run workflows in the T3 Code app.
 - **Tools that act as the calling thread** (`t3_worktree_status`, `t3_worktree_handoff`, `delegate_task`, `task_status`, `task_cancel`, and the like). T3 does not serve them to a client outside a thread.
 - **Other machines.** `environmentId` is removed from every tool and refused when passed with a value, and `t3_environment_link` and `t3_environment_unlink` are not exposed; link machines in the T3 Code app.
+- **Thread handoff (`t3_thread_handoff`).** T3 lists it to outside clients but requires a calling thread to propose moving it to a linked machine.
+- **Thread import (`t3_thread_import`).** T3 serves the receiving half of handoff only to linked environments.
+- **Read MCP servers (`t3_mcp_servers_read`).** Literal environment values, headers, and URLs can carry credentials.
+- **Update MCP servers (`t3_mcp_server_update`).** Changes which commands and servers T3 gives future agents, so manage these settings in T3.
 
 ## Verification
 
@@ -249,6 +255,12 @@ Descriptions are T3's own, adapted for a caller outside a thread (`DESCRIPTION_R
 | End-to-end | `bunx tsx src/t3-e2e.test.ts` | MCP SDK client → DevSpace `/mcp` in serve and gateway modes → bridge → fake T3 over HTTP with its OAuth and a fake CLI process |
 | Live | `bun run test:t3-live` | MCP SDK client → in-process DevSpace → bridge → real T3 Code and real CLI on this machine |
 | Deployed | `bun run test:t3-deployed` | MCP SDK client → public DevSpace URL → Svartal gateway → real T3 Code |
+
+The live and deployed suites default to the Claude Haiku model. To run their direct test turns on a different model, set both `DEVSPACE_T3_TEST_PROVIDER` and `DEVSPACE_T3_TEST_MODEL` to the provider instance ID and model ID from T3. The scheduled-task scenario uses T3's own default for the test project.
+
+```bash
+DEVSPACE_T3_TEST_PROVIDER=codex DEVSPACE_T3_TEST_MODEL=gpt-6.2-sol bun run test:t3-live
+```
 
 `bun run test` includes the unit and end-to-end suites. The fake T3 serves the captured `tools/list` and result shapes in `src/testing/`. The unit suite fails when a description rewrite no longer matches the captured `tools/list`, and the live suite fails when one no longer matches real T3. The live suite also asserts that real T3 still matches the fake's contract (tool names and properties, error codes, HTTP failure modes, list and read fields and paging, CLI output) and fails on any mismatch; run it before merging bridge changes and after T3 updates. Run the deployed suite after each deployment; it reads `publicBaseUrl` from `config.json` and the owner token from `auth.json` in the DevSpace configuration directory (`DEVSPACE_CONFIG_DIR`, default `~/.devspace`; `DEVSPACE_PUBLIC_BASE_URL` and `DEVSPACE_OAUTH_OWNER_TOKEN` override them). DevSpace keeps at most 500 registered OAuth clients and refuses registration beyond that, so the suite reuses one client: it caches the client, its refresh token, and the OAuth metadata in `~/.local/state/devspace/t3-deployed-check.json` (directory `0700`, file `0600`, never printed), obtains each run's access token with the refresh-token grant (storing the rotated refresh token), and registers a new client through DevSpace's public OAuth flow with the owner token only when the cache is missing, belongs to another `publicBaseUrl`, or its refresh fails. At the end it revokes the access token and keeps the refresh token. It prints whether the client was reused or newly minted, and the refresh token's expiry when DevSpace reports it.
 
