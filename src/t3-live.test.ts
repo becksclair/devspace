@@ -722,7 +722,7 @@ async function expansionContract(realCall: T3Call, fakeCall: T3Call, stamp: stri
 
   const title = `DevSpace bridge check ${stamp} contract tools`;
   const real = await sampleExpansionShapes(realCall, title, LIVE_MODEL);
-  const fake = await sampleExpansionShapes(fakeCall, title, LIVE_MODEL);
+  const fake = await sampleExpansionShapes(fakeCall, title, DEFAULT_LIVE_MODEL);
   compareKeys("thread configuration", [real.configuration], [fake.configuration], ["threadId", "modelSelection", "runtimeMode", "interactionMode"]);
   compareKeys("model change", [real.configured], [fake.configured], ["sequence"]);
   compareKeys("fork result", [real.fork], [fake.fork], ["sequence", "targetThreadId"]);
@@ -844,7 +844,7 @@ async function contractAssertions(options: {
     const title = `DevSpace bridge check ${stamp} contract`;
     const real = await sampleShapes(realCall, title, stamp, LIVE_MODEL);
     contractThreadId = real.threadId;
-    const fake = await sampleShapes(fakeCall, title, stamp, LIVE_MODEL);
+    const fake = await sampleShapes(fakeCall, title, stamp, DEFAULT_LIVE_MODEL);
     compareKeys("launch result", [real.launch], [fake.launch], BRIDGE_READS.launchResult);
     compareKeys("wait result", [real.wait], [fake.wait], BRIDGE_READS.waitResult);
     compareKeys("thread list envelope", [real.listEnvelope], [fake.listEnvelope], BRIDGE_READS.listEnvelope);

@@ -1419,8 +1419,8 @@ export async function checkPullRequests(call: T3Call, fake: FakeT3): Promise<voi
 
 /** T3 accepts both forms of model options, including the array returned by its own reads. */
 export async function checkThreadModelOptions(call: T3Call, title: string): Promise<void> {
-  const options = [{ id: "effort", value: "low" }];
-  for (const input of [{ effort: "low" }, options]) {
+  const options = [{ id: "effort", value: "low" }, { id: "ultracode", value: false }];
+  for (const input of [{ " effort ": " low ", ultracode: false, retries: 2, " ": true, blank: "   " }, options]) {
     const launched = await ok(call, "t3_thread_launch", {
       title,
       scratch: true,

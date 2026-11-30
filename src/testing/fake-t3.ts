@@ -542,16 +542,28 @@ function validateArguments(tool: SnapshotTool, args: JsonObject): string | undef
   const selection = args.modelSelection;
   // The raw T3 schema advertises a map but the launch and configure handlers also accept pairs.
   if ((tool.name === "t3_thread_launch" || tool.name === "t3_thread_configure") && isRecord(selection) && Array.isArray(selection.options)) {
+    const invalid = selection.options.findIndex((entry) => !isModelOptionPair(entry));
+    if (invalid >= 0) return `Expected a model option pair\n  at ["modelSelection"]["options"][${invalid}]`;
     return checkObject(tool.inputSchema, { ...args, modelSelection: { ...selection, options: undefined } }, "");
   }
   return checkObject(tool.inputSchema, args, "");
 }
 
+function isModelOptionPair(entry: unknown): entry is { id: string; value: string | boolean } {
+  return isRecord(entry) && typeof entry.id === "string" && entry.id.trim().length > 0
+    && (typeof entry.value === "boolean" || (typeof entry.value === "string" && entry.value.trim().length > 0));
+}
+
 /** T3 returns model options as pairs and omits absent or cleared options. */
 function normalizedThreadOptions(options: unknown): JsonObject {
-  if (Array.isArray(options)) return { options: structuredClone(options) };
-  if (isRecord(options)) return { options: Object.entries(options).map(([id, value]) => ({ id, value })) };
-  return {};
+  const entries = Array.isArray(options) ? options : isRecord(options)
+    ? Object.entries(options).map(([id, value]) => ({ id, value }))
+    : undefined;
+  if (!entries) return {};
+  return { options: entries.filter(isModelOptionPair).map(({ id, value }) => ({
+    id: id.trim(),
+    value: typeof value === "string" ? value.trim() : value,
+  })) };
 }
 
 function invalidParams(tool: string, problem: string): Error {
