@@ -99,6 +99,7 @@ try {
     name: "devspace",
     version: DEVSPACE_VERSION,
   });
+
   const initializeRequest = {
     jsonrpc: "2.0",
     id: 1,
@@ -137,12 +138,14 @@ try {
     scalarSessionId,
   );
   assert.ok(initializedResponse.status === 200 || initializedResponse.status === 202);
+
   const toolsResponse = await postMcp(
     endpoint,
     { jsonrpc: "2.0", id: 5, method: "tools/list", params: {} },
     scalarSessionId,
   );
   assert.equal(toolsResponse.status, 200);
+
   const toolsPayload = parseSsePayload(await toolsResponse.text()) as {
     result?: { tools?: Array<{ name?: string; description?: string; annotations?: Record<string, boolean> }> };
   };
@@ -151,8 +154,14 @@ try {
   const descriptions = new Map(tools.map((tool) => [tool.name, tool.description ?? ""]));
   const annotations = new Map(tools.map((tool) => [tool.name, tool.annotations]));
   for (const name of [
-    "workspace_status", "close_workspace",
-    "terminal_start", "terminal_read", "terminal_write", "terminal_resize", "terminal_status", "terminal_close",
+    "workspace_status",
+    "close_workspace",
+    "terminal_start",
+    "terminal_read",
+    "terminal_write",
+    "terminal_resize",
+    "terminal_status",
+    "terminal_close",
   ]) {
     assert.equal(toolNames.has(name), true, `${name} should be exposed over MCP`);
   }
@@ -182,6 +191,7 @@ try {
     idempotentHint: false,
     openWorldHint: false,
   });
+
   await closeSession(endpoint, scalarSessionId);
 } finally {
   await new Promise<void>((resolve, reject) => {
@@ -206,12 +216,14 @@ function postMcp(endpoint: string, body: unknown, sessionId?: string): Promise<R
 function parseSsePayload(responseText: string): unknown {
   const dataLine = responseText.split("\n").find((line) => line.startsWith("data: "));
   if (!dataLine) throw new Error(`SSE response contained no data line: ${responseText}`);
+
   return JSON.parse(dataLine.slice("data: ".length));
 }
 
 async function assertInitialized(response: Response, expectedId: number): Promise<string> {
   assert.equal(response.status, 200);
   assert.match(response.headers.get("content-type") ?? "", /^text\/event-stream/);
+
   const sessionId = response.headers.get("mcp-session-id");
   assert.ok(sessionId);
 
@@ -223,6 +235,7 @@ async function assertInitialized(response: Response, expectedId: number): Promis
   assert.equal(payload.id, expectedId);
   assert.equal(payload.result?.serverInfo?.name, "devspace");
   assert.equal(payload.result?.serverInfo?.version, DEVSPACE_VERSION);
+
   return sessionId;
 }
 

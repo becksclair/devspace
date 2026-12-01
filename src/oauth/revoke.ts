@@ -22,6 +22,7 @@ export function revocationEndpoint(provider: OAuthServerProvider): RequestHandle
     try {
       const request = OAuthTokenRevocationRequestSchema.safeParse(req.body);
       if (!request.success) throw new OAuthHttpError(OAuthErrorCode.InvalidRequest, request.error.message);
+
       await provider.revokeToken(authenticatedClient(req), request.data);
       res.status(200).json({});
     } catch (error) {

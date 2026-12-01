@@ -67,6 +67,7 @@ export function sessionIdPrefix(sessionId: string | undefined): string | undefin
 
 export function commandPreview(command: string): string {
   const normalized = command.replace(/\s+/g, " ").trim();
+
   return normalized.length > 120 ? `${normalized.slice(0, 117)}...` : normalized;
 }
 
@@ -84,5 +85,6 @@ function formatPretty(entry: LogFields): string {
 
 function formatPrettyValue(value: unknown): string {
   if (typeof value === "string") return JSON.stringify(value);
+
   return JSON.stringify(value);
 }

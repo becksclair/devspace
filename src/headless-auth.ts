@@ -42,7 +42,7 @@ interface MintOptions {
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? value as Record<string, unknown>
+    ? (value as Record<string, unknown>)
     : undefined;
 }
 
@@ -53,13 +53,16 @@ export async function assertHermesOAuthConfigCompatible(hermesHome: string, serv
     source = await readFile(configPath, "utf8");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+
     throw error;
   }
   let config: unknown;
   try {
     config = parse(source);
   } catch (error) {
-    throw new Error(`Cannot parse Hermes configuration at ${configPath}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(
+      `Cannot parse Hermes configuration at ${configPath}: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
   const server = record(record(config)?.mcp_servers)?.[serverName];
   const clientId = record(record(server)?.oauth)?.client_id;
@@ -73,17 +76,21 @@ export async function assertHermesOAuthConfigCompatible(hermesHome: string, serv
 function requireString(record: Record<string, unknown>, key: string, context: string): string {
   const value = record[key];
   if (typeof value !== "string" || !value) throw new Error(`${context} missing ${key}`);
+
   return value;
 }
 
 async function fetchJson(fetchImpl: typeof fetch, url: string, init?: RequestInit): Promise<Record<string, unknown>> {
   const response = await fetchImpl(url, init);
-  if (!response.ok) throw new Error(`${url} returned HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
-  return await response.json() as Record<string, unknown>;
+  if (!response.ok)
+    throw new Error(`${url} returned HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
+
+  return (await response.json()) as Record<string, unknown>;
 }
 
 function pkce(): { verifier: string; challenge: string; state: string } {
   const verifier = randomBytes(64).toString("base64url").slice(0, 128);
+
   return {
     verifier,
     challenge: createHash("sha256").update(verifier).digest("base64url"),
@@ -93,6 +100,7 @@ function pkce(): { verifier: string; challenge: string; state: string } {
 
 function isLoopback(hostname: string): boolean {
   const normalized = hostname.replace(/^\[|\]$/g, "").toLowerCase();
+
   return normalized === "localhost" || normalized === "::1" || /^127(?:\.\d{1,3}){3}$/.test(normalized);
 }
 
@@ -107,20 +115,25 @@ function trustedUrl(value: string, label: string, expectedOrigin?: string): URL 
   if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && isLoopback(parsed.hostname))) {
     throw new Error(`${label} must use HTTPS unless it is loopback`);
   }
-  if (expectedOrigin && parsed.origin !== expectedOrigin) throw new Error(`${label} must use OAuth server origin ${expectedOrigin}`);
+  if (expectedOrigin && parsed.origin !== expectedOrigin)
+    throw new Error(`${label} must use OAuth server origin ${expectedOrigin}`);
+
   return parsed;
 }
 
 function normalizedBaseUrl(value: string): URL {
   const parsed = trustedUrl(value.trim(), "OAuth server URL");
   if (parsed.search || parsed.hash) throw new Error("OAuth server URL must not contain a query string or fragment");
+
   parsed.pathname = "/";
+
   return parsed;
 }
 
 function loopbackRedirect(value: string): URL {
   const parsed = trustedUrl(value, "OAuth redirect URI");
   if (!isLoopback(parsed.hostname)) throw new Error("OAuth redirect URI must be loopback");
+
   return parsed;
 }
 
@@ -130,21 +143,38 @@ export async function mintHeadlessOAuth(options: MintOptions): Promise<HeadlessO
   const baseUrl = base.href.replace(/\/$/, "");
   const redirect = loopbackRedirect(options.redirectUri ?? "http://127.0.0.1:19877/callback");
   const redirectUri = redirect.href;
-  const metadata = await fetchJson(fetchImpl, `${baseUrl}/.well-known/oauth-authorization-server`) as OAuthMetadata;
+  const metadata = (await fetchJson(fetchImpl, `${baseUrl}/.well-known/oauth-authorization-server`)) as OAuthMetadata;
   const protectedResource = await fetchJson(fetchImpl, `${baseUrl}/.well-known/oauth-protected-resource/mcp`);
-  const authorizationEndpoint = trustedUrl(requireString(metadata, "authorization_endpoint", "OAuth metadata"), "OAuth authorization endpoint", base.origin).href;
-  const tokenEndpoint = trustedUrl(requireString(metadata, "token_endpoint", "OAuth metadata"), "OAuth token endpoint", base.origin).href;
-  const registrationEndpoint = trustedUrl(requireString(metadata, "registration_endpoint", "OAuth metadata"), "OAuth registration endpoint", base.origin).href;
+  const authorizationEndpoint = trustedUrl(
+    requireString(metadata, "authorization_endpoint", "OAuth metadata"),
+    "OAuth authorization endpoint",
+    base.origin,
+  ).href;
+  const tokenEndpoint = trustedUrl(
+    requireString(metadata, "token_endpoint", "OAuth metadata"),
+    "OAuth token endpoint",
+    base.origin,
+  ).href;
+  const registrationEndpoint = trustedUrl(
+    requireString(metadata, "registration_endpoint", "OAuth metadata"),
+    "OAuth registration endpoint",
+    base.origin,
+  ).href;
   if (typeof metadata.issuer === "string") trustedUrl(metadata.issuer, "OAuth issuer", base.origin);
-  const resourceUrl = trustedUrl(requireString(protectedResource, "resource", "protected-resource metadata"), "OAuth protected resource", base.origin);
+  const resourceUrl = trustedUrl(
+    requireString(protectedResource, "resource", "protected-resource metadata"),
+    "OAuth protected resource",
+    base.origin,
+  );
   const expectedResource = new URL(`${baseUrl}/mcp`).href;
   if (resourceUrl.href !== expectedResource) throw new Error(`OAuth protected resource must be ${expectedResource}`);
+
   const resource = resourceUrl.href;
   const scopes = Array.isArray(metadata.scopes_supported)
     ? metadata.scopes_supported.filter((scope): scope is string => typeof scope === "string")
     : [];
 
-  const client = await fetchJson(fetchImpl, registrationEndpoint, {
+  const client = (await fetchJson(fetchImpl, registrationEndpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -155,7 +185,7 @@ export async function mintHeadlessOAuth(options: MintOptions): Promise<HeadlessO
       token_endpoint_auth_method: "none",
       ...(scopes.length ? { scope: scopes.join(" ") } : {}),
     }),
-  }) as OAuthClient;
+  })) as OAuthClient;
   const clientId = requireString(client, "client_id", "registration response");
   const pair = pkce();
 
@@ -214,17 +244,20 @@ export async function mintHeadlessOAuth(options: MintOptions): Promise<HeadlessO
   if (authorization.status !== 302) {
     throw new Error(`OAuth authorization returned HTTP ${authorization.status}; owner password may be invalid`);
   }
+
   const location = authorization.headers.get("location");
   if (!location) throw new Error("OAuth authorization redirect had no Location header");
+
   const callback = new URL(location);
   if (callback.origin !== redirect.origin || callback.pathname !== redirect.pathname) {
     throw new Error("OAuth authorization redirect did not target the registered loopback URI");
   }
   if (callback.searchParams.get("state") !== pair.state) throw new Error("OAuth authorization state mismatch");
+
   const code = callback.searchParams.get("code");
   if (!code) throw new Error("OAuth authorization redirect had no code");
 
-  const tokens = await fetchJson(fetchImpl, tokenEndpoint, {
+  const tokens = (await fetchJson(fetchImpl, tokenEndpoint, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -235,7 +268,7 @@ export async function mintHeadlessOAuth(options: MintOptions): Promise<HeadlessO
       code_verifier: pair.verifier,
       resource,
     }),
-  }) as unknown as OAuthTokens;
+  })) as unknown as OAuthTokens;
   requireString(tokens as unknown as Record<string, unknown>, "access_token", "token response");
   requireString(tokens as unknown as Record<string, unknown>, "refresh_token", "token response");
   if (!Number.isFinite(tokens.expires_in)) throw new Error("token response missing expires_in");
@@ -253,6 +286,7 @@ async function stageSecretJson(path: string, value: unknown): Promise<string> {
     await handle.writeFile(payload, "utf8");
     await handle.sync();
     await handle.close();
+
     return temporary;
   } catch (error) {
     await handle?.close().catch(() => undefined);
@@ -271,7 +305,10 @@ async function atomicSecretJson(path: string, value: unknown): Promise<void> {
   }
 }
 
-interface SecretEntry { path: string; value: unknown }
+interface SecretEntry {
+  path: string;
+  value: unknown;
+}
 
 async function atomicSecretSet(entries: SecretEntry[]): Promise<void> {
   const existing = new Set<string>();
@@ -279,6 +316,7 @@ async function atomicSecretSet(entries: SecretEntry[]): Promise<void> {
     try {
       const info = await lstat(entry.path);
       if (!info.isFile()) throw new Error(`Credential destination is not a regular file: ${entry.path}`);
+
       existing.add(entry.path);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
@@ -287,7 +325,8 @@ async function atomicSecretSet(entries: SecretEntry[]): Promise<void> {
 
   const staged: Array<{ path: string; temporary: string }> = [];
   try {
-    for (const entry of entries) staged.push({ path: entry.path, temporary: await stageSecretJson(entry.path, entry.value) });
+    for (const entry of entries)
+      staged.push({ path: entry.path, temporary: await stageSecretJson(entry.path, entry.value) });
   } catch (error) {
     await Promise.allSettled(staged.map(({ temporary }) => rm(temporary, { force: true })));
     throw error;
@@ -298,6 +337,7 @@ async function atomicSecretSet(entries: SecretEntry[]): Promise<void> {
   try {
     for (const { path } of staged) {
       if (!existing.has(path)) continue;
+
       const backup = `${path}.${process.pid}.${randomBytes(6).toString("hex")}.bak`;
       await rename(path, backup);
       backups.push({ path, backup });
@@ -321,6 +361,7 @@ export async function writeOAuthBundle(path: string, bundle: HeadlessOAuthBundle
 
 export function safeServerName(serverName: string): string {
   const normalized = serverName.replace(/[^\p{L}\p{N}_-]/gu, "_").replace(/^_+|_+$/g, "");
+
   return Array.from(normalized).slice(0, 128).join("") || "default";
 }
 
@@ -340,5 +381,6 @@ export async function writeHermesOAuthFiles(
     { path: clientPath, value: bundle.client },
     { path: metadataPath, value: bundle.metadata },
   ]);
+
   return [tokenPath, clientPath, metadataPath];
 }

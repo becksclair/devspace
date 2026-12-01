@@ -11,7 +11,9 @@ import { LocalExecutor } from "./executor.js";
 const execFileAsync = promisify(execFile);
 // tmux.sock under macOS's per-user tmpdir exceeds the 104-byte Unix socket
 // path limit, so use the shorter /tmp there.
-const root = await mkdtemp(join(process.platform === "darwin" ? "/tmp" : tmpdir(), "devspace-terminal-maintenance-test-"));
+const root = await mkdtemp(
+  join(process.platform === "darwin" ? "/tmp" : tmpdir(), "devspace-terminal-maintenance-test-"),
+);
 const source = join(root, "source");
 const state = join(root, "state");
 await mkdir(source);
@@ -60,6 +62,7 @@ try {
   const pinned = await executor.runMaintenance(Date.now());
   assert.equal(pinned.terminals.activeWorkspaceIds.includes(workspaceId), true);
   assert.equal(pinned.workspaces.prunedWorkspaceIds.includes(workspaceId), false);
+
   await executor.execute("workspace_status", { workspaceId }, { requestId: "status" });
   await access(managedPath);
 
@@ -89,9 +92,13 @@ try {
   const orphanCleanup = await executor.runMaintenance(Date.now());
   assert.equal(orphanCleanup.terminals.orphaned, 1);
   assert.equal(orphanCleanup.terminals.activeWorkspaceIds.includes(orphanWorkspaceId), false);
+
   const verifyOrphan = new Database(join(state, "devspace.sqlite"));
-  const orphanRow = verifyOrphan.prepare("select status from terminal_sessions where id = ?").get(orphanTerminalId) as { status?: string } | undefined;
+  const orphanRow = verifyOrphan.prepare("select status from terminal_sessions where id = ?").get(orphanTerminalId) as
+    | { status?: string }
+    | undefined;
   assert.equal(orphanRow?.status, "closed");
+
   verifyOrphan.close();
 } finally {
   executor.close();

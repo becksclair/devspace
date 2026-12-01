@@ -41,12 +41,14 @@ export function tokenEndpoint(provider: OAuthServerProvider): RequestHandler {
     try {
       const request = TokenRequestSchema.safeParse(req.body);
       if (!request.success) throw new OAuthHttpError(OAuthErrorCode.InvalidRequest, request.error.message);
+
       const client = authenticatedClient(req);
 
       switch (request.data.grant_type) {
         case "authorization_code": {
           const grant = AuthorizationCodeGrantSchema.safeParse(req.body);
           if (!grant.success) throw new OAuthHttpError(OAuthErrorCode.InvalidRequest, grant.error.message);
+
           const { code, code_verifier, redirect_uri, resource } = grant.data;
 
           // PKCE is always verified here, before the provider sees the code.
@@ -63,11 +65,13 @@ export function tokenEndpoint(provider: OAuthServerProvider): RequestHandler {
             resource ? new URL(resource) : undefined,
           );
           res.status(200).json(tokens);
+
           return;
         }
         case "refresh_token": {
           const grant = RefreshTokenGrantSchema.safeParse(req.body);
           if (!grant.success) throw new OAuthHttpError(OAuthErrorCode.InvalidRequest, grant.error.message);
+
           const { refresh_token, scope, resource } = grant.data;
           const tokens = await provider.exchangeRefreshToken(
             client,
@@ -77,10 +81,14 @@ export function tokenEndpoint(provider: OAuthServerProvider): RequestHandler {
             resource ? new URL(resource) : undefined,
           );
           res.status(200).json(tokens);
+
           return;
         }
         default:
-          throw new OAuthHttpError(OAuthErrorCode.UnsupportedGrantType, "The grant type is not supported by this authorization server.");
+          throw new OAuthHttpError(
+            OAuthErrorCode.UnsupportedGrantType,
+            "The grant type is not supported by this authorization server.",
+          );
       }
     } catch (error) {
       sendOAuthError(res, error);

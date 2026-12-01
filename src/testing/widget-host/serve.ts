@@ -30,9 +30,11 @@ function fail(message: string): never {
 
 function port(value: string | undefined, name: string): number {
   if (value === undefined) return 0;
+
   const parsed = Number(value);
   if (!Number.isInteger(parsed) || parsed < 0 || parsed > 65_535) fail(`--${name} must be a port number`);
   if (RESERVED_PORTS.has(parsed)) fail(`--${name} ${parsed} is reserved for other local services; choose another port`);
+
   return parsed;
 }
 

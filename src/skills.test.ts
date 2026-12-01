@@ -29,36 +29,15 @@ try {
 
   await writeFile(
     join(projectRoot, ".pi", "skills", "project-skill", "SKILL.md"),
-    [
-      "---",
-      "name: project-skill",
-      "description: Project skill description.",
-      "---",
-      "",
-      "# Project Skill",
-    ].join("\n"),
+    ["---", "name: project-skill", "description: Project skill description.", "---", "", "# Project Skill"].join("\n"),
   );
   await writeFile(
     join(agentDir, "skills", "global-skill", "SKILL.md"),
-    [
-      "---",
-      "name: duplicate-skill",
-      "description: First duplicate wins.",
-      "---",
-      "",
-      "# Global Skill",
-    ].join("\n"),
+    ["---", "name: duplicate-skill", "description: First duplicate wins.", "---", "", "# Global Skill"].join("\n"),
   );
   await writeFile(
     join(explicitSkills, "duplicate", "SKILL.md"),
-    [
-      "---",
-      "name: duplicate-skill",
-      "description: Duplicate loser.",
-      "---",
-      "",
-      "# Duplicate Skill",
-    ].join("\n"),
+    ["---", "name: duplicate-skill", "description: Duplicate loser.", "---", "", "# Duplicate Skill"].join("\n"),
   );
   await writeFile(
     join(explicitSkills, "disabled", "SKILL.md"),
@@ -91,10 +70,19 @@ try {
     PORT: "1",
   });
   const loaded = loadWorkspaceSkills(config, projectRoot);
-  assert.equal(loaded.skills.some((skill) => skill.name === "project-skill"), true);
+  assert.equal(
+    loaded.skills.some((skill) => skill.name === "project-skill"),
+    true,
+  );
   assert.equal(loaded.skills.filter((skill) => skill.name === "duplicate-skill").length, 1);
-  assert.equal(loaded.skills.some((skill) => skill.name === "hidden-skill"), true);
-  assert.equal(loaded.diagnostics.some((diagnostic) => diagnostic.type === "collision"), true);
+  assert.equal(
+    loaded.skills.some((skill) => skill.name === "hidden-skill"),
+    true,
+  );
+  assert.equal(
+    loaded.diagnostics.some((diagnostic) => diagnostic.type === "collision"),
+    true,
+  );
 
   const projectSkill = loaded.skills.find((skill) => skill.name === "project-skill");
   assert.ok(projectSkill);
@@ -107,11 +95,7 @@ try {
   const resourcePath = join(projectSkill.baseDir, "references.md");
   await writeFile(resourcePath, "reference\n");
   assert.equal(resolveSkillReadPath(loaded.skills, new Set(), resourcePath), undefined);
-  assert.equal(
-    resolveSkillReadPath(loaded.skills, new Set([projectSkill.baseDir]), resourcePath)
-      ?.isSkillFile,
-    false,
-  );
+  assert.equal(resolveSkillReadPath(loaded.skills, new Set([projectSkill.baseDir]), resourcePath)?.isSkillFile, false);
 
   // Autoloaded skills are delivered once per MCP session in the server
   // instructions; open_workspace only unlocks their reference files.
@@ -135,25 +119,56 @@ try {
   const autoloadExecutor = new LocalExecutor({ config: autoloadConfig });
   try {
     const documents = await loadAutoloadSkillDocuments(autoloadConfig);
-    assert.deepEqual(documents.map((doc) => doc.name), ["duplicate-skill"]);
+    assert.deepEqual(
+      documents.map((doc) => doc.name),
+      ["duplicate-skill"],
+    );
     assert.equal(documents[0]?.path, formatPathForPrompt(join(agentDir, "skills", "global-skill", "SKILL.md")));
     assert.match(documents[0]?.content ?? "", /First duplicate wins\./);
 
-    const opened = await autoloadExecutor.execute("open_workspace", { path: projectRoot }, { requestId: "autoload-open" });
+    const opened = await autoloadExecutor.execute(
+      "open_workspace",
+      { path: projectRoot },
+      { requestId: "autoload-open" },
+    );
     const initialFiles = opened.structuredContent?.agentsFiles as Array<{ path: string; content: string }>;
-    assert.equal(initialFiles.some((file) => file.path.includes("SKILL.md")), false);
-    assert.match(opened.content.map((part) => part.type === "text" ? part.text : "").join("\n"), /Autoload skill unavailable: missing-skill/);
-    assert.match(opened.content.map((part) => part.type === "text" ? part.text : "").join("\n"), /Autoload skill unavailable: hidden-skill/);
+    assert.equal(
+      initialFiles.some((file) => file.path.includes("SKILL.md")),
+      false,
+    );
+    assert.match(
+      opened.content.map((part) => (part.type === "text" ? part.text : "")).join("\n"),
+      /Autoload skill unavailable: missing-skill/,
+    );
+    assert.match(
+      opened.content.map((part) => (part.type === "text" ? part.text : "")).join("\n"),
+      /Autoload skill unavailable: hidden-skill/,
+    );
+
     const instruction = String(opened.structuredContent?.instruction);
-    assert.match(instruction, /Autoloaded skills \(duplicate-skill\) were provided in full in the DevSpace server instructions/);
+    assert.match(
+      instruction,
+      /Autoloaded skills \(duplicate-skill\) were provided in full in the DevSpace server instructions/,
+    );
     assert.match(instruction, /do not read their SKILL\.md again/);
     assert.doesNotMatch(instruction, /Read an advertised SKILL\.md before using that skill/);
-    assert.match(opened.content.map((part) => part.type === "text" ? part.text : "").join("\n"), /Available skills: .*duplicate-skill \(autoloaded\)/);
-    const readRef = await autoloadExecutor.execute("read_file", {
-      workspaceId: String(opened.structuredContent?.workspaceId),
-      path: join(agentDir, "skills", "global-skill", "reference.md"),
-    }, { requestId: "autoload-resource-read" });
-    assert.match(readRef.content.map((part) => part.type === "text" ? part.text : "").join("\n"), /preloaded reference/);
+    assert.match(
+      opened.content.map((part) => (part.type === "text" ? part.text : "")).join("\n"),
+      /Available skills: .*duplicate-skill \(autoloaded\)/,
+    );
+
+    const readRef = await autoloadExecutor.execute(
+      "read_file",
+      {
+        workspaceId: String(opened.structuredContent?.workspaceId),
+        path: join(agentDir, "skills", "global-skill", "reference.md"),
+      },
+      { requestId: "autoload-resource-read" },
+    );
+    assert.match(
+      readRef.content.map((part) => (part.type === "text" ? part.text : "")).join("\n"),
+      /preloaded reference/,
+    );
   } finally {
     autoloadExecutor.close();
   }
@@ -188,13 +203,21 @@ try {
         jsonrpc: "2.0",
         id: 1,
         method: "initialize",
-        params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "skills-test", version: "1.0.0" } },
+        params: {
+          protocolVersion: "2025-03-26",
+          capabilities: {},
+          clientInfo: { name: "skills-test", version: "1.0.0" },
+        },
       }),
     });
     assert.equal(response.status, 200);
+
     const dataLine = (await response.text()).split("\n").find((line) => line.startsWith("data: "));
     assert.ok(dataLine);
-    const instructions = String((JSON.parse(dataLine.slice("data: ".length)) as { result?: { instructions?: string } }).result?.instructions);
+
+    const instructions = String(
+      (JSON.parse(dataLine.slice("data: ".length)) as { result?: { instructions?: string } }).result?.instructions,
+    );
     assert.match(instructions, /## Autoloaded skills/);
     assert.match(instructions, /### Skill duplicate-skill/);
     assert.match(instructions, /First duplicate wins\./);

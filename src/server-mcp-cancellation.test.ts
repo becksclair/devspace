@@ -103,7 +103,11 @@ const httpServer = app.listen(0, "127.0.0.1");
 const client = new Client({ name: "cancellation-test", version: "1.0.0" });
 
 /** Starts a tool call, waits until `started` holds, aborts it, and returns the client's rejection. */
-async function cancelInFlight(name: string, args: Record<string, unknown>, started: () => Promise<boolean> | boolean): Promise<unknown> {
+async function cancelInFlight(
+  name: string,
+  args: Record<string, unknown>,
+  started: () => Promise<boolean> | boolean,
+): Promise<unknown> {
   const controller = new AbortController();
   const call = client.callTool({ name, arguments: args }, { signal: controller.signal, timeout: 60_000 });
   const settled = call.then(
@@ -112,12 +116,14 @@ async function cancelInFlight(name: string, args: Record<string, unknown>, start
   );
   await waitFor(`${name} to start`, started, 10_000);
   controller.abort(new Error("cancelled by the test"));
+
   return settled;
 }
 
 function processAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
+
     return true;
   } catch {
     return false;
@@ -140,10 +146,12 @@ try {
   const opened = await client.callTool({ name: "open_workspace", arguments: { path: workDir } });
   const workspaceId = (opened.structuredContent as { workspaceId?: string } | undefined)?.workspaceId;
   assert.ok(workspaceId, "open_workspace returns a workspaceId");
+
   const pidFile = join(workDir, "cancel.pid");
   let pid = 0;
   await cancelInFlight("bash", { workspaceId, command: "echo $$ > cancel.pid && exec sleep 30" }, async () => {
     pid = Number.parseInt(await readFile(pidFile, "utf8").catch(() => ""), 10);
+
     return Number.isInteger(pid) && pid > 0;
   });
   await waitFor("the cancelled shell command to exit", () => !processAlive(pid), 10_000);

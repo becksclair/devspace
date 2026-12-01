@@ -84,6 +84,7 @@ async function listen(server: HttpServer, port: number): Promise<string> {
       resolve();
     });
   });
+
   return `http://${HOST}:${(server.address() as AddressInfo).port}`;
 }
 
@@ -99,8 +100,10 @@ async function closeHttp(server: HttpServer): Promise<void> {
  */
 function hostGuard(origin: string): express.RequestHandler {
   const expected = new URL(origin).host;
+
   return (req, res, next) => {
     if (req.headers.host === expected) return next();
+
     res.status(403).json({ error: "unexpected Host header" });
   };
 }
@@ -260,14 +263,25 @@ export async function startHarness(options: HarnessOptions): Promise<RunningHarn
       running = createGatewayServer(roleConfig);
     } else {
       running = createServer(
-        standaloneConfig({ origin: devspaceOrigin, port: devspacePort, stateDir, root: projectsRoot, widgets, toolNaming, ownerToken }),
+        standaloneConfig({
+          origin: devspaceOrigin,
+          port: devspacePort,
+          stateDir,
+          root: projectsRoot,
+          widgets,
+          toolNaming,
+          ownerToken,
+        }),
       );
     }
     closers.push(() => running.close?.());
     devspaceHttp.on("request", running.app);
 
     const keyStore = new StaticKeyStore(running.config.stateDir);
-    const key = keyStore.mint(new URL("/mcp", devspaceOrigin).href, "widget-host", { scopes: ["devspace"], ttlSeconds: 24 * 60 * 60 });
+    const key = keyStore.mint(new URL("/mcp", devspaceOrigin).href, "widget-host", {
+      scopes: ["devspace"],
+      ttlSeconds: 24 * 60 * 60,
+    });
     keyStore.close();
     const client = new McpHttpClient({ endpoint: new URL("/mcp", devspaceOrigin), bearerToken: key.rawKey });
     closers.push(() => client.close());
@@ -308,8 +322,10 @@ export async function startHarness(options: HarnessOptions): Promise<RunningHarn
       const origin = req.headers.origin;
       if (origin !== undefined && origin !== hostOrigin) {
         res.status(403).json({ error: "cross-origin request rejected" });
+
         return;
       }
+
       res.setHeader("Cache-Control", "no-store");
       next();
     });
@@ -332,8 +348,10 @@ export async function startHarness(options: HarnessOptions): Promise<RunningHarn
       const method = typeof body?.method === "string" ? body.method : "";
       if (!PROXIED_METHODS.has(method)) {
         res.status(400).json({ error: `method not proxied: ${method || "(none)"}` });
+
         return;
       }
+
       const params = body?.params && typeof body.params === "object" ? (body.params as Record<string, unknown>) : {};
       try {
         res.json(await client.request(method, params));

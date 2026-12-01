@@ -1,5 +1,17 @@
 import { execFile } from "node:child_process";
-import { access, chmod, mkdtemp, mkdir, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import {
+  access,
+  chmod,
+  mkdtemp,
+  mkdir,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -49,11 +61,15 @@ try {
     agentsFiles.map((file) => file.content),
     ["global instructions\n", "root instructions\n"],
   );
-  assert.equal(agentsFiles.some((file) => file.content.includes("legacy agent-dir")), false);
+  assert.equal(
+    agentsFiles.some((file) => file.content.includes("legacy agent-dir")),
+    false,
+  );
   assert.deepEqual(
     availableAgentsFiles.map((file) => file.path),
     [join(root, "nested", "AGENTS.md")],
   );
+
   const globalDirectoryOpen = await registry.openWorkspace(join(root, ".devspace"));
   assert.equal(
     globalDirectoryOpen.agentsFiles.filter((file) => file.content === "global instructions\n").length,
@@ -97,14 +113,15 @@ try {
       PORT: "1",
     });
     const instructionOpen = await new WorkspaceRegistry(instructionConfig).openWorkspace(instructionProject);
-    assert.equal(instructionOpen.agentsFiles.some((file) => file.content.includes("must not auto-load")), false);
+    assert.equal(
+      instructionOpen.agentsFiles.some((file) => file.content.includes("must not auto-load")),
+      false,
+    );
   }
 
   const missingWorkspaceRoot = join(root, "missing", "workspace");
-  await assert.rejects(
-    () => registry.openWorkspace(missingWorkspaceRoot),
-    /Pass create=true/,
-  );
+  await assert.rejects(() => registry.openWorkspace(missingWorkspaceRoot), /Pass create=true/);
+
   const missingWorkspace = await registry.openWorkspace({ path: missingWorkspaceRoot, create: true });
   assert.equal(missingWorkspace.workspace.root, missingWorkspaceRoot);
   assert.equal(missingWorkspace.workspace.mode, "checkout");
@@ -112,8 +129,7 @@ try {
 
   await assert.rejects(
     () => registry.openWorkspace({ path: root, mode: "worktree" }),
-    (error: unknown) =>
-      error instanceof GitWorktreeError && error.code === "GIT_REPOSITORY_NOT_FOUND",
+    (error: unknown) => error instanceof GitWorktreeError && error.code === "GIT_REPOSITORY_NOT_FOUND",
   );
 
   const gitRoot = join(root, "git-project");
@@ -157,7 +173,9 @@ try {
     PORT: "1",
   });
   const failingStore: WorkspaceStore = {
-    createSession: () => { throw new Error("forced workspace persistence failure"); },
+    createSession: () => {
+      throw new Error("forced workspace persistence failure");
+    },
     getSession: () => undefined,
     touchSession: () => undefined,
     closeSession: () => undefined,
@@ -170,7 +188,9 @@ try {
     /forced workspace persistence failure/,
   );
   assert.deepEqual(await readdir(failingManagedRoot), []);
-  const registeredWorktrees = (await execFileAsync("git", ["worktree", "list", "--porcelain"], { cwd: gitRoot })).stdout;
+
+  const registeredWorktrees = (await execFileAsync("git", ["worktree", "list", "--porcelain"], { cwd: gitRoot }))
+    .stdout;
   assert.equal(registeredWorktrees.includes(failingManagedRoot), false);
 
   const isolatedWorktree = await registry.openWorkspace({ path: gitRoot, mode: "isolated" });
@@ -192,8 +212,10 @@ try {
     () => readOnlyRegistry.openWorkspace({ path: gitRoot, mode: "worktree" }),
     /outside permitted write roots/,
   );
+
   const readOnlyIsolated = await readOnlyRegistry.openWorkspace({ path: gitRoot, mode: "isolated" });
   assert.equal(readOnlyIsolated.workspace.worktree?.strategy, "clone");
+
   await rm(readOnlyConfig.worktreeRoot, { recursive: true, force: true });
 
   await chmod(join(gitRoot, ".git"), 0o555);
@@ -206,10 +228,11 @@ try {
   assert.equal(isolatedClone.workspace.mode, "isolated");
   assert.equal(isolatedClone.workspace.worktree?.strategy, "clone");
   assert.equal(isolatedClone.workspace.worktree?.sourceCanonicalRoot, gitRoot);
-  await assert.rejects(
-    () => execFileAsync("git", ["remote", "get-url", "origin"], { cwd: isolatedClone.workspace.root }),
+  await assert.rejects(() =>
+    execFileAsync("git", ["remote", "get-url", "origin"], { cwd: isolatedClone.workspace.root }),
   );
   await assert.rejects(() => access(join(isolatedClone.workspace.root, "dirty.txt")));
+
   await writeFile(join(isolatedClone.workspace.root, "clone-write.txt"), "writable\n");
   assert.equal((await stat(join(isolatedClone.workspace.root, ".git"))).isDirectory(), true);
 
@@ -253,10 +276,8 @@ try {
   const movedTamperedPath = `${tamperedPath}-moved`;
   await rename(tamperedPath, movedTamperedPath);
   await mkdir(tamperedPath);
-  assert.throws(
-    () => restoredRegistry.getWorkspace(tamperedIsolated.workspace.id),
-    /filesystem identity changed/,
-  );
+  assert.throws(() => restoredRegistry.getWorkspace(tamperedIsolated.workspace.id), /filesystem identity changed/);
+
   await rm(tamperedPath, { recursive: true, force: true });
   await rm(movedTamperedPath, { recursive: true, force: true });
   secondStore.close();
@@ -287,7 +308,9 @@ try {
       DEVSPACE_OAUTH_OWNER_TOKEN: "test-owner-token-that-is-long-enough",
       PORT: "1",
     });
-    const policyAliasWorkspace = await new WorkspaceRegistry(policyAliasConfig).openWorkspace(join(aliasRoot, "git-project"));
+    const policyAliasWorkspace = await new WorkspaceRegistry(policyAliasConfig).openWorkspace(
+      join(aliasRoot, "git-project"),
+    );
     assert.equal(policyAliasWorkspace.workspace.root, join(aliasRoot, "git-project"));
     assert.equal(policyAliasWorkspace.workspace.canonicalRoot, gitRoot);
     assert.equal(policyAliasWorkspace.capabilities.logicalRoot, join(aliasRoot, "git-project"));

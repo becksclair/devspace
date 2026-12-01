@@ -16,6 +16,7 @@ const authenticatedClients = new WeakMap<Request, OAuthClientInformationFull>();
 export function authenticatedClient(req: Request): OAuthClientInformationFull {
   const client = authenticatedClients.get(req);
   if (!client) throw new OAuthHttpError(OAuthErrorCode.ServerError, "Internal Server Error");
+
   return client;
 }
 
@@ -34,11 +35,13 @@ export function authenticateClient(clientsStore: OAuthRegisteredClientsStore): R
       if (!credentials.success) {
         throw new OAuthHttpError(OAuthErrorCode.InvalidRequest, String(credentials.error));
       }
+
       const { client_id, client_secret } = credentials.data;
       const client = await clientsStore.getClient(client_id);
       if (!client) {
         throw new OAuthHttpError(OAuthErrorCode.InvalidClient, "Invalid client_id");
       }
+
       if (client.client_secret) {
         if (!client_secret) {
           throw new OAuthHttpError(OAuthErrorCode.InvalidClient, "Client secret is required");

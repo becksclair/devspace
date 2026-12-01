@@ -69,7 +69,9 @@ export function createReviewCheckpointManager(stateDir: string): ReviewCheckpoin
   const serialize = async <T>(workspaceId: string, operation: () => Promise<T>): Promise<T> => {
     const previous = operations.get(workspaceId) ?? Promise.resolve();
     let release!: () => void;
-    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     const queued = previous.catch(() => undefined).then(() => gate);
     operations.set(workspaceId, queued);
     await previous.catch(() => undefined);
@@ -100,7 +102,6 @@ export function createReviewCheckpointManager(stateDir: string): ReviewCheckpoin
     }
   };
 
-
   return {
     async initializeWorkspace({ workspaceId, root }) {
       await serialize(workspaceId, () => initializeUnlocked(workspaceId, root));
@@ -121,27 +122,34 @@ export function createReviewCheckpointManager(stateDir: string): ReviewCheckpoin
         const baselineRef = since === "workspace_open" ? state.openRef : state.baselineRef;
         const baseline = (await git(root, ["rev-parse", "--verify", `${baselineRef}^{commit}`], { env })).stdout.trim();
         const current = await createWorkingTreeSnapshot(state);
-        const patch = (await git(root, ["diff", "--binary", "--no-color", baseline, current], {
-          env,
-          maxBuffer: 50 * 1024 * 1024,
-        })).stdout;
-        const numstat = (await git(root, ["diff", "--numstat", "-z", baseline, current], {
-          env,
-          maxBuffer: 50 * 1024 * 1024,
-        })).stdout;
-        const rawDiff = (await git(root, ["diff", "--raw", "--no-abbrev", "-z", baseline, current], {
-          env,
-          maxBuffer: 50 * 1024 * 1024,
-        })).stdout;
+        const patch = (
+          await git(root, ["diff", "--binary", "--no-color", baseline, current], {
+            env,
+            maxBuffer: 50 * 1024 * 1024,
+          })
+        ).stdout;
+        const numstat = (
+          await git(root, ["diff", "--numstat", "-z", baseline, current], {
+            env,
+            maxBuffer: 50 * 1024 * 1024,
+          })
+        ).stdout;
+        const rawDiff = (
+          await git(root, ["diff", "--raw", "--no-abbrev", "-z", baseline, current], {
+            env,
+            maxBuffer: 50 * 1024 * 1024,
+          })
+        ).stdout;
         const files = parseChangedFiles(numstat, rawDiff);
         const summary = summarizeFiles(files);
 
         if (markReviewed) await git(root, ["update-ref", state.baselineRef, current], { env });
 
         return {
-          result: summary.files === 0
-            ? `No changes since ${since === "workspace_open" ? "workspace open" : "last shown changes"}.`
-            : `Changed ${summary.files} ${summary.files === 1 ? "file" : "files"} (+${summary.additions} -${summary.removals}).`,
+          result:
+            summary.files === 0
+              ? `No changes since ${since === "workspace_open" ? "workspace open" : "last shown changes"}.`
+              : `Changed ${summary.files} ${summary.files === 1 ? "file" : "files"} (+${summary.additions} -${summary.removals}).`,
           summary,
           files,
           patch,
@@ -160,6 +168,7 @@ export function createReviewCheckpointManager(stateDir: string): ReviewCheckpoin
 
     status({ workspaceId }) {
       const state = states.get(workspaceId);
+
       return {
         initialized: Boolean(state?.gitRoot && !state.diagnostic),
         diagnostic: state?.diagnostic,
@@ -175,6 +184,7 @@ async function prepareState(reviewRoot: string, workspaceId: string, root: strin
   const eligibility = await getGitEligibility(root);
   if (!eligibility.ok || !eligibility.gitRoot) {
     state.diagnostic = eligibility.message ?? "show_changes requires a Git workspace in this version.";
+
     return state;
   }
 
@@ -188,7 +198,10 @@ async function prepareState(reviewRoot: string, workspaceId: string, root: strin
     state.sourceObjects = sourceObjects;
 
     await mkdir(reviewRoot, { recursive: true });
-    const exists = await stat(join(shadowGitDir, "HEAD")).then(() => true, () => false);
+    const exists = await stat(join(shadowGitDir, "HEAD")).then(
+      () => true,
+      () => false,
+    );
     if (!exists) await git(reviewRoot, ["init", "--bare", shadowGitDir]);
 
     await mkdir(join(shadowGitDir, "objects", "info"), { recursive: true });
@@ -219,6 +232,7 @@ async function prepareState(reviewRoot: string, workspaceId: string, root: strin
   } catch (error) {
     state.diagnostic = error instanceof Error ? error.message : String(error);
   }
+
   return state;
 }
 
@@ -226,7 +240,9 @@ async function readMetadata(path: string): Promise<ReviewMetadata | undefined> {
   try {
     return JSON.parse(await readFile(path, "utf8")) as ReviewMetadata;
   } catch (error) {
-    if (error && typeof error === "object" && "code" in error && (error as { code?: unknown }).code === "ENOENT") return undefined;
+    if (error && typeof error === "object" && "code" in error && (error as { code?: unknown }).code === "ENOENT")
+      return undefined;
+
     throw error;
   }
 }
@@ -241,6 +257,7 @@ async function resolveReviewRef(root: string, ref: string, env: NodeJS.ProcessEn
 
 async function createWorkingTreeSnapshot(state: WorkspaceReviewState): Promise<string> {
   if (!state.gitRoot) throw new Error("Review state is not initialized");
+
   const tempDir = await mkdtemp(join(tmpdir(), "devspace-review-index-"));
   const indexPath = join(tempDir, "index");
   const env = { ...reviewEnv(state), ...checkpointIdentity(), GIT_INDEX_FILE: indexPath };
@@ -250,7 +267,10 @@ async function createWorkingTreeSnapshot(state: WorkspaceReviewState): Promise<s
     await git(state.root, ["read-tree", parent], { env });
     await git(state.root, ["add", "-A", "--", "."], { env });
     const tree = (await git(state.root, ["write-tree"], { env })).stdout.trim();
-    return (await git(state.root, ["commit-tree", tree, "-p", parent, "-m", "DevSpace review snapshot"], { env })).stdout.trim();
+
+    return (
+      await git(state.root, ["commit-tree", tree, "-p", parent, "-m", "DevSpace review snapshot"], { env })
+    ).stdout.trim();
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -284,11 +304,13 @@ function parseRawDiff(output: string): Map<string, FileChange> {
   for (let index = 0; index < fields.length;) {
     const header = fields[index++] ?? "";
     if (!header) continue;
+
     const [, , oldBlob, newBlob, status = ""] = header.split(" ");
     if (status.startsWith("R") || status.startsWith("C")) index += 1;
     const path = fields[index++];
     if (path) changes.set(path, { status, sameBlob: Boolean(oldBlob && oldBlob === newBlob) });
   }
+
   return changes;
 }
 
@@ -303,6 +325,7 @@ function parseChangedFiles(numstat: string, rawDiff: string): ReviewFile[] {
   for (let index = 0; index < fields.length;) {
     const header = fields[index++] ?? "";
     if (!header) continue;
+
     const parts = header.split("\t");
     const additions = parseStatNumber(parts[0]);
     const removals = parseStatNumber(parts[1]);
@@ -311,19 +334,28 @@ function parseChangedFiles(numstat: string, rawDiff: string): ReviewFile[] {
       files.push({ path: inlinePath, type: fileType(changes.get(inlinePath)), additions, removals });
       continue;
     }
+
     const previousPath = fields[index++];
     const path = fields[index++];
     if (!path) continue;
+
     const change = changes.get(path);
     const type = fileType(change);
-    files.push(change?.status.startsWith("R") && previousPath ? { path, previousPath, type, additions, removals } : { path, type, additions, removals });
+    files.push(
+      change?.status.startsWith("R") && previousPath
+        ? { path, previousPath, type, additions, removals }
+        : { path, type, additions, removals },
+    );
   }
+
   return files;
 }
 
 function parseStatNumber(value: string | undefined): number {
   if (!value || value === "-") return 0;
+
   const parsed = Number(value);
+
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
@@ -332,12 +364,17 @@ function fileType(change: FileChange | undefined): ReviewFile["type"] {
   if (kind === "A" || kind === "C") return "new";
   if (kind === "D") return "deleted";
   if (kind === "R") return change?.sameBlob ? "rename-pure" : "rename-changed";
+
   return "change";
 }
 
 function summarizeFiles(files: ReviewFile[]): ReviewSummary {
   return files.reduce<ReviewSummary>(
-    (summary, file) => ({ files: summary.files + 1, additions: summary.additions + file.additions, removals: summary.removals + file.removals }),
+    (summary, file) => ({
+      files: summary.files + 1,
+      additions: summary.additions + file.additions,
+      removals: summary.removals + file.removals,
+    }),
     { files: 0, additions: 0, removals: 0 },
   );
 }

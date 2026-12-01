@@ -1,14 +1,15 @@
 import { timingSafeEqual, randomBytes, randomUUID, createHash } from "node:crypto";
 import type { Request, Response } from "express";
 import { checkResourceAllowed, resourceUrlFromServerUrl } from "@modelcontextprotocol/server";
-import type { AuthInfo, OAuthClientInformationFull, OAuthTokenRevocationRequest, OAuthTokens } from "@modelcontextprotocol/server";
+import type {
+  AuthInfo,
+  OAuthClientInformationFull,
+  OAuthTokenRevocationRequest,
+  OAuthTokens,
+} from "@modelcontextprotocol/server";
 import { OAuthErrorCode, OAuthHttpError } from "./oauth/errors.js";
 import type { AuthorizationParams, OAuthRegisteredClientsStore, OAuthServerProvider } from "./oauth/provider.js";
-import {
-  InMemoryOAuthStateStore,
-  type OAuthStateStore,
-  type StoredOAuthToken,
-} from "./oauth-store.js";
+import { InMemoryOAuthStateStore, type OAuthStateStore, type StoredOAuthToken } from "./oauth-store.js";
 
 export interface OAuthConfig {
   ownerToken: string;
@@ -63,6 +64,7 @@ export class FailedApprovalLimiter {
     const now = this.now();
     this.failures = this.failures.filter((at) => at + this.windowMs > now);
     if (this.failures.length < this.limit) return 0;
+
     return this.failures[0] + this.windowMs - now;
   }
 
@@ -79,6 +81,7 @@ function safeEquals(a: string, b: string): boolean {
   const left = Buffer.from(a);
   const right = Buffer.from(b);
   if (left.byteLength !== right.byteLength) return false;
+
   return timingSafeEqual(left, right);
 }
 
@@ -95,16 +98,20 @@ function getCsrfCookie(req: Request, secure: boolean): string | undefined {
   const cookieName = csrfCookieName(secure);
   const cookies = (req as unknown as { cookies?: Record<string, string> }).cookies;
   if (cookies && typeof cookies[cookieName] === "string") return cookies[cookieName];
+
   // fallback manual parse for environments without cookie-parser
   const header = (req.headers as Record<string, unknown>)?.cookie as string | undefined;
   if (!header || typeof header !== "string") return undefined;
+
   for (const part of header.split(";")) {
     const trimmed = part.trim();
     const eq = trimmed.indexOf("=");
     if (eq === -1) continue;
+
     const name = trimmed.slice(0, eq).trim();
     const value = trimmed.slice(eq + 1).trim();
     if (name !== cookieName) continue;
+
     try {
       return decodeURIComponent(value);
     } catch {
@@ -112,6 +119,7 @@ function getCsrfCookie(req: Request, secure: boolean): string | undefined {
       return undefined;
     }
   }
+
   return undefined;
 }
 
@@ -131,8 +139,10 @@ function setCsrfCookie(res: Response, token: string, secure: boolean): void {
   const anyRes = res as unknown as { cookie?: (name: string, value: string, opts: unknown) => void };
   if (typeof anyRes.cookie === "function") {
     anyRes.cookie(cookieName, token, cookieOpts);
+
     return;
   }
+
   // fallback manual Set-Cookie
   let cookie = `${cookieName}=${encodeURIComponent(token)}; Path=/; Max-Age=${CSRF_MAX_AGE_SECONDS}; HttpOnly; SameSite=Lax`;
   if (secure) cookie += "; Secure";
@@ -150,8 +160,10 @@ function clearCsrfCookie(res: Response, secure: boolean): void {
   const anyRes = res as unknown as { clearCookie?: (name: string, opts: unknown) => void };
   if (typeof anyRes.clearCookie === "function") {
     anyRes.clearCookie(cookieName, { httpOnly: true, secure, sameSite: "lax" as const, path: "/" });
+
     return;
   }
+
   let cookie = `${cookieName}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax`;
   if (secure) cookie += "; Secure";
   const existing = res.getHeader?.("Set-Cookie");
@@ -181,9 +193,7 @@ function formHtml(params: {
 }): string {
   const scopeText = params.scopes.length > 0 ? params.scopes.join(" ") : "devspace";
   const resourceText = params.resource?.href ?? "DevSpace MCP endpoint";
-  const error = params.error
-    ? `<p class="error">${htmlEscape(params.error)}</p>`
-    : "";
+  const error = params.error ? `<p class="error">${htmlEscape(params.error)}</p>` : "";
   const hiddenFields = Object.entries(params.fields)
     .filter((entry): entry is [string, string] => entry[1] !== undefined)
     .map(([name, value]) => `        <input type="hidden" name="${htmlEscape(name)}" value="${htmlEscape(value)}" />`)
@@ -244,6 +254,7 @@ function redirectHostAllowed(redirectUri: string, allowedHosts: string[]): boole
   }
 
   if (["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname)) return true;
+
   return allowedHosts.includes(parsed.hostname);
 }
 
@@ -262,7 +273,10 @@ export class OAuthClientsStore implements OAuthRegisteredClientsStore {
     client: Omit<OAuthClientInformationFull, "client_id" | "client_id_issued_at">,
   ): OAuthClientInformationFull {
     if (!client.redirect_uris.every((uri) => redirectHostAllowed(uri, this.allowedRedirectHosts))) {
-      throw new OAuthHttpError(OAuthErrorCode.InvalidRedirectUri, "Client redirect_uri is not allowed for this DevSpace server");
+      throw new OAuthHttpError(
+        OAuthErrorCode.InvalidRedirectUri,
+        "Client redirect_uri is not allowed for this DevSpace server",
+      );
     }
 
     const now = Math.floor(Date.now() / 1000);
@@ -277,6 +291,7 @@ export class OAuthClientsStore implements OAuthRegisteredClientsStore {
     if (!this.stateStore.saveClientIfBelowLimit(registered, this.maxRetainedClients)) {
       throw new OAuthHttpError(OAuthErrorCode.InvalidClientMetadata, "Client registration capacity reached");
     }
+
     return registered;
   }
 }
@@ -294,25 +309,24 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
     private readonly failedApprovals = new FailedApprovalLimiter(),
   ) {
     const maxRetainedClients = config.maxRetainedClients ?? DEFAULT_MAX_RETAINED_CLIENTS;
-    if (!Number.isSafeInteger(maxRetainedClients) || maxRetainedClients <= 0 ||
-      maxRetainedClients > DEFAULT_MAX_RETAINED_CLIENTS) {
+    if (
+      !Number.isSafeInteger(maxRetainedClients) ||
+      maxRetainedClients <= 0 ||
+      maxRetainedClients > DEFAULT_MAX_RETAINED_CLIENTS
+    ) {
       throw new Error("OAuth maxRetainedClients must be an integer between 1 and 500");
     }
+
     this.resourceServerUrl = resourceUrlFromServerUrl(resourceServerUrl);
     this.stateStore = stateStore;
-    this.clientsStore = new OAuthClientsStore(
-      config.allowedRedirectHosts,
-      stateStore,
-      maxRetainedClients,
-    );
+    this.clientsStore = new OAuthClientsStore(config.allowedRedirectHosts, stateStore, maxRetainedClients);
   }
 
-  async authorize(
-    client: OAuthClientInformationFull,
-    params: AuthorizationParams,
-    res: Response,
-  ): Promise<void> {
-    if (!params.resource || !checkResourceAllowed({ requestedResource: params.resource, configuredResource: this.resourceServerUrl })) {
+  async authorize(client: OAuthClientInformationFull, params: AuthorizationParams, res: Response): Promise<void> {
+    if (
+      !params.resource ||
+      !checkResourceAllowed({ requestedResource: params.resource, configuredResource: this.resourceServerUrl })
+    ) {
       throw new OAuthHttpError(OAuthErrorCode.InvalidRequest, "Invalid or missing OAuth resource");
     }
     if (!requestedScopesAllowed(params.scopes ?? [], this.config.scopes)) {
@@ -332,6 +346,7 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
           fields: { ...authorizationFormFields(client, params), csrf_token: csrf },
         }),
       );
+
       return;
     }
 
@@ -354,6 +369,7 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
     const bodyCsrf = String((res.req.body as Record<string, unknown>)?.csrf_token ?? "");
     if (!cookieCsrf || !bodyCsrf || !safeEquals(bodyCsrf, cookieCsrf)) {
       rejectWithForm(400, "Invalid request.");
+
       return;
     }
 
@@ -361,6 +377,7 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
     if (retryAfterMs > 0) {
       res.setHeader("Retry-After", String(Math.ceil(retryAfterMs / 1000)));
       rejectWithForm(429, "Too many failed approval attempts. Try again later.");
+
       return;
     }
 
@@ -368,6 +385,7 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
     if (!safeEquals(providedToken, this.config.ownerToken)) {
       this.failedApprovals.recordFailure();
       rejectWithForm(401, "The Owner password was not accepted.");
+
       return;
     }
 
@@ -385,11 +403,9 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
     res.redirect(302, redirectUrl.href);
   }
 
-  async challengeForAuthorizationCode(
-    client: OAuthClientInformationFull,
-    authorizationCode: string,
-  ): Promise<string> {
+  async challengeForAuthorizationCode(client: OAuthClientInformationFull, authorizationCode: string): Promise<string> {
     const record = this.validCodeRecord(client, authorizationCode);
+
     return record.params.codeChallenge;
   }
 
@@ -404,11 +420,15 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
     if (redirectUri && redirectUri !== record.params.redirectUri) {
       throw new OAuthHttpError(OAuthErrorCode.InvalidGrant, "redirect_uri does not match the authorization request");
     }
-    if (resource && !checkResourceAllowed({ requestedResource: resource, configuredResource: this.resourceServerUrl })) {
+    if (
+      resource &&
+      !checkResourceAllowed({ requestedResource: resource, configuredResource: this.resourceServerUrl })
+    ) {
       throw new OAuthHttpError(OAuthErrorCode.InvalidGrant, "Invalid resource");
     }
 
     this.codes.delete(authorizationCode);
+
     return this.issueTokens(client.client_id, record.params.scopes ?? this.config.scopes, record.params.resource);
   }
 
@@ -423,7 +443,10 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
     if (!record || record.clientId !== client.client_id || record.expiresAt < Math.floor(Date.now() / 1000)) {
       throw new OAuthHttpError(OAuthErrorCode.InvalidGrant, "Invalid refresh token");
     }
-    if (resource && !checkResourceAllowed({ requestedResource: resource, configuredResource: this.resourceServerUrl })) {
+    if (
+      resource &&
+      !checkResourceAllowed({ requestedResource: resource, configuredResource: this.resourceServerUrl })
+    ) {
       throw new OAuthHttpError(OAuthErrorCode.InvalidGrant, "Invalid resource");
     }
 
@@ -433,6 +456,7 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
     }
 
     this.stateStore.deleteToken(hashedRefreshToken, "refresh");
+
     return this.issueTokens(client.client_id, requestedScopes, resource ?? record.resource);
   }
 
@@ -463,6 +487,7 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
     const hashed = hashToken(request.token);
     const record = this.stateStore.findToken(hashed);
     if (!record || record.clientId !== client.client_id) return;
+
     if (record.tokenType === "refresh") {
       this.stateStore.deleteRefreshTokenAndClientAccessTokens(hashed, client.client_id);
     } else {
@@ -470,14 +495,12 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
     }
   }
 
-  private validCodeRecord(
-    client: OAuthClientInformationFull,
-    authorizationCode: string,
-  ): AuthorizationCodeRecord {
+  private validCodeRecord(client: OAuthClientInformationFull, authorizationCode: string): AuthorizationCodeRecord {
     const record = this.codes.get(authorizationCode);
     if (!record || record.clientId !== client.client_id || record.expiresAtMs < Date.now()) {
       throw new OAuthHttpError(OAuthErrorCode.InvalidGrant, "Invalid authorization code");
     }
+
     return record;
   }
 

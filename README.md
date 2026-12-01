@@ -202,6 +202,7 @@ devspace doctor
 - [Configuration Reference](docs/configuration.md)
 - [Security Model](docs/security.md)
 - [Troubleshooting Gotchas](docs/gotchas.md)
+- [Contributing](CONTRIBUTING.md) and [Coding Guidelines](docs/coding-guidelines.md)
 
 ## Philosophy
 
@@ -230,17 +231,31 @@ between, come hang out with me on [X](https://x.com/wshxnv).
 
 ## Local Development
 
-For working on DevSpace itself:
+For working on DevSpace itself, from a fresh clone (Node `>=24 <27`, Bun `>=1.4`, and `tmux` for the tests):
 
 ```bash
-bun install
+bun install --frozen-lockfile
+bun run build:check   # builds dist/
+bun run smoke         # starts dist/cli.js serve and calls it over /mcp
+```
+
+The smoke run reads a file inside a throwaway root and is refused one outside it:
+
+```text
+read note.txt: hello from the project
+read ../outside/secret.txt: refused (Path is outside workspace root: ../outside/secret.txt)
+smoke passed
+```
+
+Then format and check a change with `bun run format` and `bun run verify` (what CI runs). [CONTRIBUTING.md](CONTRIBUTING.md) explains where a new tool goes, and [docs/coding-guidelines.md](docs/coding-guidelines.md) covers the code conventions.
+
+Other commands:
+
+```bash
 bun run dev
-bun run typecheck
-bun test # or: bun run test
-bun run build:check
+bun run start
 bun run build # versioned build: bumps patch and updates CHANGELOG.md
 bun run rebuild:local # versioned build, restart devspace.service, verify /healthz
-bun run start
 ```
 
 Use `bun run build -- --bump minor` or `bun run build -- --bump major` when a

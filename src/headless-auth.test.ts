@@ -44,6 +44,7 @@ function oauthFetch(): typeof fetch {
       assert.equal(registration.client_name, "Hermes Agent");
       assert.deepEqual(registration.redirect_uris, ["http://127.0.0.1:19877/callback"]);
       assert.equal(registration.token_endpoint_auth_method, "none");
+
       return Response.json({
         client_id: "devspace-client",
         client_id_issued_at: 123,
@@ -59,6 +60,7 @@ function oauthFetch(): typeof fetch {
       if (isGet) {
         const csrf = "test-csrf-token-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
         const html = `<!doctype html><html><body><form method="post"><input type="hidden" name="csrf_token" value="${csrf}" /></form></body></html>`;
+
         return new Response(html, {
           status: 200,
           headers: {
@@ -67,16 +69,22 @@ function oauthFetch(): typeof fetch {
           },
         });
       }
+
       const authorization = new URLSearchParams(String(init?.body));
       assert.equal(authorization.get("owner_token"), "owner-secret");
       assert.equal(authorization.get("resource"), "https://devspace.example.com/mcp");
       assert.equal(authorization.get("code_challenge_method"), "S256");
+
       // csrf_token is now required; verify it's present and matches cookie if provided
       const csrfFromBody = authorization.get("csrf_token");
       if (csrfFromBody) {
-        const cookieHeader = (init?.headers as Record<string, string> | undefined)?.Cookie ?? (init?.headers as Record<string, string> | undefined)?.cookie ?? "";
+        const cookieHeader =
+          (init?.headers as Record<string, string> | undefined)?.Cookie ??
+          (init?.headers as Record<string, string> | undefined)?.cookie ??
+          "";
         if (cookieHeader) assert.ok(cookieHeader.includes(csrfFromBody));
       }
+
       return new Response(null, {
         status: 302,
         headers: { Location: `http://127.0.0.1:19877/callback?code=code-1&state=${authorization.get("state")}` },
@@ -87,6 +95,7 @@ function oauthFetch(): typeof fetch {
       assert.equal(token.get("grant_type"), "authorization_code");
       assert.equal(token.get("code"), "code-1");
       assert.equal(Boolean(token.get("code_verifier")), true);
+
       return Response.json({
         access_token: "access-secret",
         token_type: "bearer",
@@ -95,6 +104,7 @@ function oauthFetch(): typeof fetch {
         scope: "devspace:read devspace:write",
       });
     }
+
     throw new Error(`Unexpected request: ${url}`);
   };
 }
@@ -120,28 +130,53 @@ describe("headless OAuth minting", () => {
   it("rejects insecure and cross-origin OAuth endpoints before sending the owner password", async () => {
     let fetches = 0;
     await assert.rejects(
-      () => mintHeadlessOAuth({ baseUrl: "http://devspace.example.com", ownerToken: "owner-secret", fetchImpl: async () => { fetches += 1; return Response.json({}); } }),
+      () =>
+        mintHeadlessOAuth({
+          baseUrl: "http://devspace.example.com",
+          ownerToken: "owner-secret",
+          fetchImpl: async () => {
+            fetches += 1;
+
+            return Response.json({});
+          },
+        }),
       /HTTPS unless it is loopback/,
     );
     assert.equal(fetches, 0);
+
     const calls: RequestInit[] = [];
     await assert.rejects(
-      () => mintHeadlessOAuth({
-        baseUrl: "https://devspace.example.com",
-        ownerToken: "owner-secret",
-        fetchImpl: async (_url, init) => {
-          calls.push(init ?? {});
-          if (calls.length === 1) return Response.json({ authorization_endpoint: "https://evil.example/authorize", token_endpoint: "https://devspace.example.com/token", registration_endpoint: "https://devspace.example.com/register" });
-          return Response.json({ resource: "https://devspace.example.com/mcp" });
-        },
-      }),
+      () =>
+        mintHeadlessOAuth({
+          baseUrl: "https://devspace.example.com",
+          ownerToken: "owner-secret",
+          fetchImpl: async (_url, init) => {
+            calls.push(init ?? {});
+            if (calls.length === 1)
+              return Response.json({
+                authorization_endpoint: "https://evil.example/authorize",
+                token_endpoint: "https://devspace.example.com/token",
+                registration_endpoint: "https://devspace.example.com/register",
+              });
+
+            return Response.json({ resource: "https://devspace.example.com/mcp" });
+          },
+        }),
       /must use OAuth server origin/,
     );
-    assert.equal(calls.some((init) => String(init.body).includes("owner-secret")), false);
+    assert.equal(
+      calls.some((init) => String(init.body).includes("owner-secret")),
+      false,
+    );
   });
 
   it("resolves path-prefixed base URLs to the server's root well-known routes", async () => {
-    const result = await mintHeadlessOAuth({ baseUrl: "https://devspace.example.com/prefix///", ownerToken: "owner-secret", clientName: "Hermes Agent", fetchImpl: oauthFetch() });
+    const result = await mintHeadlessOAuth({
+      baseUrl: "https://devspace.example.com/prefix///",
+      ownerToken: "owner-secret",
+      clientName: "Hermes Agent",
+      fetchImpl: oauthFetch(),
+    });
     assert.equal(result.resource, "https://devspace.example.com/mcp");
   });
 
@@ -159,7 +194,10 @@ describe("headless OAuth minting", () => {
     dirs.push(dir);
     const circular: Record<string, unknown> = {};
     circular.self = circular;
-    await assert.rejects(() => writeOAuthBundle(join(dir, "oauth.json"), circular as unknown as HeadlessOAuthBundle), /circular/i);
+    await assert.rejects(
+      () => writeOAuthBundle(join(dir, "oauth.json"), circular as unknown as HeadlessOAuthBundle),
+      /circular/i,
+    );
     assert.deepEqual(await readdir(dir), []);
   });
 
@@ -194,13 +232,37 @@ describe("headless OAuth minting", () => {
   it("rejects a conflicting Hermes client_id before OAuth side effects", async () => {
     const dir = await mkdtemp(join(tmpdir(), "devspace-hermes-config-"));
     dirs.push(dir);
-    await writeFile(join(dir, "config.yaml"), "mcp_servers:\n  devspace:\n    oauth:\n      client_id: preregistered-client\n");
-    await assert.rejects(() => assertHermesOAuthConfigCompatible(dir, "devspace"), /remove that setting before headless minting/);
+    await writeFile(
+      join(dir, "config.yaml"),
+      "mcp_servers:\n  devspace:\n    oauth:\n      client_id: preregistered-client\n",
+    );
     await assert.rejects(
-      () => execFileAsync(process.execPath, ["--import", "tsx", "src/cli.ts", "auth", "mint", "--url", "http://127.0.0.1:1", "--owner-token", "owner-secret", "--hermes-home", dir], { cwd: process.cwd() }),
+      () => assertHermesOAuthConfigCompatible(dir, "devspace"),
+      /remove that setting before headless minting/,
+    );
+    await assert.rejects(
+      () =>
+        execFileAsync(
+          process.execPath,
+          [
+            "--import",
+            "tsx",
+            "src/cli.ts",
+            "auth",
+            "mint",
+            "--url",
+            "http://127.0.0.1:1",
+            "--owner-token",
+            "owner-secret",
+            "--hermes-home",
+            dir,
+          ],
+          { cwd: process.cwd() },
+        ),
       (error: any) => {
         assert.match(error.stderr, /configures oauth\.client_id/);
         assert.doesNotMatch(error.stderr, /fetch failed|ECONNREFUSED/);
+
         return true;
       },
     );
@@ -210,9 +272,14 @@ describe("headless OAuth minting", () => {
     const dir = await mkdtemp(join(tmpdir(), "devspace-hermes-"));
     dirs.push(dir);
     const paths = await writeHermesOAuthFiles(dir, "devspace", await bundle(), 1_000_000);
-    assert.deepEqual(paths.map((path) => path.split("/").pop()), ["devspace.json", "devspace.client.json", "devspace.meta.json"]);
+    assert.deepEqual(
+      paths.map((path) => path.split("/").pop()),
+      ["devspace.json", "devspace.client.json", "devspace.meta.json"],
+    );
+
     const token = JSON.parse(await readFile(paths[0], "utf8"));
     assert.equal(token.expires_at, 4600);
+
     for (const path of paths) assert.equal((await stat(path)).mode & 0o777, 0o600);
   });
 
@@ -227,7 +294,10 @@ describe("headless OAuth minting", () => {
       const dir = await mkdtemp(join(tmpdir(), "devspace-hermes-name-"));
       dirs.push(dir);
       const paths = await writeHermesOAuthFiles(dir, serverName, await bundle());
-      assert.deepEqual(paths.map((path) => path.split("/").pop()), [`${expected}.json`, `${expected}.client.json`, `${expected}.meta.json`]);
+      assert.deepEqual(
+        paths.map((path) => path.split("/").pop()),
+        [`${expected}.json`, `${expected}.client.json`, `${expected}.meta.json`],
+      );
     });
   }
 
@@ -236,19 +306,29 @@ describe("headless OAuth minting", () => {
   });
 
   it("rejects invalid output destination combinations before OAuth side effects", async () => {
-    for (const args of [
-      [],
-      ["--output", "/tmp/devspace-unused.json", "--hermes-home", "/tmp/devspace-unused-home"],
-    ]) {
+    for (const args of [[], ["--output", "/tmp/devspace-unused.json", "--hermes-home", "/tmp/devspace-unused-home"]]) {
       await assert.rejects(
-        () => execFileAsync(process.execPath, [
-          "--import", "tsx", "src/cli.ts", "auth", "mint",
-          "--owner-token", "owner-secret", "--url", "http://127.0.0.1:1",
-          ...args,
-        ], { cwd: process.cwd() }),
+        () =>
+          execFileAsync(
+            process.execPath,
+            [
+              "--import",
+              "tsx",
+              "src/cli.ts",
+              "auth",
+              "mint",
+              "--owner-token",
+              "owner-secret",
+              "--url",
+              "http://127.0.0.1:1",
+              ...args,
+            ],
+            { cwd: process.cwd() },
+          ),
         (error: Error & { stderr?: string }) => {
           assert.match(error.stderr ?? "", /Specify exactly one of --output <file> or --hermes-home <directory>/);
           assert.doesNotMatch(error.stderr ?? "", /fetch failed|ECONNREFUSED/);
+
           return true;
         },
       );
@@ -256,9 +336,9 @@ describe("headless OAuth minting", () => {
   });
 
   it("documents auth mint options in CLI help", async () => {
-    const result = await execFileAsync(process.execPath, [
-      "--import", "tsx", "src/cli.ts", "auth", "mint", "--help",
-    ], { cwd: process.cwd() });
+    const result = await execFileAsync(process.execPath, ["--import", "tsx", "src/cli.ts", "auth", "mint", "--help"], {
+      cwd: process.cwd(),
+    });
     assert.match(result.stdout, /--output <file>/);
     assert.match(result.stdout, /--hermes-home <directory>/);
     assert.match(result.stdout, /--owner-token <password>/);
@@ -266,14 +346,26 @@ describe("headless OAuth minting", () => {
 
   it("rejects duplicate options and invalid auth help before OAuth side effects", async () => {
     for (const args of [
-      ["mint", "--url", "http://127.0.0.1:1", "--owner-token", "owner-secret", "--output", "/tmp/devspace-a.json", "--output", "/tmp/devspace-b.json"],
+      [
+        "mint",
+        "--url",
+        "http://127.0.0.1:1",
+        "--owner-token",
+        "owner-secret",
+        "--output",
+        "/tmp/devspace-a.json",
+        "--output",
+        "/tmp/devspace-b.json",
+      ],
       ["nope", "--help"],
     ]) {
       await assert.rejects(
-        () => execFileAsync(process.execPath, ["--import", "tsx", "src/cli.ts", "auth", ...args], { cwd: process.cwd() }),
+        () =>
+          execFileAsync(process.execPath, ["--import", "tsx", "src/cli.ts", "auth", ...args], { cwd: process.cwd() }),
         (error: any) => {
           assert.equal(error.code, 1);
           assert.doesNotMatch(error.stderr, /fetch failed|ECONNREFUSED/);
+
           return true;
         },
       );

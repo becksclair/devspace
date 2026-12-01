@@ -7,7 +7,6 @@ import { join } from "node:path";
 import type { ServerConfig } from "./config.js";
 import { SqliteOAuthStateStore } from "./oauth-store.js";
 import { createServer } from "./server.js";
-import { DEVSPACE_VERSION } from "./version.js";
 import { normalizeRootPolicies } from "./roots.js";
 
 const root = await mkdtemp(join(tmpdir(), "devspace-server-multi-read-test-"));
@@ -118,8 +117,10 @@ try {
     },
   });
   assert.equal(initializeResponse.status, 200);
+
   const sessionId = initializeResponse.headers.get("mcp-session-id");
   assert.ok(sessionId);
+
   await initializeResponse.text();
   const initializedResponse = await postMcp(
     endpoint,
@@ -139,6 +140,7 @@ try {
     reads: [{ path: "a.txt" }, { path: "missing.txt" }],
   });
   assert.notEqual(mixed.result?.isError, true, JSON.stringify(mixed.result?.content));
+
   const mixedStructured = mixed.result?.structuredContent as { result?: unknown; results?: ReadResult[] };
   assert.equal(typeof mixedStructured.result, "string");
   assert.ok(
@@ -155,7 +157,8 @@ try {
     reads: [{ path: "a.txt" }, { path: "b.txt" }],
   });
   assert.notEqual(allOk.result?.isError, true, JSON.stringify(allOk.result?.content));
-  const allOkResults = (allOk.result?.structuredContent as { results?: ReadResult[] }).results ?? [];
+
+  const allOkResults = (allOk.result!.structuredContent as { results?: ReadResult[] }).results ?? [];
   assert.equal(allOkResults.length, 2);
   assert.ok(allOkResults.every((r) => r.status === "ok"));
 
@@ -187,6 +190,7 @@ async function callTool(
     sessionId,
   );
   assert.equal(response.status, 200);
+
   return parseSsePayload(await response.text()) as ToolResponse;
 }
 
@@ -206,6 +210,7 @@ function postMcp(endpoint: string, body: unknown, sessionId?: string): Promise<R
 function parseSsePayload(responseText: string): unknown {
   const dataLine = responseText.split("\n").find((line) => line.startsWith("data: "));
   if (!dataLine) throw new Error(`SSE response contained no data line: ${responseText}`);
+
   return JSON.parse(dataLine.slice("data: ".length));
 }
 

@@ -54,7 +54,10 @@ if (createdManifest) {
   await mkdir(manifestDir, { recursive: true });
   await mkdir(assetsDir, { recursive: true });
   await writeFile(placeholderAsset, "");
-  await writeFile(manifestPath, JSON.stringify({ "workspace-app.html": { file: "assets/workspace-app-placeholder.js" } }));
+  await writeFile(
+    manifestPath,
+    JSON.stringify({ "workspace-app.html": { file: "assets/workspace-app-placeholder.js" } }),
+  );
 }
 
 function configFor(stateDir: string, widgets: WidgetMode): ServerConfig {
@@ -180,31 +183,52 @@ async function listWire(widgets: WidgetMode): Promise<WireLists> {
     });
     const sessionId = initialized.sessionId;
     assert.ok(sessionId, "initialize assigns a session");
+
     await post(endpoint, { jsonrpc: "2.0", method: "notifications/initialized" }, sessionId);
     const tools = await post(endpoint, { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }, sessionId);
     assert.equal(tools.error, undefined, "tools/list succeeds");
+
     const resources = await post(endpoint, { jsonrpc: "2.0", id: 3, method: "resources/list", params: {} }, sessionId);
-    const templates = await post(endpoint, { jsonrpc: "2.0", id: 4, method: "resources/templates/list", params: {} }, sessionId);
+    const templates = await post(
+      endpoint,
+      { jsonrpc: "2.0", id: 4, method: "resources/templates/list", params: {} },
+      sessionId,
+    );
     const unregisteredCalls: WireLists["unregisteredCalls"] = {};
     for (const [index, name] of ["no_such_tool", "show_changes"].entries()) {
-      const call = await post(endpoint, { jsonrpc: "2.0", id: 5 + index, method: "tools/call", params: { name, arguments: {} } }, sessionId);
+      const call = await post(
+        endpoint,
+        { jsonrpc: "2.0", id: 5 + index, method: "tools/call", params: { name, arguments: {} } },
+        sessionId,
+      );
       unregisteredCalls[name] = { result: call.result, error: call.error };
     }
     const reads: WireLists["reads"] = {};
     const listed = (resources.result as { resources?: WireResource[] } | undefined)?.resources?.[0]?.uri;
     if (listed) {
       for (const [index, uri] of [listed, EARLIER_BUILD_URI, ...FOREIGN_URIS].entries()) {
-        const read = await post(endpoint, { jsonrpc: "2.0", id: 20 + index, method: "resources/read", params: { uri } }, sessionId);
+        const read = await post(
+          endpoint,
+          { jsonrpc: "2.0", id: 20 + index, method: "resources/read", params: { uri } },
+          sessionId,
+        );
         reads[uri] = { result: read.result, error: read.error };
       }
     }
     const assets: WireLists["assets"] = {};
-    const cardHtml = listed ? (reads[listed]?.result as { contents?: Array<{ text?: string }> } | undefined)?.contents?.[0]?.text ?? "" : "";
+    const cardHtml = listed
+      ? ((reads[listed]?.result as { contents?: Array<{ text?: string }> } | undefined)?.contents?.[0]?.text ?? "")
+      : "";
     const entryPaths = [...cardHtml.matchAll(/\/mcp-app-assets(\/assets\/[^"]+)"/g)].map((match) => match[1]);
     for (const path of [...entryPaths, ...STALE_ENTRY_PATHS, ...FOREIGN_ASSET_PATHS]) {
       const response = await fetch(`${endpoint.replace(/\/mcp$/, "")}/mcp-app-assets${path}`);
-      assets[path] = { status: response.status, cacheControl: response.headers.get("cache-control"), body: await response.text() };
+      assets[path] = {
+        status: response.status,
+        cacheControl: response.headers.get("cache-control"),
+        body: await response.text(),
+      };
     }
+
     return {
       assets,
       reads,
@@ -222,7 +246,11 @@ async function listWire(widgets: WidgetMode): Promise<WireLists> {
   }
 }
 
-async function post(endpoint: string, body: unknown, sessionId?: string): Promise<{ sessionId?: string; result?: unknown; error?: { code: number; message?: string } }> {
+async function post(
+  endpoint: string,
+  body: unknown,
+  sessionId?: string,
+): Promise<{ sessionId?: string; result?: unknown; error?: { code: number; message?: string } }> {
   const response = await fetch(endpoint, {
     method: "POST",
     headers: {
@@ -234,37 +262,57 @@ async function post(endpoint: string, body: unknown, sessionId?: string): Promis
     body: JSON.stringify(body),
   });
   assert.ok(response.ok, `${JSON.stringify(body)} answered HTTP ${response.status}`);
+
   const text = await response.text();
-  const data = text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => line.slice(6)).join("");
-  const message = data ? (JSON.parse(data) as { result?: unknown; error?: { code: number; message?: string } }) : undefined;
-  return { sessionId: response.headers.get("mcp-session-id") ?? undefined, result: message?.result, error: message?.error };
+  const data = text
+    .split("\n")
+    .filter((line) => line.startsWith("data: "))
+    .map((line) => line.slice(6))
+    .join("");
+  const message = data
+    ? (JSON.parse(data) as { result?: unknown; error?: { code: number; message?: string } })
+    : undefined;
+
+  return {
+    sessionId: response.headers.get("mcp-session-id") ?? undefined,
+    result: message?.result,
+    error: message?.error,
+  };
 }
 
 function assertToolSchemas(tools: WireTool[]): void {
   assert.ok(tools.length > 0);
+
   for (const tool of tools) {
     assert.equal(tool.inputSchema.type, "object", `${tool.name} inputSchema is an object schema`);
     assert.equal(tool.inputSchema.$schema, JSON_SCHEMA_2020_12, `${tool.name} inputSchema is JSON Schema 2020-12`);
+
     if (tool.outputSchema) {
       assert.equal(tool.outputSchema.type, "object", `${tool.name} outputSchema is an object schema`);
       assert.equal(tool.outputSchema.$schema, JSON_SCHEMA_2020_12, `${tool.name} outputSchema is JSON Schema 2020-12`);
     }
     assert.equal("execution" in tool, false, `${tool.name} advertises no execution (task support)`);
   }
-  assert.ok(tools.some((tool) => tool.outputSchema), "some tools declare an outputSchema");
+  assert.ok(
+    tools.some((tool) => tool.outputSchema),
+    "some tools declare an outputSchema",
+  );
 }
 
 try {
   const full = await listWire("full");
   assertToolSchemas(full.tools);
   assert.equal(full.resources.resources?.length, 1, "widgets on list exactly the workspace card resource");
+
   const [card] = full.resources.resources;
   assert.match(card.uri, /^ui:\/\/devspace\/workspace-app-[a-f0-9]{12}\.html$/);
   assert.equal(card.name, "DevSpace Workspace Card");
   assert.equal(card.mimeType, "text/html;profile=mcp-app");
   assert.deepEqual(Object.keys(card._meta ?? {}).sort(), ["openai/widgetCSP", "ui"]);
+
   const widgetTools = full.tools.filter((tool) => tool._meta?.ui?.resourceUri !== undefined);
   assert.ok(widgetTools.length > 0, "tools reference the card");
+
   for (const tool of widgetTools) {
     assert.equal(tool._meta?.ui?.resourceUri, card.uri, `${tool.name} references the listed card`);
     assert.equal(tool._meta?.["ui/resourceUri"], card.uri, `${tool.name} carries the legacy ui/resourceUri key`);
@@ -272,16 +320,26 @@ try {
   // The card is also readable under earlier builds' addresses; that is advertised as one template
   // and adds nothing to resources/list.
   assert.deepEqual(
-    (full.templates.resourceTemplates as Array<{ uriTemplate: string; mimeType?: string }>).map((template) => [template.uriTemplate, template.mimeType]),
+    (full.templates.resourceTemplates as Array<{ uriTemplate: string; mimeType?: string }>).map((template) => [
+      template.uriTemplate,
+      template.mimeType,
+    ]),
     [["ui://devspace/workspace-app-{build}.html", "text/html;profile=mcp-app"]],
   );
+
   process.stdout.write("ok - widgets full: 2020-12 schemas, no execution, one content-hashed card resource\n");
 
   // A host keeps the card's address from its last scan, and the address changes with every widget
   // build: an earlier build's address is answered with the current bundle, under the address asked for.
   assert.notEqual(card.uri, EARLIER_BUILD_URI);
   assert.equal(isWorkspaceAppResourceUri(card.uri), true, "the pattern matches the address the server really produces");
-  const readContents = (uri: string) => (full.reads[uri]?.result as { contents: Array<{ uri: string; mimeType: string; text: string; _meta?: Record<string, unknown> }> } | undefined)?.contents;
+
+  const readContents = (uri: string) =>
+    (
+      full.reads[uri]?.result as
+        | { contents: Array<{ uri: string; mimeType: string; text: string; _meta?: Record<string, unknown> }> }
+        | undefined
+    )?.contents;
   const current = readContents(card.uri);
   const earlier = readContents(EARLIER_BUILD_URI);
   assert.equal(current?.length, 1);
@@ -292,25 +350,34 @@ try {
   assert.equal(earlier?.[0]?.text, current?.[0]?.text, "with the current bundle");
   assert.equal(earlier?.[0]?.mimeType, "text/html;profile=mcp-app");
   assert.deepEqual(earlier?.[0]?._meta, current?.[0]?._meta);
+
   for (const uri of FOREIGN_URIS) {
     assert.equal(full.reads[uri]?.result, undefined, `${uri}: no contents`);
     assert.equal(full.reads[uri]?.error?.code, -32602, `${uri}: not found`);
     assert.match(full.reads[uri]?.error?.message ?? "", /^Resource not found: /, `${uri}: the SDK's not-found message`);
   }
-  process.stdout.write("ok - an earlier build's card address reads the current bundle; foreign addresses are not found\n");
+  process.stdout.write(
+    "ok - an earlier build's card address reads the current bundle; foreign addresses are not found\n",
+  );
 
   // A host can paint its cached copy of the card before re-reading it, and that copy names the
   // previous build's entry script and stylesheet: those names are answered with the current entry
   // files, uncached. Nothing else under /mcp-app-assets changes.
-  const scriptPath = Object.keys(full.assets).find((path) => path.endsWith(".js") && !STALE_ENTRY_PATHS.includes(path) && !FOREIGN_ASSET_PATHS.includes(path));
-  const stylePath = Object.keys(full.assets).find((path) => path.endsWith(".css") && !STALE_ENTRY_PATHS.includes(path) && !FOREIGN_ASSET_PATHS.includes(path));
+  const scriptPath = Object.keys(full.assets).find(
+    (path) => path.endsWith(".js") && !STALE_ENTRY_PATHS.includes(path) && !FOREIGN_ASSET_PATHS.includes(path),
+  );
+  const stylePath = Object.keys(full.assets).find(
+    (path) => path.endsWith(".css") && !STALE_ENTRY_PATHS.includes(path) && !FOREIGN_ASSET_PATHS.includes(path),
+  );
   assert.ok(scriptPath, "the card HTML names its entry script");
   assert.equal(full.assets[scriptPath]?.status, 200);
   assert.match(full.assets[scriptPath]?.cacheControl ?? "", /immutable/, "the current entry is cached immutably");
+
   const staleScript = full.assets["/assets/workspace-app-AAAAAAAA.js"];
   assert.equal(staleScript?.status, 200, "another build's entry script name is answered");
   assert.equal(staleScript?.body, full.assets[scriptPath]?.body, "with the current entry script");
   assert.equal(staleScript?.cacheControl, "no-cache", "and is not cached under the other build's name");
+
   const staleStyle = full.assets["/assets/workspace-app-AAAAAAAA.css"];
   if (stylePath) {
     assert.equal(staleStyle?.status, 200, "another build's stylesheet name is answered");
@@ -323,10 +390,17 @@ try {
   const entry = { file: "assets/workspace-app-BBBBBBBB.js", css: ["assets/workspace-app-CCCCCCCC.css"] };
   assert.equal(currentEntryAssetFor("/assets/workspace-app-AAAAAAAA.js", entry), entry.file);
   assert.equal(currentEntryAssetFor("/assets/workspace-app-AAAAAAAA.css", entry), entry.css[0]);
-  assert.equal(currentEntryAssetFor(`/${entry.file}`, entry), undefined, "the current name is served as a normal asset");
+  assert.equal(
+    currentEntryAssetFor(`/${entry.file}`, entry),
+    undefined,
+    "the current name is served as a normal asset",
+  );
   assert.equal(currentEntryAssetFor("/assets/workspace-app-AAAAAAAA.css", { file: entry.file }), undefined);
   assert.equal(currentEntryAssetFor("/assets/react-vendor-AAAAAAAA.js", entry), undefined);
-  process.stdout.write("ok - another build's entry script and stylesheet names load the current entry; nothing else is aliased\n");
+
+  process.stdout.write(
+    "ok - another build's entry script and stylesheet names load the current entry; nothing else is aliased\n",
+  );
 
   // A release lives below a dot-directory (~/.local/opt/devspace/releases/...). Express refuses an
   // absolute path that contains one, so the aliased file must be sent relative to the build root.
@@ -356,18 +430,36 @@ try {
 
   // SDK v2 / MCP specification behavior: tools/call for a tool the session does not register is a
   // JSON-RPC -32602 error, not a tool result with isError (SDK v1 answered isError: true).
-  assert.equal(full.tools.some((tool) => tool.name === "show_changes"), false, "show_changes is not registered with widgets full");
+  assert.equal(
+    full.tools.some((tool) => tool.name === "show_changes"),
+    false,
+    "show_changes is not registered with widgets full",
+  );
+
   for (const name of ["no_such_tool", "show_changes"]) {
     assert.equal(full.unregisteredCalls[name]?.result, undefined, `${name}: no tool result`);
-    assert.deepEqual(full.unregisteredCalls[name]?.error, { code: -32602, message: `Tool ${name} not found` }, `${name}: JSON-RPC invalid params`);
+    assert.deepEqual(
+      full.unregisteredCalls[name]?.error,
+      { code: -32602, message: `Tool ${name} not found` },
+      `${name}: JSON-RPC invalid params`,
+    );
   }
   process.stdout.write("ok - tools/call for an unregistered tool answers JSON-RPC -32602\n");
 
   const off = await listWire("off");
   assertToolSchemas(off.tools);
-  assert.equal(off.resources.error?.code, -32601, "widgets off: no resources capability, so resources/list is not found");
+  assert.equal(
+    off.resources.error?.code,
+    -32601,
+    "widgets off: no resources capability, so resources/list is not found",
+  );
   assert.equal(off.templates.error?.code, -32601, "widgets off: resources/templates/list is not found");
-  assert.equal(off.tools.some((tool) => tool._meta?.ui !== undefined), false, "widgets off: no tool references a UI resource");
+  assert.equal(
+    off.tools.some((tool) => tool._meta?.ui !== undefined),
+    false,
+    "widgets off: no tool references a UI resource",
+  );
+
   process.stdout.write("ok - widgets off: 2020-12 schemas, no execution, no resources capability\n");
 } finally {
   if (createdManifest) await rm(manifestPath, { force: true });

@@ -28,12 +28,21 @@ function event(seq: number, overrides: Partial<WorkspaceActivityEvent> = {}): Wo
   };
 }
 
-function page(events: WorkspaceActivityEvent[], latestSeq = events.at(-1)?.seq ?? 0, totalOperations = events.length): WorkspaceActivityPage {
+function page(
+  events: WorkspaceActivityEvent[],
+  latestSeq = events.at(-1)?.seq ?? 0,
+  totalOperations = events.length,
+): WorkspaceActivityPage {
   return { events, latestSeq, totalOperations };
 }
 
 // The first poll returns at once; later polls long-poll from the cursor.
-assert.deepEqual(activityPollArguments("ws", EMPTY_ACTIVITY_FEED), { workspaceId: "ws", afterSeq: 0, limit: 200, waitMs: 0 });
+assert.deepEqual(activityPollArguments("ws", EMPTY_ACTIVITY_FEED), {
+  workspaceId: "ws",
+  afterSeq: 0,
+  limit: 200,
+  waitMs: 0,
+});
 
 let feed = applyActivityPage(EMPTY_ACTIVITY_FEED, page([event(1), event(2)]));
 assert.equal(feed.enabled, true);
@@ -45,6 +54,7 @@ assert.deepEqual(activityPollArguments("ws", feed), { workspaceId: "ws", afterSe
 feed = applyActivityPage(feed, page([event(3, { operationId: "op-1", status: "error", label: "updated" })], 3, 2));
 assert.equal(feed.events.get("op-1")?.label, "updated");
 assert.equal(feed.events.size, 2);
+
 feed = applyActivityPage(feed, page([event(1, { label: "stale" })], 3, 2));
 assert.equal(feed.events.get("op-1")?.label, "updated");
 
@@ -61,6 +71,7 @@ assert.equal(feed.cursor, 4);
 feed = activityPollFailed(feed, new Error("boom"));
 assert.equal(feed.error, "boom");
 assert.equal(feed.cursor, 4);
+
 feed = applyActivityPage(feed, page([], 4, 3));
 assert.equal(feed.error, null);
 
@@ -73,12 +84,20 @@ assert.equal(big.events.has(`op-${ACTIVITY_MAX_OPERATIONS + 5}`), true);
 
 // Operations sort by start time, then sequence.
 const sameStart = new Date(Date.UTC(2026, 0, 1)).toISOString();
-const sorted = sortedOperations(applyActivityPage(EMPTY_ACTIVITY_FEED, page([
-  event(3, { startedAt: sameStart }),
-  event(2, { startedAt: sameStart }),
-  event(1, { startedAt: new Date(Date.UTC(2025, 0, 1)).toISOString() }),
-])));
-assert.deepEqual(sorted.map((item) => item.seq), [1, 2, 3]);
+const sorted = sortedOperations(
+  applyActivityPage(
+    EMPTY_ACTIVITY_FEED,
+    page([
+      event(3, { startedAt: sameStart }),
+      event(2, { startedAt: sameStart }),
+      event(1, { startedAt: new Date(Date.UTC(2025, 0, 1)).toISOString() }),
+    ]),
+  ),
+);
+assert.deepEqual(
+  sorted.map((item) => item.seq),
+  [1, 2, 3],
+);
 assert.equal(ACTIVITY_COLLAPSED_ROWS, 7);
 
 assert.equal(closesWorkspace(page([event(9, { tool: "close_workspace", detail: "closed" })])), true);
@@ -87,7 +106,14 @@ assert.equal(closesWorkspace(page([event(9, { tool: "close_workspace", status: "
 
 assert.equal(isWorkspaceActivityPage(page([event(1)])), true);
 assert.equal(isWorkspaceActivityPage({ events: [], latestSeq: "1", totalOperations: 0 }), false);
-assert.equal(isWorkspaceActivityPage({ events: [{ seq: 1, operationId: "x", tool: "read", status: "done", label: "" }], latestSeq: 1, totalOperations: 1 }), false);
+assert.equal(
+  isWorkspaceActivityPage({
+    events: [{ seq: 1, operationId: "x", tool: "read", status: "done", label: "" }],
+    latestSeq: 1,
+    totalOperations: 1,
+  }),
+  false,
+);
 assert.equal(isWorkspaceActivityPage(null), false);
 
 // Gateway restart: the server's sequence numbers start again from 1. Model the server's
@@ -95,11 +121,13 @@ assert.equal(isWorkspaceActivityPage(null), false);
 // the newest sequence) and poll it the way the hook does.
 function serverPage(log: WorkspaceActivityEvent[], afterSeq: number): WorkspaceActivityPage {
   const events = afterSeq === 0 ? log.slice(-200) : log.filter((item) => item.seq > afterSeq).slice(0, 200);
+
   return { events, latestSeq: log.at(-1)?.seq ?? 0, totalOperations: log.length };
 }
 const before = Array.from({ length: 57 }, (_, index) => event(index + 1, { operationId: `old-${index + 1}` }));
 let restartFeed = applyActivityPage(EMPTY_ACTIVITY_FEED, serverPage(before, 0));
 assert.equal(restartFeed.cursor, 57);
+
 const after = Array.from({ length: 5 }, (_, index) => event(index + 1, { operationId: `new-${index + 1}` }));
 const seen: string[] = [];
 for (let poll = 0; poll < 3; poll += 1) {
@@ -118,10 +146,18 @@ assert.equal(restartFeed.totalOperations, 5);
 
 // The reset page itself carries no events (latestSeq < afterSeq), so the cursor goes to 0 and
 // the next poll asks for the latest page instead of skipping to the stale latestSeq.
-const resetFeed = applyActivityPage(applyActivityPage(EMPTY_ACTIVITY_FEED, serverPage(before, 0)), serverPage(after, 57));
+const resetFeed = applyActivityPage(
+  applyActivityPage(EMPTY_ACTIVITY_FEED, serverPage(before, 0)),
+  serverPage(after, 57),
+);
 assert.equal(resetFeed.cursor, 0);
 assert.equal(resetFeed.events.size, 0);
 assert.equal(resetFeed.totalOperations, 5);
-assert.deepEqual(activityPollArguments("ws", resetFeed), { workspaceId: "ws", afterSeq: 0, limit: 200, waitMs: 20_000 });
+assert.deepEqual(activityPollArguments("ws", resetFeed), {
+  workspaceId: "ws",
+  afterSeq: 0,
+  limit: 200,
+  waitMs: 20_000,
+});
 
 console.log("activity-feed tests passed");

@@ -1,22 +1,23 @@
 import assert from "node:assert/strict";
-import {
-  PREFERRED_HIGHLIGHTER,
-  plainRenderText,
-  renderFailureMessage,
-  splitPatchByFile,
-} from "./render-fallback.js";
+import { PREFERRED_HIGHLIGHTER, plainRenderText, renderFailureMessage, splitPatchByFile } from "./render-fallback.js";
 
 // The hosts' CSP has no 'wasm-unsafe-eval'; only Shiki's JavaScript engine can run.
 assert.equal(PREFERRED_HIGHLIGHTER, "shiki-js");
 
 // Diff cards fall back to their patch, read cards to their text content.
 assert.equal(
-  plainRenderText({ tool: "edit_file", payload: { patch: "--- a\n+++ b\n", content: [{ type: "text", text: "Edited" }] } }),
+  plainRenderText({
+    tool: "edit_file",
+    payload: { patch: "--- a\n+++ b\n", content: [{ type: "text", text: "Edited" }] },
+  }),
   "--- a\n+++ b\n",
 );
 assert.equal(plainRenderText({ tool: "write", payload: { diff: "+x" } }), "+x");
 assert.equal(plainRenderText({ tool: "show_changes", payload: { patch: "diff --git a/x b/x" } }), "diff --git a/x b/x");
-assert.equal(plainRenderText({ tool: "read_file", payload: { content: [{ type: "text", text: "line 1\nline 2" }] } }), "line 1\nline 2");
+assert.equal(
+  plainRenderText({ tool: "read_file", payload: { content: [{ type: "text", text: "line 1\nline 2" }] } }),
+  "line 1\nline 2",
+);
 assert.equal(plainRenderText({ tool: "read_file" }), "");
 
 assert.equal(

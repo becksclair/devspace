@@ -24,6 +24,7 @@ export function useHighlighterFailure(lang: SupportedLanguages | undefined): str
     }).catch((error: unknown) => {
       if (active) setFailure({ lang, message: renderFailureMessage(error) });
     });
+
     return () => {
       active = false;
     };

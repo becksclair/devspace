@@ -1,0 +1,60 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "unicorn", "oxc", "react"],
+  "categories": {
+    "correctness": "error"
+  },
+  "jsPlugins": ["./tools/lint/spacing-plugin.mjs", "@stylistic/eslint-plugin"],
+  "rules": {
+    "react/rules-of-hooks": "error",
+    "react/exhaustive-deps": "error",
+    "spacing/guard": "error",
+    "spacing/assertions": "error",
+    "@stylistic/padding-line-between-statements": [
+      "error",
+      {
+        "blankLine": "always",
+        "prev": "*",
+        "next": "return"
+      }
+    ]
+  },
+  "overrides": [
+    {
+      "files": ["src/roots.ts", "src/tool-contract.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["./*", "../*"],
+                "message": "roots.ts and tool-contract.ts are leaves: they import no local module (CONTRIBUTING.md#how-a-tool-call-flows)."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/executor.ts", "src/workspaces.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "./server.js",
+                "message": "Imports point inward: server.ts calls the executor, never the reverse (CONTRIBUTING.md#how-a-tool-call-flows)."
+              },
+              {
+                "name": "./executor.js",
+                "message": "Imports point inward: the executor calls workspaces, never the reverse (CONTRIBUTING.md#how-a-tool-call-flows)."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

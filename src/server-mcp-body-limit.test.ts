@@ -114,8 +114,10 @@ try {
     },
   });
   assert.equal(initializeResponse.status, 200);
+
   const sessionId = initializeResponse.headers.get("mcp-session-id");
   assert.ok(sessionId);
+
   await initializeResponse.text();
   const initializedResponse = await postMcp(
     endpoint,
@@ -154,6 +156,7 @@ try {
     sessionId,
   );
   assert.equal(oversized.status, 413);
+
   await oversized.text();
 
   // The larger limit is scoped to /mcp; OAuth endpoints keep the default.
@@ -163,6 +166,7 @@ try {
     body: JSON.stringify({ redirect_uris: ["https://example.com/callback"], padding: "x".repeat(200 * 1024) }),
   });
   assert.equal(registerResponse.status, 413);
+
   await registerResponse.text();
 
   await closeSession(endpoint, sessionId);
@@ -186,6 +190,7 @@ async function callTool(
     sessionId,
   );
   assert.equal(response.status, 200);
+
   return parseSsePayload(await response.text()) as ToolResponse;
 }
 
@@ -205,6 +210,7 @@ function postMcp(endpoint: string, body: unknown, sessionId?: string): Promise<R
 function parseSsePayload(responseText: string): unknown {
   const dataLine = responseText.split("\n").find((line) => line.startsWith("data: "));
   if (!dataLine) throw new Error(`SSE response contained no data line: ${responseText}`);
+
   return JSON.parse(dataLine.slice("data: ".length));
 }
 

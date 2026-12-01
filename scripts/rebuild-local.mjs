@@ -1,13 +1,5 @@
 import { spawnSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { packageManagerCommand } from "./release-utils.mjs";
@@ -19,13 +11,10 @@ function resolveLockfilePath() {
     const full = join(repoRoot, candidate);
     if (existsSync(full)) return full;
   }
+
   return join(repoRoot, "bun.lock");
 }
-const metadataPaths = [
-  join(repoRoot, "package.json"),
-  resolveLockfilePath(),
-  join(repoRoot, "CHANGELOG.md"),
-];
+const metadataPaths = [join(repoRoot, "package.json"), resolveLockfilePath(), join(repoRoot, "CHANGELOG.md")];
 const healthUrl =
   process.env.DEVSPACE_HEALTH_URL ??
   `http://127.0.0.1:${process.env.DEVSPACE_PORT ?? process.env.PORT ?? "7676"}/healthz`;
@@ -71,11 +60,11 @@ try {
     let rollbackError;
     if (buildSucceeded) {
       try {
-        const restartResult = spawnSync(
-          "systemctl",
-          ["--user", "restart", "devspace.service"],
-          { cwd: repoRoot, env: process.env, stdio: "inherit" },
-        );
+        const restartResult = spawnSync("systemctl", ["--user", "restart", "devspace.service"], {
+          cwd: repoRoot,
+          env: process.env,
+          stdio: "inherit",
+        });
         assertCommandSucceeded(restartResult, "rollback service restart");
         await waitForVersion(previousVersion);
       } catch (cause) {
@@ -85,10 +74,9 @@ try {
 
     removeBackupBestEffort(backupRoot);
     if (rollbackError) {
-      throw new Error(
-        `${errorMessage(error)}; rollback also failed: ${errorMessage(rollbackError)}`,
-      );
+      throw new Error(`${errorMessage(error)}; rollback also failed: ${errorMessage(rollbackError)}`);
     }
+
     throw error;
   }
 
@@ -110,11 +98,11 @@ function assertLocalSystemdService() {
     throw new Error("rebuild:local requires Linux and a user systemd service");
   }
 
-  const result = spawnSync(
-    "systemctl",
-    ["--user", "show", "devspace.service", "--property=LoadState", "--value"],
-    { cwd: repoRoot, env: process.env, encoding: "utf8" },
-  );
+  const result = spawnSync("systemctl", ["--user", "show", "devspace.service", "--property=LoadState", "--value"], {
+    cwd: repoRoot,
+    env: process.env,
+    encoding: "utf8",
+  });
   assertCommandSucceeded(result, "systemd service check");
   if (result.stdout.trim() !== "loaded") {
     throw new Error("devspace.service is not loaded in the user systemd manager");
@@ -134,6 +122,7 @@ async function waitForVersion(expectedVersion) {
       });
       const body = await response.json();
       if (response.ok && body?.ok === true && body?.version === expectedVersion) return;
+
       lastError = new Error(
         `expected version ${expectedVersion}, received ${JSON.stringify(body)} with HTTP ${response.status}`,
       );
@@ -161,6 +150,7 @@ function spawnPm(args, options) {
     platform: process.platform,
     hasBunLock: existsSync(join(repoRoot, "bun.lock")) || existsSync(join(repoRoot, "bun.lockb")),
   });
+
   return spawnSync(resolved.command, resolved.args, { ...options, shell: resolved.shell });
 }
 

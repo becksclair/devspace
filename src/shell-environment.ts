@@ -56,20 +56,18 @@ export function createShellRuntime(
   }
   const environment: NodeJS.ProcessEnv = {
     ...baseEnvironment,
-    ...(config.environment ?? {}),
+    ...config.environment,
   };
-  environment.PATH = mergePathEntries(
-    userExecutablePaths(environment),
-    environment.PATH,
-  ).join(delimiter);
+  environment.PATH = mergePathEntries(userExecutablePaths(environment), environment.PATH).join(delimiter);
   const filteredSecretNames = normalizeSecretNames(secretNames);
   for (const name of filteredSecretNames) delete environment[name];
 
   // Explicitly configured values and filtered secrets always win over the live session.
   const pinnedNames = new Set([...Object.keys(config.environment ?? {}), ...filteredSecretNames]);
-  const readSessionEnvironment = options.sessionEnvironment === false
-    ? undefined
-    : options.sessionEnvironment ?? createSystemdSessionEnvironmentReader(environment);
+  const readSessionEnvironment =
+    options.sessionEnvironment === false
+      ? undefined
+      : (options.sessionEnvironment ?? createSystemdSessionEnvironmentReader(environment));
 
   return {
     shellPath,
@@ -86,16 +84,19 @@ export function sessionEnvironmentOverrides(runtime: ShellRuntime): Record<strin
   const live = runtime.readSessionEnvironment?.();
   const overrides: Record<string, string> = {};
   if (!live) return overrides;
+
   for (const name of runtime.sessionVariableNames) {
     const value = live[name];
     if (typeof value === "string" && value.length > 0 && !value.includes("\0")) overrides[name] = value;
   }
+
   return overrides;
 }
 
 /** The environment a child process should receive now: the startup snapshot plus the live session. */
 export function currentShellEnvironment(runtime: ShellRuntime): NodeJS.ProcessEnv {
   const overrides = sessionEnvironmentOverrides(runtime);
+
   return Object.keys(overrides).length === 0 ? runtime.environment : { ...runtime.environment, ...overrides };
 }
 
@@ -122,26 +123,44 @@ export function createSystemdSessionEnvironmentReader(
   environment: NodeJS.ProcessEnv,
   options: SystemdSessionEnvironmentReaderOptions = {},
 ): SessionEnvironmentReader | undefined {
-  if (!options.query && (process.platform !== "linux" || !(environment.XDG_RUNTIME_DIR || environment.DBUS_SESSION_BUS_ADDRESS))) {
+  if (
+    !options.query &&
+    (process.platform !== "linux" || !(environment.XDG_RUNTIME_DIR || environment.DBUS_SESSION_BUS_ADDRESS))
+  ) {
     return undefined;
   }
+
   const ttlMs = options.ttlMs ?? SESSION_ENVIRONMENT_TTL_MS;
   const failureTtlMs = options.failureTtlMs ?? SESSION_ENVIRONMENT_FAILURE_TTL_MS;
   const now = options.now ?? Date.now;
-  const query = options.query ?? (() => execFileSync("busctl", [
-    "--user", "--json=short", "get-property",
-    "org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "Environment",
-  ], {
-    env: environment,
-    encoding: "utf8",
-    timeout: SESSION_ENVIRONMENT_TIMEOUT_MS,
-    stdio: ["ignore", "pipe", "ignore"],
-  }));
+  const query =
+    options.query ??
+    (() =>
+      execFileSync(
+        "busctl",
+        [
+          "--user",
+          "--json=short",
+          "get-property",
+          "org.freedesktop.systemd1",
+          "/org/freedesktop/systemd1",
+          "org.freedesktop.systemd1.Manager",
+          "Environment",
+        ],
+        {
+          env: environment,
+          encoding: "utf8",
+          timeout: SESSION_ENVIRONMENT_TIMEOUT_MS,
+          stdio: ["ignore", "pipe", "ignore"],
+        },
+      ));
   let cached: Record<string, string> | undefined;
   let expiresAt = -Infinity;
+
   return () => {
     const current = now();
     if (current < expiresAt) return cached;
+
     try {
       cached = parseManagerEnvironment(query());
       expiresAt = current + ttlMs;
@@ -149,20 +168,26 @@ export function createSystemdSessionEnvironmentReader(
       cached = undefined;
       expiresAt = current + failureTtlMs;
     }
+
     return cached;
   };
 }
 
 export function parseManagerEnvironment(output: string): Record<string, string> {
   const parsed = JSON.parse(output) as { type?: unknown; data?: unknown };
-  if (parsed.type !== "as" || !Array.isArray(parsed.data)) throw new Error("Unexpected systemd manager Environment property");
+  if (parsed.type !== "as" || !Array.isArray(parsed.data))
+    throw new Error("Unexpected systemd manager Environment property");
+
   const environment: Record<string, string> = {};
   for (const entry of parsed.data) {
     if (typeof entry !== "string") continue;
+
     const separator = entry.indexOf("=");
     if (separator <= 0) continue;
+
     environment[entry.slice(0, separator)] = entry.slice(separator + 1);
   }
+
   return environment;
 }
 
@@ -173,17 +198,23 @@ function normalizeSecretNames(secretNames: string[]): string[] {
   for (const name of names) {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Error(`Invalid DevSpace infrastructure secret name: ${name}`);
   }
+
   return names;
 }
 
-export function bridgeChildEnvironment(baseEnvironment: NodeJS.ProcessEnv, secretNames: string[]): Record<string, string> {
+export function bridgeChildEnvironment(
+  baseEnvironment: NodeJS.ProcessEnv,
+  secretNames: string[],
+): Record<string, string> {
   const configured = new Set(normalizeSecretNames(secretNames));
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(baseEnvironment)) {
     if (typeof value !== "string") continue;
     if (BRIDGE_ALWAYS_STRIPPED.has(name) || name.endsWith("_NODE_TOKEN") || configured.has(name)) continue;
+
     env[name] = value;
   }
+
   return env;
 }
 
@@ -225,16 +256,19 @@ export function gitChildEnvironment(
   for (const [name, value] of Object.entries(merged)) {
     if (value === undefined) continue;
     if (GIT_ALWAYS_STRIPPED.has(name) || registeredGitSecretNames.has(name) || listed.has(name)) continue;
+
     environment[name] = value;
   }
+
   return environment;
 }
 
 export function createDevspaceShellSpawnHook(runtime: ShellRuntime): BashSpawnHook {
   return ({ command, cwd }) => ({
-    command: runtime.mode === "login"
-      ? `exec ${shellQuote(runtime.shellPath)} -lc ${shellQuote(prepareShellCommand(runtime, command))}`
-      : prepareShellCommand(runtime, command),
+    command:
+      runtime.mode === "login"
+        ? `exec ${shellQuote(runtime.shellPath)} -lc ${shellQuote(prepareShellCommand(runtime, command))}`
+        : prepareShellCommand(runtime, command),
     cwd,
     env: { ...currentShellEnvironment(runtime), PWD: cwd },
   });
@@ -255,11 +289,13 @@ export async function runConfiguredShell(
     timeout: timeoutMs,
     maxBuffer: 2 * 1024 * 1024,
   });
+
   return { stdout: result.stdout, stderr: result.stderr };
 }
 
 export function prepareShellCommand(runtime: ShellRuntime, command: string): string {
   if (runtime.filteredSecretNames.length === 0) return command;
+
   return `unset ${runtime.filteredSecretNames.join(" ")} || exit 126; ${command}`;
 }
 
@@ -270,10 +306,11 @@ export function mergePathEntries(...groups: PathGroup[]): string[] {
   const seen = new Set<string>();
 
   for (const group of groups) {
-    const values = typeof group === "string" ? group.split(delimiter) : group ?? [];
+    const values = typeof group === "string" ? group.split(delimiter) : (group ?? []);
     for (const value of values) {
       const entry = value?.trim();
       if (!entry || seen.has(entry)) continue;
+
       seen.add(entry);
       entries.push(entry);
     }

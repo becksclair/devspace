@@ -51,7 +51,12 @@ import {
   type CatalogTool,
   type T3Call,
 } from "./testing/t3-checks.js";
-import { cleanupScenarioThreads, runScenarios, type ScenarioContext, type ScenarioTargetKind } from "./testing/t3-scenarios.js";
+import {
+  cleanupScenarioThreads,
+  runScenarios,
+  type ScenarioContext,
+  type ScenarioTargetKind,
+} from "./testing/t3-scenarios.js";
 
 type Json = Record<string, unknown>;
 type Target = "local" | "deployed";
@@ -123,12 +128,30 @@ const BRIDGE_PROPERTIES: Record<string, Record<string, string>> = {
     delegatedFrom: "object",
     workflowRun: "object",
   },
-  t3_thread_send: { environmentId: "string", threadId: "string", message: "string", mode: "string", clientRequestId: "string" },
+  t3_thread_send: {
+    environmentId: "string",
+    threadId: "string",
+    message: "string",
+    mode: "string",
+    clientRequestId: "string",
+  },
   t3_thread_interrupt: { environmentId: "string", threadId: "string", reason: "string", clientRequestId: "string" },
-  t3_pending_request: { environmentId: "string", action: "string", threadId: "string", requestId: "string", answers: "object" },
+  t3_pending_request: {
+    environmentId: "string",
+    action: "string",
+    threadId: "string",
+    requestId: "string",
+    answers: "object",
+  },
   t3_thread_organize: { environmentId: "string", threadId: "string", action: "string", snoozedUntil: "string" },
   t3_queue: { environmentId: "string", action: "string", threadId: "string", queuedRunId: "string", text: "string" },
-  t3_thread_update: { environmentId: "string", threadId: "string", action: "string", title: "string", clientRequestId: "string" },
+  t3_thread_update: {
+    environmentId: "string",
+    threadId: "string",
+    action: "string",
+    title: "string",
+    clientRequestId: "string",
+  },
   orchestrator_capabilities: { environmentId: "string", search: "string" },
   t3_project_create: {
     environmentId: "string",
@@ -137,7 +160,13 @@ const BRIDGE_PROPERTIES: Record<string, Record<string, string>> = {
     createWorkspaceRootIfMissing: "boolean",
     defaultModelSelection: "object",
   },
-  t3_project_clone: { environmentId: "string", destinationPath: "string", remoteUrl: "string", provider: "string", repository: "string" },
+  t3_project_clone: {
+    environmentId: "string",
+    destinationPath: "string",
+    remoteUrl: "string",
+    provider: "string",
+    repository: "string",
+  },
   t3_project_update: { environmentId: "string", projectId: "string", title: "string", defaultModelSelection: "object" },
   list_scheduled_tasks: { environmentId: "string", projectId: "string", scheduledTaskId: "string" },
   schedule_task: {
@@ -153,12 +182,34 @@ const BRIDGE_PROPERTIES: Record<string, Record<string, string>> = {
   },
   run_scheduled_task_now: { environmentId: "string", taskId: "string" },
   delete_scheduled_task: { environmentId: "string", scheduledTaskId: "string" },
-  watch_pull_request: { environmentId: "string", threadId: "string", url: "string", repository: "string", number: "integer", host: "string", until: "string" },
-  unwatch_pull_request: { environmentId: "string", threadId: "string", url: "string", repository: "string", number: "integer", host: "string" },
+  watch_pull_request: {
+    environmentId: "string",
+    threadId: "string",
+    url: "string",
+    repository: "string",
+    number: "integer",
+    host: "string",
+    until: "string",
+  },
+  unwatch_pull_request: {
+    environmentId: "string",
+    threadId: "string",
+    url: "string",
+    repository: "string",
+    number: "integer",
+    host: "string",
+  },
   link_pull_requests: { environmentId: "string", threadId: "string", urls: "array" },
   list_thread_pull_requests: { environmentId: "string", threadId: "string", states: "array", cursor: "string" },
   unlink_pull_requests: { environmentId: "string", threadId: "string", states: "array" },
-  unlink_pull_request: { environmentId: "string", threadId: "string", url: "string", repository: "string", number: "integer", host: "string" },
+  unlink_pull_request: {
+    environmentId: "string",
+    threadId: "string",
+    url: "string",
+    repository: "string",
+    number: "integer",
+    host: "string",
+  },
   t3_thread_configure: { environmentId: "string", threadId: "string", modelSelection: "object" },
   t3_thread_transfer: {
     environmentId: "string",
@@ -168,7 +219,13 @@ const BRIDGE_PROPERTIES: Record<string, Record<string, string>> = {
     targetThreadId: "string",
     title: "string",
   },
-  t3_worktree_list: { environmentId: "string", threadId: "string", query: "string", cursor: "integer", limit: "integer" },
+  t3_worktree_list: {
+    environmentId: "string",
+    threadId: "string",
+    query: "string",
+    cursor: "integer",
+    limit: "integer",
+  },
   t3_project_read: { environmentId: "string", projectId: "string" },
   // It takes no arguments.
   t3_environment_links: {},
@@ -191,7 +248,18 @@ const BRIDGE_READS = {
   listRow: ["threadId", "projectId", "title", "status", "settled", "snoozed", "updatedAt", "link"],
   listEnvelope: ["threads", "nextCursor", "total"],
   readEnvelope: ["thread", "items", "nextPosition", "hasMore", "earlierPosition"],
-  readThread: ["threadId", "projectId", "title", "status", "runtimeMode", "pendingRequestCount", "settled", "archived", "link", "itemCount"],
+  readThread: [
+    "threadId",
+    "projectId",
+    "title",
+    "status",
+    "runtimeMode",
+    "pendingRequestCount",
+    "settled",
+    "archived",
+    "link",
+    "itemCount",
+  ],
   readItem: ["position", "itemId", "type", "createdBy", "text", "textTruncated", "nextTextOffset", "updatedAt"],
   searchMatch: ["threadId", "projectId", "title", "source", "link"],
   projectRow: ["id", "title", "workspaceRoot"],
@@ -209,7 +277,10 @@ const ERROR_CASES: Array<{ tool: string; args: Json; code: string }> = [
   { tool: "t3_thread_update", args: { action: "rename", title: "DevSpace contract probe" }, code: "target_required" },
   {
     tool: "schedule_task",
-    args: { prompt: "Reply with exactly OK", schedule: { type: "once", runAt: new Date(Date.now() + 300 * 86_400_000).toISOString() } },
+    args: {
+      prompt: "Reply with exactly OK",
+      schedule: { type: "once", runAt: new Date(Date.now() + 300 * 86_400_000).toISOString() },
+    },
     code: "target_required",
   },
 ];
@@ -302,6 +373,7 @@ function records(value: unknown): Json[] {
 function parseTarget(argv: string[]): Target {
   const value = argv.find((arg) => arg.startsWith("--target="))?.slice("--target=".length);
   if (value === "local" || value === "deployed") return value;
+
   fail("Pass --target=local (bun run test:t3-live) or --target=deployed (bun run test:t3-deployed).");
 }
 
@@ -327,6 +399,7 @@ function parseJsonLoose(text: string): unknown {
   } catch {
     const start = trimmed.search(/^[[{]/m);
     if (start < 0) return undefined;
+
     try {
       return JSON.parse(trimmed.slice(start));
     } catch {
@@ -359,6 +432,7 @@ function recordingRunner(runner: T3CliRunner, log: CliRecord[], secrets: Set<str
       } else {
         log.push({ args: [...args], ...(parsed === undefined ? { text: stdout } : { json: parsed }) });
       }
+
       return stdout;
     },
   };
@@ -380,12 +454,17 @@ function recordingFetch(secrets: Set<string>): typeof fetch {
         // not JSON; the provider reports it
       }
     }
+
     return response;
   };
 }
 
 function scanForSecrets(secrets: Set<string>, texts: string[]): void {
-  assert.ok(secrets.size >= 3, `expected at least a pairing code, an authorization code, and a token; captured ${secrets.size}`);
+  assert.ok(
+    secrets.size >= 3,
+    `expected at least a pairing code, an authorization code, and a token; captured ${secrets.size}`,
+  );
+
   let leaks = 0;
   for (const text of texts) for (const secret of secrets) if (text.includes(secret)) leaks += 1;
   // Never print the secret or the text around it.
@@ -399,8 +478,11 @@ function scanForSecrets(secrets: Set<string>, texts: string[]): void {
 async function connectMcp(url: string, token: string, headers: Record<string, string> = {}): Promise<Client> {
   const client = new Client({ name: "devspace-t3-live", version: DEVSPACE_VERSION });
   await client.connect(
-    new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { authorization: `Bearer ${token}`, ...headers } } }),
+    new StreamableHTTPClientTransport(new URL(url), {
+      requestInit: { headers: { authorization: `Bearer ${token}`, ...headers } },
+    }),
   );
+
   return client;
 }
 
@@ -411,7 +493,8 @@ function directCaller(client: Client): T3Call {
 }
 
 function devspaceCaller(client: Client): T3Call {
-  return async (name, args) => (await client.callTool({ name, arguments: args ?? {} }, { timeout: REQUEST_TIMEOUT_MS })) as CallToolResult;
+  return async (name, args) =>
+    (await client.callTool({ name, arguments: args ?? {} }, { timeout: REQUEST_TIMEOUT_MS })) as CallToolResult;
 }
 
 function recordResults(client: Client, outputs: string[]): void {
@@ -419,6 +502,7 @@ function recordResults(client: Client, outputs: string[]): void {
   client.callTool = (async (...args: Parameters<Client["callTool"]>) => {
     const result = await callTool(...args);
     outputs.push(JSON.stringify(result));
+
     return result;
   }) as Client["callTool"];
 }
@@ -431,6 +515,7 @@ async function listAllTools(client: Client): Promise<Tool[]> {
     tools.push(...page.tools);
     cursor = page.nextCursor;
   } while (cursor);
+
   return tools;
 }
 
@@ -448,6 +533,7 @@ async function waitDone(call: T3Call, threadId: string, timeoutMs: number): Prom
   for (;;) {
     const result = await ok(call, "t3_thread_wait", { threadId, timeoutMs: WAIT_SLICE_MS });
     if (result.timedOut === false) return result;
+
     if (Date.now() > deadline) fail(`thread ${threadId} did not finish within ${timeoutMs / 1000} s`);
   }
 }
@@ -455,6 +541,7 @@ async function waitDone(call: T3Call, threadId: string, timeoutMs: number): Prom
 async function cliSessions(runner: T3CliRunner, label: string): Promise<Json[]> {
   const sessions = parseJsonLoose(await runner.run(["auth", "session", "list", "--json"]));
   assert.ok(Array.isArray(sessions), "auth session list --json prints an array");
+
   return records(sessions).filter((session) => isRecord(session.client) && session.client.label === label);
 }
 
@@ -479,23 +566,33 @@ function compareToolSchemas(real: Tool[], snapshot: Tool[]): void {
       problems.push(`${name} is missing from the snapshot served by the fake`);
       continue;
     }
+
     const realProperties = isRecord(realTool.inputSchema.properties) ? realTool.inputSchema.properties : {};
     const snapshotProperties = isRecord(snapshotTool.inputSchema.properties) ? snapshotTool.inputSchema.properties : {};
     for (const [property, type] of Object.entries(BRIDGE_PROPERTIES[name] ?? {})) {
-      if (schemaType(realProperties[property]) !== type) problems.push(`${name}.${property} is ${schemaType(realProperties[property]) ?? "absent"} in T3, expected ${type}`);
-      if (schemaType(snapshotProperties[property]) !== type) problems.push(`${name}.${property} is ${schemaType(snapshotProperties[property]) ?? "absent"} in the snapshot`);
+      if (schemaType(realProperties[property]) !== type)
+        problems.push(
+          `${name}.${property} is ${schemaType(realProperties[property]) ?? "absent"} in T3, expected ${type}`,
+        );
+      if (schemaType(snapshotProperties[property]) !== type)
+        problems.push(`${name}.${property} is ${schemaType(snapshotProperties[property]) ?? "absent"} in the snapshot`);
       const wanted = REQUIRED_ENUM_VALUES[`${name}.${property}`];
       if (wanted) {
         const values = isRecord(realProperties[property]) ? (realProperties[property] as Json).enum : undefined;
-        for (const value of wanted) if (!Array.isArray(values) || !values.includes(value)) problems.push(`${name}.${property} no longer accepts "${value}"`);
+        for (const value of wanted)
+          if (!Array.isArray(values) || !values.includes(value))
+            problems.push(`${name}.${property} no longer accepts "${value}"`);
       }
     }
     const realRequired = [...(realTool.inputSchema.required ?? [])].sort();
     const snapshotRequired = [...(snapshotTool.inputSchema.required ?? [])].sort();
     if (JSON.stringify(realRequired) !== JSON.stringify(snapshotRequired)) {
-      problems.push(`${name} requires ${JSON.stringify(realRequired)} in T3 but ${JSON.stringify(snapshotRequired)} in the snapshot`);
+      problems.push(
+        `${name} requires ${JSON.stringify(realRequired)} in T3 but ${JSON.stringify(snapshotRequired)} in the snapshot`,
+      );
     }
-    if (realTool.description !== snapshotTool.description) notes.push(`${name} description differs from the snapshot (refresh src/testing/t3-tools.snapshot.json)`);
+    if (realTool.description !== snapshotTool.description)
+      notes.push(`${name} description differs from the snapshot (refresh src/testing/t3-tools.snapshot.json)`);
   }
   assert.deepEqual(problems, [], "T3's tool schemas must match what the bridge and the fake rely on");
 }
@@ -504,6 +601,7 @@ function compareToolSchemas(real: Tool[], snapshot: Tool[]): void {
 function compareKeys(what: string, real: Json[], fake: Json[], reads: string[], optional: string[] = []): void {
   assert.ok(real.length > 0, `no real ${what} to compare`);
   assert.ok(fake.length > 0, `no fake ${what} to compare`);
+
   const realUnion = new Set(real.flatMap((entry) => Object.keys(entry)));
   const fakeUnion = new Set(fake.flatMap((entry) => Object.keys(entry)));
   for (const entry of real) {
@@ -519,8 +617,10 @@ function compareKeys(what: string, real: Json[], fake: Json[], reads: string[], 
 async function failureCode(call: T3Call, tool: string, args: Json): Promise<Json> {
   const result = await call(tool, args);
   assert.equal(result.isError, true, `${tool} ${JSON.stringify(args)} must fail`);
+
   const parsed = parseJsonLoose(resultText(result));
   assert.ok(isRecord(parsed), `${tool} failure must be JSON`);
+
   return parsed;
 }
 
@@ -537,10 +637,23 @@ async function httpFailureModes(origin: string, validToken: string): Promise<Jso
   const badDottedToken = await post({ authorization: `Bearer invalid.${randomUUID()}` });
   const staleSession = await post({ authorization: `Bearer ${validToken}`, "mcp-session-id": randomUUID() });
   const bodyOf = async (response: Response) => parseJsonLoose(await response.text());
+
   return {
-    noToken: { status: noToken.status, wwwAuthenticate: noToken.headers.get("www-authenticate")?.replace(/"[^"]*"/g, '"…"'), error: (await bodyOf(noToken) as Json | undefined)?.error },
-    badToken: { status: badToken.status, wwwAuthenticate: badToken.headers.get("www-authenticate")?.replace(/"[^"]*"/g, '"…"'), error: (await bodyOf(badToken) as Json | undefined)?.error },
-    badDottedToken: { status: badDottedToken.status, wwwAuthenticate: badDottedToken.headers.get("www-authenticate")?.replace(/"[^"]*"/g, '"…"'), error: (await bodyOf(badDottedToken) as Json | undefined)?.error },
+    noToken: {
+      status: noToken.status,
+      wwwAuthenticate: noToken.headers.get("www-authenticate")?.replace(/"[^"]*"/g, '"…"'),
+      error: ((await bodyOf(noToken)) as Json | undefined)?.error,
+    },
+    badToken: {
+      status: badToken.status,
+      wwwAuthenticate: badToken.headers.get("www-authenticate")?.replace(/"[^"]*"/g, '"…"'),
+      error: ((await bodyOf(badToken)) as Json | undefined)?.error,
+    },
+    badDottedToken: {
+      status: badDottedToken.status,
+      wwwAuthenticate: badDottedToken.headers.get("www-authenticate")?.replace(/"[^"]*"/g, '"…"'),
+      error: ((await bodyOf(badDottedToken)) as Json | undefined)?.error,
+    },
     staleSession: { status: staleSession.status, body: await staleSession.text() },
   };
 }
@@ -570,17 +683,37 @@ async function sampleShapes(call: T3Call, title: string, query: string, modelSel
   const threadId = String(launch.threadId);
   const wait = await waitDone(call, threadId, SCENARIO_TIMEOUT_MS);
   const listEnvelope = await poll(`t3_thread_list to show ${threadId}`, async () => {
-    const envelope = await ok(call, "t3_thread_list", { allProjects: true, includeSubagents: false, titleContains: query, limit: 5 });
+    const envelope = await ok(call, "t3_thread_list", {
+      allProjects: true,
+      includeSubagents: false,
+      titleContains: query,
+      limit: 5,
+    });
+
     return records(envelope.threads).some((row) => row.threadId === threadId) ? envelope : undefined;
   });
   const read = await ok(call, "t3_thread_read", { threadId, view: "messages", limit: 5 });
   const searchEnvelope = await poll(`t3_thread_search to find ${threadId}`, async () => {
     const envelope = await ok(call, "t3_thread_search", { query, limit: 5 });
-    return records(envelope.matches).some((match) => match.source === "title" && match.threadId === threadId) ? envelope : undefined;
+
+    return records(envelope.matches).some((match) => match.source === "title" && match.threadId === threadId)
+      ? envelope
+      : undefined;
   });
   const searchMatches = records(searchEnvelope.matches).filter((match) => match.source === "title");
   const projectRows = records((await ok(call, "t3_project_list", { limit: 5 })).projects);
-  return { launch, wait, listEnvelope, listRows: records(listEnvelope.threads), read, searchEnvelope, searchMatches, projectRows, threadId };
+
+  return {
+    launch,
+    wait,
+    listEnvelope,
+    listRows: records(listEnvelope.threads),
+    read,
+    searchEnvelope,
+    searchMatches,
+    projectRows,
+    threadId,
+  };
 }
 
 /** A JSON-RPC error answered by T3 (thrown by the client), as `{ code, message }`. */
@@ -601,10 +734,17 @@ async function rpcFailure(call: T3Call, tool: string, args: Json): Promise<Json>
 async function readPaging(call: T3Call, sample: ShapeSample): Promise<Json> {
   const positions = records(sample.read.items).map((item) => item.position as number);
   assert.ok(positions.length >= 2, "the sampled thread has at least two messages");
+
   const page = async (args: Json): Promise<Json> => {
     const data = await ok(call, "t3_thread_read", { threadId: sample.threadId, view: "messages", limit: 5, ...args });
-    return { positions: records(data.items).map((item) => item.position), earlierPosition: data.earlierPosition, hasMore: data.hasMore };
+
+    return {
+      positions: records(data.items).map((item) => item.position),
+      earlierPosition: data.earlierPosition,
+      hasMore: data.hasMore,
+    };
   };
+
   return {
     all: positions,
     fromStart: await page({ afterPosition: -1 }),
@@ -651,6 +791,7 @@ async function sampleExpansionShapes(call: T3Call, title: string, modelSelection
   try {
     const wait = await waitDone(call, threadId, SCENARIO_TIMEOUT_MS);
     assert.equal(wait.status, "completed", "the source run must complete before checking the fork contract");
+
     const configuration = await ok(call, "t3_thread_configure", { threadId });
     const configured = await ok(call, "t3_thread_configure", { threadId, modelSelection });
     const fork = await ok(call, "t3_thread_transfer", { threadId, action: "fork", title: `${title} fork` });
@@ -666,6 +807,7 @@ async function sampleExpansionShapes(call: T3Call, title: string, modelSelection
       async () => {
         const result = await ok(call, "list_thread_pull_requests", { threadId });
         const entries = records(result.pullRequests);
+
         return entries.length > 0 && entries.every((entry) => typeof entry.state === "string") ? result : undefined;
       },
       60_000,
@@ -681,7 +823,23 @@ async function sampleExpansionShapes(call: T3Call, title: string, modelSelection
     const refs = await ok(call, "t3_worktree_list", { threadId });
     const project = await ok(call, "t3_project_read", { projectId: launch.projectId });
     const links = await ok(call, "t3_environment_links", {});
-    return { configuration, configured, fork, transfers, linked, listing, watched, unwatched, ended, unlinkedOne, unlinked, refs, project, links };
+
+    return {
+      configuration,
+      configured,
+      fork,
+      transfers,
+      linked,
+      listing,
+      watched,
+      unwatched,
+      ended,
+      unlinkedOne,
+      unlinked,
+      refs,
+      project,
+      links,
+    };
   } finally {
     // Archiving does not end a watch, so one that may be on is removed first (two attempts); a
     // watch that could not be removed fails the check instead of staying behind unnoticed.
@@ -697,7 +855,10 @@ async function sampleExpansionShapes(call: T3Call, title: string, modelSelection
       await call("t3_thread_organize", { threadId: id, action: "settle" });
       await call("t3_thread_organize", { threadId: id, action: "archive" });
     }
-    if (watchLeft) fail(`a watch on ${CONTRACT_PULL_REQUEST} or ${CONTRACT_ENDED_PULL_REQUEST} could not be removed from thread ${threadId}`);
+    if (watchLeft)
+      fail(
+        `a watch on ${CONTRACT_PULL_REQUEST} or ${CONTRACT_ENDED_PULL_REQUEST} could not be removed from thread ${threadId}`,
+      );
   }
 }
 
@@ -713,7 +874,10 @@ async function expansionContract(realCall: T3Call, fakeCall: T3Call, stamp: stri
     assert.deepEqual([fake._tag, fake.code], [real._tag, real.code], `${tool} fake failure`);
   }
   for (const { tool, args } of EXPANSION_TEXT_FAILURES) {
-    for (const [side, call] of [["T3", realCall], ["the fake", fakeCall]] as const) {
+    for (const [side, call] of [
+      ["T3", realCall],
+      ["the fake", fakeCall],
+    ] as const) {
       const result = await call(tool, args);
       assert.equal(result.isError, true, `${tool} without threadId must fail in ${side}`);
       assert.equal(resultText(result), THREAD_REQUIRED_TEXT, `${tool} without threadId in ${side}`);
@@ -723,25 +887,66 @@ async function expansionContract(realCall: T3Call, fakeCall: T3Call, stamp: stri
   const title = `DevSpace bridge check ${stamp} contract tools`;
   const real = await sampleExpansionShapes(realCall, title, LIVE_MODEL);
   const fake = await sampleExpansionShapes(fakeCall, title, DEFAULT_LIVE_MODEL);
-  compareKeys("thread configuration", [real.configuration], [fake.configuration], ["threadId", "modelSelection", "runtimeMode", "interactionMode"]);
+  compareKeys(
+    "thread configuration",
+    [real.configuration],
+    [fake.configuration],
+    ["threadId", "modelSelection", "runtimeMode", "interactionMode"],
+  );
   compareKeys("model change", [real.configured], [fake.configured], ["sequence"]);
   compareKeys("fork result", [real.fork], [fake.fork], ["sequence", "targetThreadId"]);
-  compareKeys("context transfers", real.transfers, fake.transfers, ["id", "sourceThreadId", "targetThreadId", "status"]);
+  compareKeys("context transfers", real.transfers, fake.transfers, [
+    "id",
+    "sourceThreadId",
+    "targetThreadId",
+    "status",
+  ]);
   compareKeys("link result", [real.linked], [fake.linked], ["linked", "alreadyLinked", "linkedCount", "invalidUrls"]);
   compareKeys("pull request listing", [real.listing], [fake.listing], ["pullRequests", "chains", "nextCursor"]);
-  compareKeys("pull request entries", records(real.listing.pullRequests), records(fake.listing.pullRequests), ["url", "repository", "number", "state", "watching"]);
-  compareKeys("watch results", [real.watched, real.unwatched], [fake.watched, fake.unwatched], ["url", "number", "watching", "wasWatching"]);
-  compareKeys("watch result for an ended pull request", [real.ended], [fake.ended], ["url", "number", "watching", "wasWatching", "state", "next"]);
+  compareKeys("pull request entries", records(real.listing.pullRequests), records(fake.listing.pullRequests), [
+    "url",
+    "repository",
+    "number",
+    "state",
+    "watching",
+  ]);
+  compareKeys(
+    "watch results",
+    [real.watched, real.unwatched],
+    [fake.watched, fake.unwatched],
+    ["url", "number", "watching", "wasWatching"],
+  );
+  compareKeys(
+    "watch result for an ended pull request",
+    [real.ended],
+    [fake.ended],
+    ["url", "number", "watching", "wasWatching", "state", "next"],
+  );
   compareKeys("unlink result", [real.unlinked], [fake.unlinked], ["unlinked", "unlinkedCount", "remaining"]);
-  compareKeys("single unlink result", [real.unlinkedOne], [fake.unlinkedOne], ["host", "repository", "number", "wasLinked"]);
+  compareKeys(
+    "single unlink result",
+    [real.unlinkedOne],
+    [fake.unlinkedOne],
+    ["host", "repository", "number", "wasLinked"],
+  );
   assert.equal(real.unlinkedOne.wasLinked, true, "T3 unlinks one pull request by URL before it has read its state");
-  compareKeys("worktree listing outside a repository", [real.refs], [fake.refs], ["refs", "isRepo", "nextCursor", "totalCount"]);
+
+  compareKeys(
+    "worktree listing outside a repository",
+    [real.refs],
+    [fake.refs],
+    ["refs", "isRepo", "nextCursor", "totalCount"],
+  );
   compareKeys("project record", [real.project], [fake.project], BRIDGE_READS.projectRecord);
   // The bridge returns `environmentId` and `links` and drops `notListed`.
   compareKeys("linked environments", [real.links], [fake.links], ["environmentId", "links", "notListed"]);
   assert.equal(real.configuration.runtimeMode, "full-access");
   assert.deepEqual([real.watched.watching, real.unwatched.watching], [true, false], "T3 watches an open pull request");
-  assert.deepEqual([real.ended.watching, real.ended.state], [false, "closed"], "T3 does not watch a closed pull request");
+  assert.deepEqual(
+    [real.ended.watching, real.ended.state],
+    [false, "closed"],
+    "T3 does not watch a closed pull request",
+  );
   assert.deepEqual([real.unlinked.unlinkedCount, real.unlinked.remaining], [1, 0]);
 }
 
@@ -750,6 +955,7 @@ async function poll<T>(what: string, probe: () => Promise<T | undefined>, timeou
   for (;;) {
     const value = await probe();
     if (value !== undefined) return value;
+
     if (Date.now() > deadline) fail(`timed out waiting for ${what}`);
     await delay(1_000);
   }
@@ -784,29 +990,37 @@ async function contractAssertions(options: {
     const listed = (await listAllTools(options.realClient)).map((tool) => tool.name);
     const snapshot = (await listAllTools(options.fakeClient)).map((tool) => tool.name);
     for (const { tool, args } of THREAD_ONLY_TOOLS) {
-      assert.ok((NEVER_EXPOSED_T3_TOOLS as readonly string[]).includes(tool), `${tool} is one DevSpace must never expose`);
+      assert.ok(
+        (NEVER_EXPOSED_T3_TOOLS as readonly string[]).includes(tool),
+        `${tool} is one DevSpace must never expose`,
+      );
       assert.ok(!listed.includes(tool), `T3 lists ${tool} to an outside client again; restore its error-code check`);
       assert.ok(!snapshot.includes(tool), `${tool} is in the snapshot served by the fake`);
+
       const real = await rpcFailure(realCall, tool, args);
       assert.deepEqual(real, { code: -32602, message: `Tool '${tool}' not found` });
       assert.deepEqual(await rpcFailure(fakeCall, tool, args), real, `${tool}: the fake must refuse it like T3`);
     }
   });
 
-  await check("contract: calling-thread pull-request and CI tools take no threadId and refuse outside clients", async () => {
-    const real = await listAllTools(options.realClient);
-    for (const name of CALLING_THREAD_PR_TOOLS) {
-      const tool = real.find((entry) => entry.name === name);
-      assert.ok(tool, `T3 no longer lists ${name}; update CALLING_THREAD_PR_TOOLS and docs/t3-code.md`);
-      const properties = isRecord(tool.inputSchema.properties) ? tool.inputSchema.properties : {};
-      assert.ok(!("threadId" in properties), `${name} now takes threadId; decide whether DevSpace should expose it`);
-    }
-    for (const { tool, args } of CALLING_THREAD_PR_PROBES) {
-      const result = await realCall(tool, args);
-      assert.equal(result.isError, true, `${tool} must fail outside a thread`);
-      assert.equal(resultText(result), THREAD_REQUIRED_TEXT, `${tool} outside a thread`);
-    }
-  });
+  await check(
+    "contract: calling-thread pull-request and CI tools take no threadId and refuse outside clients",
+    async () => {
+      const real = await listAllTools(options.realClient);
+      for (const name of CALLING_THREAD_PR_TOOLS) {
+        const tool = real.find((entry) => entry.name === name);
+        assert.ok(tool, `T3 no longer lists ${name}; update CALLING_THREAD_PR_TOOLS and docs/t3-code.md`);
+
+        const properties = isRecord(tool.inputSchema.properties) ? tool.inputSchema.properties : {};
+        assert.ok(!("threadId" in properties), `${name} now takes threadId; decide whether DevSpace should expose it`);
+      }
+      for (const { tool, args } of CALLING_THREAD_PR_PROBES) {
+        const result = await realCall(tool, args);
+        assert.equal(result.isError, true, `${tool} must fail outside a thread`);
+        assert.equal(resultText(result), THREAD_REQUIRED_TEXT, `${tool} outside a thread`);
+      }
+    },
+  );
 
   await check("contract: error codes for outside clients", async () => {
     for (const { tool, args, code } of ERROR_CASES) {
@@ -816,6 +1030,7 @@ async function contractAssertions(options: {
       assert.equal(real.code, code, `${tool} real code`);
       assert.equal(fake._tag, real._tag, `${tool} fake _tag`);
       assert.equal(fake.code, real.code, `${tool} fake code`);
+
       if (fake.message !== real.message) notes.push(`${tool} error message differs from the fake's`);
     }
   });
@@ -823,12 +1038,17 @@ async function contractAssertions(options: {
   await check("contract: an unknown thread is thread_not_found, in the wording the fake uses", async () => {
     // T3 appends its advice about linked environments only while that feature is on; the bridge
     // replaces the sentence, so the comparison leaves it out on both sides.
-    const withoutHint = (message: unknown): string => String(message).replace(/\s*Thread ids belong to one environment:[^.]*\./, "");
+    const withoutHint = (message: unknown): string =>
+      String(message).replace(/\s*Thread ids belong to one environment:[^.]*\./, "");
     for (const { tool, args } of UNKNOWN_THREAD_CASES) {
       const real = await failureCode(realCall, tool, args);
       const fake = await failureCode(fakeCall, tool, args);
       assert.deepEqual([real._tag, real.code], ["OrchestratorMcpFailure", "thread_not_found"], `${tool} real failure`);
-      assert.deepEqual([fake._tag, fake.code, withoutHint(fake.message)], [real._tag, real.code, withoutHint(real.message)], `${tool} fake failure`);
+      assert.deepEqual(
+        [fake._tag, fake.code, withoutHint(fake.message)],
+        [real._tag, real.code, withoutHint(real.message)],
+        `${tool} fake failure`,
+      );
     }
   });
 
@@ -856,13 +1076,24 @@ async function contractAssertions(options: {
     compareKeys("search envelope", [real.searchEnvelope], [fake.searchEnvelope], ["matches"]);
     compareKeys("search title matches", real.searchMatches, fake.searchMatches, BRIDGE_READS.searchMatch);
     compareKeys("project rows", real.projectRows, fake.projectRows, BRIDGE_READS.projectRow);
-    assert.equal((real.read.thread as Json).runtimeMode, "full-access", "a full-access launch reports runtimeMode full-access");
+    assert.equal(
+      (real.read.thread as Json).runtimeMode,
+      "full-access",
+      "a full-access launch reports runtimeMode full-access",
+    );
+
     const lastItem = records(real.read.items).at(-1);
     assert.equal(lastItem?.type, "assistant_message");
+
     const paging = await readPaging(realCall, real);
     const [first, ...rest] = paging.all as number[];
     assert.deepEqual(
-      { fromStart: paging.fromStart, afterFirst: paging.afterFirst, beforeLast: paging.beforeLast, beforeFirst: paging.beforeFirst },
+      {
+        fromStart: paging.fromStart,
+        afterFirst: paging.afterFirst,
+        beforeLast: paging.beforeLast,
+        beforeFirst: paging.beforeFirst,
+      },
       {
         fromStart: { positions: paging.all, earlierPosition: null, hasMore: false },
         afterFirst: { positions: rest, earlierPosition: rest[0], hasMore: false },
@@ -871,25 +1102,43 @@ async function contractAssertions(options: {
       },
       "t3_thread_read paging in T3",
     );
+
     const fakePaging = await readPaging(fakeCall, fake);
     const relative = (sample: Json): Json =>
-      JSON.parse(JSON.stringify(sample, (_key, value: unknown) => (typeof value === "number" ? (sample.all as number[]).indexOf(value) : value))) as Json;
+      JSON.parse(
+        JSON.stringify(sample, (_key, value: unknown) =>
+          typeof value === "number" ? (sample.all as number[]).indexOf(value) : value,
+        ),
+      ) as Json;
     assert.deepEqual(relative(fakePaging), relative(paging), "t3_thread_read paging: the fake must page like T3");
+
     await ok(realCall, "t3_thread_organize", { threadId: real.threadId, action: "settle" });
     await ok(realCall, "t3_thread_organize", { threadId: real.threadId, action: "archive" });
     const archived = await ok(realCall, "t3_thread_read", { threadId: real.threadId, limit: 1 });
     assert.equal((archived.thread as Json).archived, true);
     assert.equal((archived.thread as Json).settled, true, "archiving also settles");
+
     contractThreadId = undefined;
   });
 
   await check("contract: Phase 2 schemas and result shapes (projects, scheduled tasks, models)", async () => {
-    await phase2Contract(options.realClient, options.fakeClient, realCall, fakeCall, stamp, options.workDir, options.fake);
+    await phase2Contract(
+      options.realClient,
+      options.fakeClient,
+      realCall,
+      fakeCall,
+      stamp,
+      options.workDir,
+      options.fake,
+    );
   });
 
-  await check("contract: pull-request, thread-configuration, context-transfer, worktree, project-read, and link tools", async () => {
-    await expansionContract(realCall, fakeCall, stamp);
-  });
+  await check(
+    "contract: pull-request, thread-configuration, context-transfer, worktree, project-read, and link tools",
+    async () => {
+      await expansionContract(realCall, fakeCall, stamp);
+    },
+  );
 
   return contractThreadId;
 }
@@ -909,27 +1158,43 @@ async function phase2Contract(
   workDir: string,
   fake: FakeT3,
 ): Promise<void> {
-  for (const [what, client] of [["T3", realClient], ["the snapshot", fakeClient]] as const) {
+  for (const [what, client] of [
+    ["T3", realClient],
+    ["the snapshot", fakeClient],
+  ] as const) {
     const tool = (await listAllTools(client)).find((entry) => entry.name === "schedule_task");
     const schedule = tool?.inputSchema.properties?.schedule as Json | undefined;
     const fields = isRecord(schedule?.properties) ? schedule.properties : {};
-    for (const key of WEBHOOK_SCHEDULE_FIELDS) assert.ok(key in fields, `schedule_task schedule.${key} exists in ${what}`);
-    assert.deepEqual(((fields.type ?? {}) as Json).enum, ["interval", "fixed_time", "once", "webhook"], `schedule types in ${what}`);
+    for (const key of WEBHOOK_SCHEDULE_FIELDS)
+      assert.ok(key in fields, `schedule_task schedule.${key} exists in ${what}`);
+    assert.deepEqual(
+      ((fields.type ?? {}) as Json).enum,
+      ["interval", "fixed_time", "once", "webhook"],
+      `schedule types in ${what}`,
+    );
   }
 
   // This contract stores a model on a project but never starts a turn with it.
   const model = DEFAULT_LIVE_MODEL;
-  const samples: Partial<Record<"real" | "fake", { project: Json; updated: Json; task: Json; listing: Json; capabilities: Json }>> = {};
+  const samples: Partial<
+    Record<"real" | "fake", { project: Json; updated: Json; task: Json; listing: Json; capabilities: Json }>
+  > = {};
   for (const [side, call, root] of [
     ["real", realCall, join(workDir, `contract-${stamp}`)],
     ["fake", fakeCall, join(fake.home, `contract-${stamp}`)],
   ] as const) {
-    const createArgs = { title: `DevSpace bridge check ${stamp} contract project`, workspaceRoot: root, createWorkspaceRootIfMissing: true };
+    const createArgs = {
+      title: `DevSpace bridge check ${stamp} contract project`,
+      workspaceRoot: root,
+      createWorkspaceRootIfMissing: true,
+    };
     const withModel = await failureCode(call, "t3_project_create", { ...createArgs, defaultModelSelection: model });
     assert.equal(withModel.code, "invalid_request", `${side}: T3 refuses a default model on create`);
+
     const project = await ok(call, "t3_project_create", createArgs);
     try {
       assert.equal(project.defaultModelSelection, null, `${side}: a new project has no default model of its own`);
+
       // T3 resolves a scheduled task's model from its own settings, so a project with no default
       // model of its own can schedule (0.1.8 refused). T3's settings must hold a default model.
       const unmodeled = await ok(call, "schedule_task", {
@@ -951,6 +1216,7 @@ async function phase2Contract(
         [model, model],
         `${side}: T3 applies a default model set through t3_project_update`,
       );
+
       const task = await ok(call, "schedule_task", {
         projectId: project.id,
         title: `DevSpace bridge check ${stamp} contract webhook`,
@@ -960,7 +1226,11 @@ async function phase2Contract(
         enabled: false,
       });
       const listing = await ok(call, "list_scheduled_tasks", { projectId: project.id });
-      assert.deepEqual(await ok(call, "delete_scheduled_task", { scheduledTaskId: task.scheduledTaskId }), { scheduledTaskId: task.scheduledTaskId, deleted: true });
+      assert.deepEqual(await ok(call, "delete_scheduled_task", { scheduledTaskId: task.scheduledTaskId }), {
+        scheduledTaskId: task.scheduledTaskId,
+        deleted: true,
+      });
+
       const capabilities = await ok(call, "orchestrator_capabilities", {});
       samples[side] = { project, updated, task, listing, capabilities };
     } finally {
@@ -974,20 +1244,39 @@ async function phase2Contract(
   } else {
     notes.push("T3 returned no webhookUrl (T3 Connect remote access is off); the webhook field names were not checked");
   }
-  compareKeys("project records", [real.project, real.updated], [fakeSample.project, fakeSample.updated], BRIDGE_READS.projectRecord);
+  compareKeys(
+    "project records",
+    [real.project, real.updated],
+    [fakeSample.project, fakeSample.updated],
+    BRIDGE_READS.projectRecord,
+  );
   compareKeys("scheduled tasks", [real.task], [fakeSample.task], BRIDGE_READS.scheduledTask);
   compareKeys("scheduled task listing", [real.listing], [fakeSample.listing], ["tasks"]);
   // Since T3 0.1.11 only the creation result carries `webhookUrl`; if a listing brings it back,
   // the fake is stale (the bridge removes it either way).
-  compareKeys("scheduled task rows", records(real.listing.tasks), records(fakeSample.listing.tasks), BRIDGE_READS.scheduledTask);
+  compareKeys(
+    "scheduled task rows",
+    records(real.listing.tasks),
+    records(fakeSample.listing.tasks),
+    BRIDGE_READS.scheduledTask,
+  );
   compareKeys("capabilities", [real.capabilities], [fakeSample.capabilities], ["providers"]);
   const realProviders = records(real.capabilities.providers);
   const fakeProviders = records(fakeSample.capabilities.providers);
   compareKeys("capability providers", realProviders, fakeProviders, BRIDGE_READS.capabilityProvider);
   // T3 adds `favorite` only to the models the user starred in the T3 app.
-  compareKeys("capability models", realProviders.flatMap((entry) => records(entry.models)), fakeProviders.flatMap((entry) => records(entry.models)), BRIDGE_READS.capabilityModel, ["favorite"]);
+  compareKeys(
+    "capability models",
+    realProviders.flatMap((entry) => records(entry.models)),
+    fakeProviders.flatMap((entry) => records(entry.models)),
+    BRIDGE_READS.capabilityModel,
+    ["favorite"],
+  );
   const claude = realProviders.find((entry) => entry.providerInstanceId === model.instanceId);
-  assert.ok(claude && records(claude.models).some((entry) => entry.id === model.model), `T3 lists ${model.instanceId}/${model.model}`);
+  assert.ok(
+    claude && records(claude.models).some((entry) => entry.id === model.model),
+    `T3 lists ${model.instanceId}/${model.model}`,
+  );
 }
 
 /**
@@ -997,7 +1286,9 @@ async function phase2Contract(
  */
 async function cleanupStampedProjects(direct: T3Call, stamp: string, workDir: string | undefined): Promise<void> {
   const stampedTasks = async (): Promise<Json[]> =>
-    records((await ok(direct, "list_scheduled_tasks", {})).tasks).filter((task) => String(task.title ?? "").includes(stamp));
+    records((await ok(direct, "list_scheduled_tasks", {})).tasks).filter((task) =>
+      String(task.title ?? "").includes(stamp),
+    );
   const tasks = await stampedTasks();
   for (const task of tasks) await ok(direct, "delete_scheduled_task", { scheduledTaskId: task.scheduledTaskId });
   if (tasks.length > 0) notes.push(`cleanup deleted ${tasks.length} leftover scheduled task(s)`);
@@ -1005,22 +1296,42 @@ async function cleanupStampedProjects(direct: T3Call, stamp: string, workDir: st
     const found: Json[] = [];
     let cursor: unknown = undefined;
     for (let page = 0; page < 20; page += 1) {
-      const listing = await ok(direct, "t3_project_list", { limit: 100, ...(typeof cursor === "number" ? { cursor } : {}) });
+      const listing = await ok(direct, "t3_project_list", {
+        limit: 100,
+        ...(typeof cursor === "number" ? { cursor } : {}),
+      });
       found.push(...records(listing.projects).filter((project) => String(project.title).includes(stamp)));
       cursor = listing.nextCursor;
       if (typeof cursor !== "number") break;
     }
+
     return found;
   };
-  for (const project of await stampedProjects()) await ok(direct, "t3_project_delete", { projectId: project.id, force: true });
-  const stampedWorktrees = async (): Promise<string[]> => (await readdir(T3_WORKTREES_DIR).catch(() => [] as string[])).filter((entry) => entry.includes(stamp));
+  for (const project of await stampedProjects())
+    await ok(direct, "t3_project_delete", { projectId: project.id, force: true });
+  const stampedWorktrees = async (): Promise<string[]> =>
+    (await readdir(T3_WORKTREES_DIR).catch(() => [] as string[])).filter((entry) => entry.includes(stamp));
   // Attempt every removal before reporting, so one folder that cannot be removed does not leave the others behind.
-  const folders = [...(await stampedWorktrees()).map((entry) => join(T3_WORKTREES_DIR, entry)), ...(workDir ? [workDir] : [])];
-  const failed = (await Promise.allSettled(folders.map(removeThreadFolder))).filter((result) => result.status === "rejected");
+  const folders = [
+    ...(await stampedWorktrees()).map((entry) => join(T3_WORKTREES_DIR, entry)),
+    ...(workDir ? [workDir] : []),
+  ];
+  const failed = (await Promise.allSettled(folders.map(removeThreadFolder))).filter(
+    (result) => result.status === "rejected",
+  );
   if (failed.length > 0) throw new Error(failed.map((result) => describe(result.reason)).join("; "));
-  assert.deepEqual((await stampedProjects()).map((project) => project.title), [], "no project carries the stamp");
+
+  assert.deepEqual(
+    (await stampedProjects()).map((project) => project.title),
+    [],
+    "no project carries the stamp",
+  );
   assert.deepEqual(await stampedWorktrees(), [], "no worktree carries the stamp");
-  assert.deepEqual((await stampedTasks()).map((task) => task.title), [], "no scheduled task carries the stamp");
+  assert.deepEqual(
+    (await stampedTasks()).map((task) => task.title),
+    [],
+    "no scheduled task carries the stamp",
+  );
 }
 
 function checkCliShapes(log: CliRecord[], fakeLog: CliRecord[]): void {
@@ -1034,20 +1345,32 @@ function checkCliShapes(log: CliRecord[], fakeLog: CliRecord[]): void {
   // Compare a listing that contains at least one MCP-client session: listings taken right after a
   // revoke can hold only the T3 app's own sessions, which carry other fields.
   const listsClientSession = (entry: CliRecord): boolean =>
-    entry.args.slice(0, 3).join(" ") === "auth session list" && records(entry.json).some((item) => item.subject === "mcp-client");
+    entry.args.slice(0, 3).join(" ") === "auth session list" &&
+    records(entry.json).some((item) => item.subject === "mcp-client");
   const list = log.find(listsClientSession);
   const fakeList = fakeLog.find(listsClientSession);
   assert.ok(list && fakeList, "session list printed at least one MCP-client session");
+
   // Only MCP-client sessions: the T3 app's own sessions carry other fields.
   const realEntries = records(list.json).filter((entry) => entry.subject === "mcp-client");
   const fakeEntries = records(fakeList.json).filter((entry) => entry.subject === "mcp-client");
-  for (const entry of realEntries) assert.ok(typeof entry.sessionId === "string" && isRecord(entry.client), "session entries carry sessionId and client");
+  for (const entry of realEntries)
+    assert.ok(
+      typeof entry.sessionId === "string" && isRecord(entry.client),
+      "session entries carry sessionId and client",
+    );
   compareKeys("session list entries", realEntries, fakeEntries, ["sessionId", "client", "scopes", "expiresAt"]);
-  compareKeys("session list clients", realEntries.map((entry) => entry.client as Json), fakeEntries.map((entry) => entry.client as Json), ["label"]);
+  compareKeys(
+    "session list clients",
+    realEntries.map((entry) => entry.client as Json),
+    fakeEntries.map((entry) => entry.client as Json),
+    ["label"],
+  );
 
   const revoke = log.find((entry) => entry.args.slice(0, 3).join(" ") === "auth session revoke");
   const fakeRevoke = fakeLog.find((entry) => entry.args.slice(0, 3).join(" ") === "auth session revoke");
   assert.ok(revoke && fakeRevoke, "a session was revoked through the CLI");
+
   const revokePattern = /^Revoked session \S+\.\s*$/;
   assert.match(String(revoke.text), revokePattern);
   assert.match(String(fakeRevoke.text), revokePattern);
@@ -1065,11 +1388,15 @@ async function preflight(settings: T3BridgeConfig): Promise<string> {
     fail(`${T3_UNREACHABLE_MESSAGE} Cannot read the T3 runtime file ${settings.runtimeFile}; start T3 Code and retry.`);
   }
   try {
-    const response = await fetch(`${origin}/.well-known/oauth-protected-resource`, { signal: AbortSignal.timeout(5_000) });
+    const response = await fetch(`${origin}/.well-known/oauth-protected-resource`, {
+      signal: AbortSignal.timeout(5_000),
+    });
     await response.body?.cancel();
-    if (!response.ok) fail(`T3 Code at ${origin} answered HTTP ${response.status} for its protected-resource metadata.`);
+    if (!response.ok)
+      fail(`T3 Code at ${origin} answered HTTP ${response.status} for its protected-resource metadata.`);
   } catch (error) {
     if (error instanceof LiveFailure) throw error;
+
     fail(`${T3_UNREACHABLE_MESSAGE} Nothing answered at ${origin}; start T3 Code and retry.`);
   }
   try {
@@ -1077,6 +1404,7 @@ async function preflight(settings: T3BridgeConfig): Promise<string> {
   } catch {
     fail(`T3 CLI not found or not executable at ${settings.cliPath}.`);
   }
+
   return origin;
 }
 
@@ -1107,10 +1435,30 @@ function localConfig(stateDir: string, t3: T3BridgeConfig): ServerConfig {
     globalInstructionsFile: join(stateDir, "AGENTS.md"),
     shell: { mode: "service" },
     secretNames: ["DEVSPACE_OAUTH_OWNER_TOKEN"],
-    terminals: { backend: "tmux", runtimeDir: join(stateDir, "terminal-runtime"), maxPerWorkspace: 2, maxTotal: 4, idleTtlSeconds: 3600, useUserSystemd: false },
-    maintenance: { intervalSeconds: 3600, closedSessionTtlSeconds: 604800, checkoutIdleTtlSeconds: 2592000, isolatedIdleTtlSeconds: 604800 },
+    terminals: {
+      backend: "tmux",
+      runtimeDir: join(stateDir, "terminal-runtime"),
+      maxPerWorkspace: 2,
+      maxTotal: 4,
+      idleTtlSeconds: 3600,
+      useUserSystemd: false,
+    },
+    maintenance: {
+      intervalSeconds: 3600,
+      closedSessionTtlSeconds: 604800,
+      checkoutIdleTtlSeconds: 2592000,
+      isolatedIdleTtlSeconds: 604800,
+    },
     sessions: { idleTtlSeconds: 1800, sweepIntervalSeconds: 60 },
-    logging: { level: "debug", format: "json", requests: true, assets: false, toolCalls: true, shellCommands: false, trustProxy: false },
+    logging: {
+      level: "debug",
+      format: "json",
+      requests: true,
+      assets: false,
+      toolCalls: true,
+      shellCommands: false,
+      trustProxy: false,
+    },
     disabledCapabilities: new Set(["sky-cua", "node_repl"]),
     t3,
   };
@@ -1122,6 +1470,7 @@ async function listen(app: ReturnType<typeof createServer>["app"]): Promise<{ en
     server.once("listening", resolve);
     server.once("error", reject);
   });
+
   return { endpoint: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`, server };
 }
 
@@ -1152,7 +1501,11 @@ async function runLocal(stamp: string): Promise<void> {
   fake.setPullRequest(CONTRACT_ENDED_PULL_REQUEST, { state: "closed", title: "Edited README via GitHub" });
   const fakeCliLog: CliRecord[] = [];
   const fakeRunner = recordingRunner(createT3CliRunner(fake.cliPath, []), fakeCliLog, new Set());
-  const fakeProvider = createT3TokenProvider({ runner: fakeRunner, resolveOrigin: async () => fake.origin, label: harnessLabel });
+  const fakeProvider = createT3TokenProvider({
+    runner: fakeRunner,
+    resolveOrigin: async () => fake.origin,
+    label: harnessLabel,
+  });
 
   const stateDir = await mkdtemp(join(tmpdir(), "devspace-t3-live-"));
   // S9, S10, and the Phase 2 contract clone and create project folders here.
@@ -1163,7 +1516,14 @@ async function runLocal(stamp: string): Promise<void> {
   const makeBridge = (): T3Bridge => {
     const tokenProvider = createT3TokenProvider({ runner, resolveOrigin, label, fetchImpl });
     bridgeProviders.push(tokenProvider);
-    return new T3Bridge({ config: settings, label, secretNames: config.secretNames, logging: config.logging, tokenProvider });
+
+    return new T3Bridge({
+      config: settings,
+      label,
+      secretNames: config.secretNames,
+      logging: config.logging,
+      tokenProvider,
+    });
   };
   const store = new SqliteOAuthStateStore(stateDir);
   store.saveToken({
@@ -1193,7 +1553,14 @@ async function runLocal(stamp: string): Promise<void> {
   const archiveStampedThreads = async (): Promise<void> => {
     if (client) {
       const archivedNow = await cleanupScenarioThreads(
-        ctx ?? { kind: "live", client, stamp, projectName: LIVE_PROJECT, modelSelection: LIVE_MODEL, timeoutMs: SCENARIO_TIMEOUT_MS },
+        ctx ?? {
+          kind: "live",
+          client,
+          stamp,
+          projectName: LIVE_PROJECT,
+          modelSelection: LIVE_MODEL,
+          timeoutMs: SCENARIO_TIMEOUT_MS,
+        },
       );
       if (archivedNow > 0) notes.push(`cleanup archived ${archivedNow} leftover thread(s)`);
     } else if (harness && contractThreadId) {
@@ -1201,9 +1568,20 @@ async function runLocal(stamp: string): Promise<void> {
     }
     if (harness) {
       const remaining = records(
-        (await ok(directCaller(harness), "t3_thread_list", { allProjects: true, includeSubagents: false, titleContains: stamp, limit: 100 })).threads,
+        (
+          await ok(directCaller(harness), "t3_thread_list", {
+            allProjects: true,
+            includeSubagents: false,
+            titleContains: stamp,
+            limit: 100,
+          })
+        ).threads,
       );
-      assert.deepEqual(remaining.map((row) => row.title), [], "no unarchived thread carries the stamp");
+      assert.deepEqual(
+        remaining.map((row) => row.title),
+        [],
+        "no unarchived thread carries the stamp",
+      );
     }
     contractThreadId = undefined;
   };
@@ -1240,11 +1618,15 @@ async function runLocal(stamp: string): Promise<void> {
     recordResults(client, outputs);
     const call = devspaceCaller(client);
 
-    await check("B1/B2/B3/B12/B17/B26: DevSpace exposes exactly the DevSpace T3 tools with trimmed schemas and real descriptions", async () => {
-      const baseline = await toolNames(endpoint, DEVSPACE_ACCESS_TOKEN, { "x-disabled-capabilities": "t3" });
-      for (const name of T3_TOOL_NAMES) assert.ok(!baseline.includes(name), `${name} is hidden when the session disables t3`);
-      checkCatalog((await listAllTools(client!)) as CatalogTool[], { baseline: new Set(baseline) });
-    });
+    await check(
+      "B1/B2/B3/B12/B17/B26: DevSpace exposes exactly the DevSpace T3 tools with trimmed schemas and real descriptions",
+      async () => {
+        const baseline = await toolNames(endpoint, DEVSPACE_ACCESS_TOKEN, { "x-disabled-capabilities": "t3" });
+        for (const name of T3_TOOL_NAMES)
+          assert.ok(!baseline.includes(name), `${name} is hidden when the session disables t3`);
+        checkCatalog((await listAllTools(client!)) as CatalogTool[], { baseline: new Set(baseline) });
+      },
+    );
 
     await check("B38: every tool refuses a call that names another machine, and no thread is started", async () => {
       await checkEnvironmentRejected(call);
@@ -1255,9 +1637,22 @@ async function runLocal(stamp: string): Promise<void> {
     });
 
     await check("B4: the bridge minted through the CLI pairing flow at full access", async () => {
-      const pairing = cliLog.find((entry) => entry.args.slice(0, 3).join(" ") === "auth pairing create" && entry.args.includes(label));
+      const pairing = cliLog.find(
+        (entry) => entry.args.slice(0, 3).join(" ") === "auth pairing create" && entry.args.includes(label),
+      );
       assert.ok(pairing, "the bridge created a pairing code");
-      assert.deepEqual(pairing.args, ["auth", "pairing", "create", "--json", "--ttl", "2m", "--label", label, ...FULL_ACCESS_SCOPES.flatMap((scope) => ["--scope", scope])]);
+      assert.deepEqual(pairing.args, [
+        "auth",
+        "pairing",
+        "create",
+        "--json",
+        "--ttl",
+        "2m",
+        "--label",
+        label,
+        ...FULL_ACCESS_SCOPES.flatMap((scope) => ["--scope", scope]),
+      ]);
+
       const own = await cliSessions(runner, label);
       assert.equal(own.length, 1, "one live session for the bridge's label");
       assert.deepEqual([...(own[0]!.scopes as string[])].sort(), [...FULL_ACCESS_SCOPES].sort());
@@ -1267,18 +1662,49 @@ async function runLocal(stamp: string): Promise<void> {
       const list = await ok(call, "t3_thread_list");
       const rows = records(list.threads);
       assert.ok(rows.length <= 10);
+
       for (const row of rows) {
-        assert.deepEqual(Object.keys(row).sort(), ["link", "project", "settled", "status", "threadId", "title", "updatedAt"]);
+        assert.deepEqual(Object.keys(row).sort(), [
+          "link",
+          "project",
+          "settled",
+          "status",
+          "threadId",
+          "title",
+          "updatedAt",
+        ]);
         assert.match(String(row.link), /^https:\/\//);
-        const detail = await ok(harnessCall, "t3_thread_read", { threadId: row.threadId, limit: 1, maxCharsPerItem: 1 });
-        assert.notEqual((detail.thread as Json).relationshipToParent, "subagent", `${String(row.threadId)} is a subagent thread`);
+
+        const detail = await ok(harnessCall, "t3_thread_read", {
+          threadId: row.threadId,
+          limit: 1,
+          maxCharsPerItem: 1,
+        });
+        assert.notEqual(
+          (detail.thread as Json).relationshipToParent,
+          "subagent",
+          `${String(row.threadId)} is a subagent thread`,
+        );
       }
       const projects = records((await ok(call, "t3_project_list")).projects);
-      assert.ok(projects.some((project) => project.title === LIVE_PROJECT), `the "${LIVE_PROJECT}" project exists`);
-      for (const project of projects) assert.deepEqual(Object.keys(project).sort(), ["projectId", "title", "workspaceRoot"]);
+      assert.ok(
+        projects.some((project) => project.title === LIVE_PROJECT),
+        `the "${LIVE_PROJECT}" project exists`,
+      );
+
+      for (const project of projects)
+        assert.deepEqual(Object.keys(project).sort(), ["projectId", "title", "workspaceRoot"]);
     });
 
-    ctx = { kind: "live", client, stamp, projectName: LIVE_PROJECT, modelSelection: LIVE_MODEL, timeoutMs: SCENARIO_TIMEOUT_MS, workDir };
+    ctx = {
+      kind: "live",
+      client,
+      stamp,
+      projectName: LIVE_PROJECT,
+      modelSelection: LIVE_MODEL,
+      timeoutMs: SCENARIO_TIMEOUT_MS,
+      workDir,
+    };
     scenarioReport(await runScenarios(ctx, LOCAL_SCENARIOS));
 
     await check("cleanup: every thread titled with the stamp is archived", async () => {
@@ -1299,8 +1725,13 @@ async function runLocal(stamp: string): Promise<void> {
 
     await check("B23: no token, pairing code, or authorization code in DevSpace logs or tool results", async () => {
       // Every issued secret was captured from the CLI and OAuth responses; the providers' current tokens are added explicitly.
-      for (const provider of [bridgeProviders.at(-1), harnessProvider]) if (provider) secrets.add(await provider.getToken());
-      assert.ok(consoleCapture.lines.some((line) => line.includes('"event":"t3_bridge_connected"')), "bridge debug logs were captured");
+      for (const provider of [bridgeProviders.at(-1), harnessProvider])
+        if (provider) secrets.add(await provider.getToken());
+      assert.ok(
+        consoleCapture.lines.some((line) => line.includes('"event":"t3_bridge_connected"')),
+        "bridge debug logs were captured",
+      );
+
       scanForSecrets(secrets, [...outputs, ...consoleCapture.lines]);
     });
   } finally {
@@ -1330,7 +1761,9 @@ async function runLocal(stamp: string): Promise<void> {
     });
     await fakeHarness?.close().catch(() => undefined);
     await fakeProvider.revokeOwnSessions().catch(() => 0);
-    await check("contract: CLI output shapes (pairing, session list, revoke) match the fake", () => checkCliShapes(cliLog, fakeCliLog));
+    await check("contract: CLI output shapes (pairing, session list, revoke) match the fake", () =>
+      checkCliShapes(cliLog, fakeCliLog),
+    );
     await fake.stop();
     await rm(stateDir, { recursive: true, force: true });
   }
@@ -1355,6 +1788,7 @@ interface DeployedCredential {
 
 function sameOrigin(url: unknown, origin: string): url is string {
   if (typeof url !== "string") return false;
+
   try {
     return new URL(url).origin === origin;
   } catch {
@@ -1364,7 +1798,10 @@ function sameOrigin(url: unknown, origin: string): url is string {
 
 function refreshExpiry(tokens: unknown): string | undefined {
   const seconds = isRecord(tokens) ? tokens.refresh_token_expires_in : undefined;
-  return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0 ? new Date(Date.now() + seconds * 1000).toISOString() : undefined;
+
+  return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0
+    ? new Date(Date.now() + seconds * 1000).toISOString()
+    : undefined;
 }
 
 /** The cached bundle when it belongs to this DevSpace and carries a refresh token. Never printed. */
@@ -1376,10 +1813,13 @@ async function readDeployedCache(expectedResource: string, origin: string): Prom
     return undefined;
   }
   if (!isRecord(parsed) || parsed.resource !== expectedResource) return undefined;
+
   const { metadata, client, tokens } = parsed;
   if (!isRecord(metadata) || !isRecord(client) || !isRecord(tokens)) return undefined;
-  if (typeof client.client_id !== "string" || typeof tokens.refresh_token !== "string" || tokens.refresh_token === "") return undefined;
+  if (typeof client.client_id !== "string" || typeof tokens.refresh_token !== "string" || tokens.refresh_token === "")
+    return undefined;
   if (!sameOrigin(metadata.token_endpoint, origin)) return undefined;
+
   return parsed as unknown as DeployedOAuthCache;
 }
 
@@ -1411,8 +1851,10 @@ async function refreshDeployed(cache: DeployedOAuthCache): Promise<DeployedOAuth
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
+
     return undefined;
   }
+
   let body: unknown;
   try {
     body = await response.json();
@@ -1420,8 +1862,10 @@ async function refreshDeployed(cache: DeployedOAuthCache): Promise<DeployedOAuth
     return undefined;
   }
   if (!isRecord(body) || typeof body.access_token !== "string" || body.access_token === "") return undefined;
+
   // DevSpace rotates refresh tokens: the one just used is gone, so store the new one.
   const rotated = typeof body.refresh_token === "string" && body.refresh_token !== "" ? body.refresh_token : undefined;
+
   return {
     ...cache,
     tokens: {
@@ -1442,16 +1886,27 @@ async function refreshDeployed(cache: DeployedOAuthCache): Promise<DeployedOAuth
  * token in DEPLOYED_OAUTH_CACHE and refreshes it on each run; it mints (and caches) a new client
  * only when the cache is missing, belongs to another DevSpace, or its refresh fails.
  */
-async function deployedCredential(publicBaseUrl: string, ownerToken: string | undefined, ownerTokenSource: string): Promise<DeployedCredential> {
+async function deployedCredential(
+  publicBaseUrl: string,
+  ownerToken: string | undefined,
+  ownerTokenSource: string,
+): Promise<DeployedCredential> {
   const origin = new URL(publicBaseUrl).origin;
   const cached = await readDeployedCache(new URL("/mcp", publicBaseUrl).href, origin);
   let bundle: DeployedOAuthCache | undefined = cached ? await refreshDeployed(cached) : undefined;
   const reused = bundle !== undefined;
   if (!bundle) {
-    if (!ownerToken) fail(`No owner token in ${ownerTokenSource} (or DEVSPACE_OAUTH_OWNER_TOKEN), and no reusable DevSpace OAuth client is cached.`);
+    if (!ownerToken)
+      fail(
+        `No owner token in ${ownerTokenSource} (or DEVSPACE_OAUTH_OWNER_TOKEN), and no reusable DevSpace OAuth client is cached.`,
+      );
     let minted: HeadlessOAuthBundle;
     try {
-      minted = await mintHeadlessOAuth({ baseUrl: publicBaseUrl, ownerToken, clientName: "DevSpace T3 deployed check" });
+      minted = await mintHeadlessOAuth({
+        baseUrl: publicBaseUrl,
+        ownerToken,
+        clientName: "DevSpace T3 deployed check",
+      });
     } catch (error) {
       fail(`Could not authenticate to DevSpace at ${publicBaseUrl}: ${describe(error)}`);
     }
@@ -1463,12 +1918,14 @@ async function deployedCredential(publicBaseUrl: string, ownerToken: string | un
   const accessToken = bundle.tokens.access_token;
   const clientId = bundle.client.client_id;
   const revocationEndpoint = bundle.metadata.revocation_endpoint;
+
   return {
     accessToken,
     reused,
     refreshExpiresAt: bundle.refresh_expires_at,
     async revoke() {
       if (!sameOrigin(revocationEndpoint, origin)) return false;
+
       const response = await fetch(revocationEndpoint, {
         method: "POST",
         headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -1477,6 +1934,7 @@ async function deployedCredential(publicBaseUrl: string, ownerToken: string | un
       });
       await response.body?.cancel().catch(() => undefined);
       if (!response.ok) throw new Error(`DevSpace token revocation failed with HTTP ${response.status}.`);
+
       return true;
     },
   };
@@ -1501,7 +1959,11 @@ async function runDeployed(stamp: string): Promise<void> {
   // (DevSpace never exposes deletion), and the scenarios clone into a local folder.
   const runner = createT3CliRunner(settings.cliPath, []);
   const harnessLabel = `devspace-t3-deployed-harness:${stamp}`;
-  const harnessProvider = createT3TokenProvider({ runner, resolveOrigin: createT3OriginResolver(settings), label: harnessLabel });
+  const harnessProvider = createT3TokenProvider({
+    runner,
+    resolveOrigin: createT3OriginResolver(settings),
+    label: harnessLabel,
+  });
   const workDir = await mkdtemp(join(tmpdir(), "devspace-t3-deployed-work-"));
   let harness: Client | undefined;
   try {
@@ -1519,7 +1981,8 @@ async function runDeployed(stamp: string): Promise<void> {
     });
     // Also runs when the MCP connection itself failed, so no run leaves its access token valid.
     await check("cleanup: revoke the DevSpace access token (the cached refresh token is kept)", async () => {
-      if (!(await credential.revoke())) notes.push("DevSpace advertises no revocation endpoint; the access token expires on its own");
+      if (!(await credential.revoke()))
+        notes.push("DevSpace advertises no revocation endpoint; the access token expires on its own");
     });
   }
 }
@@ -1540,7 +2003,8 @@ async function waitForLiveCatalog(endpoint: string, accessToken: string): Promis
     } finally {
       await probe.close().catch(() => undefined);
     }
-    if (Date.now() > deadline) fail(`The deployed gateway did not serve T3's live tool schemas within ${LIVE_CATALOG_WAIT_MS / 1000} s.`);
+    if (Date.now() > deadline)
+      fail(`The deployed gateway did not serve T3's live tool schemas within ${LIVE_CATALOG_WAIT_MS / 1000} s.`);
     await delay(3_000);
   }
 }
@@ -1550,7 +2014,15 @@ async function runDeployedChecks(endpoint: string, accessToken: string, stamp: s
   const client = await connectMcp(endpoint, accessToken);
   const call = devspaceCaller(client);
   const kind: ScenarioTargetKind = "deployed";
-  const ctx: ScenarioContext = { kind, client, stamp, projectName: LIVE_PROJECT, modelSelection: LIVE_MODEL, timeoutMs: SCENARIO_TIMEOUT_MS, workDir };
+  const ctx: ScenarioContext = {
+    kind,
+    client,
+    stamp,
+    projectName: LIVE_PROJECT,
+    modelSelection: LIVE_MODEL,
+    timeoutMs: SCENARIO_TIMEOUT_MS,
+    workDir,
+  };
   try {
     const probe = await call("t3_project_list", { limit: 1 });
     if (probe.isError) fail(`The deployed gateway cannot use T3 Code: ${resultText(probe)}`);
@@ -1566,11 +2038,24 @@ async function runDeployedChecks(endpoint: string, accessToken: string, stamp: s
 
     await check("B16: compact list and project rows", async () => {
       for (const row of records((await ok(call, "t3_thread_list")).threads)) {
-        assert.deepEqual(Object.keys(row).sort(), ["link", "project", "settled", "status", "threadId", "title", "updatedAt"]);
+        assert.deepEqual(Object.keys(row).sort(), [
+          "link",
+          "project",
+          "settled",
+          "status",
+          "threadId",
+          "title",
+          "updatedAt",
+        ]);
       }
       const projects = records(resultData(await call("t3_project_list")).projects);
-      assert.ok(projects.some((project) => project.title === LIVE_PROJECT), `the "${LIVE_PROJECT}" project exists`);
-      for (const project of projects) assert.deepEqual(Object.keys(project).sort(), ["projectId", "title", "workspaceRoot"]);
+      assert.ok(
+        projects.some((project) => project.title === LIVE_PROJECT),
+        `the "${LIVE_PROJECT}" project exists`,
+      );
+
+      for (const project of projects)
+        assert.deepEqual(Object.keys(project).sort(), ["projectId", "title", "workspaceRoot"]);
     });
 
     scenarioReport(await runScenarios(ctx, DEPLOYED_SCENARIOS));
@@ -1579,7 +2064,11 @@ async function runDeployedChecks(endpoint: string, accessToken: string, stamp: s
       const archivedNow = await cleanupScenarioThreads(ctx);
       if (archivedNow > 0) notes.push(`cleanup archived ${archivedNow} leftover thread(s)`);
       const remaining = records((await ok(call, "t3_thread_list", { titleContains: stamp, limit: 100 })).threads);
-      assert.deepEqual(remaining.map((row) => row.title), [], "no unarchived thread carries the stamp");
+      assert.deepEqual(
+        remaining.map((row) => row.title),
+        [],
+        "no unarchived thread carries the stamp",
+      );
     });
     await client.close().catch(() => undefined);
   }
@@ -1596,7 +2085,9 @@ try {
     fail("Set both DEVSPACE_T3_TEST_PROVIDER and DEVSPACE_T3_TEST_MODEL to select a live test model.");
   }
   const stamp = newStamp();
-  progress(`t3-live (${target}): starting with ${LIVE_MODEL.instanceId}/${LIVE_MODEL.model}; real T3 threads are titled "DevSpace bridge check ${stamp} …"`);
+  progress(
+    `t3-live (${target}): starting with ${LIVE_MODEL.instanceId}/${LIVE_MODEL.model}; real T3 threads are titled "DevSpace bridge check ${stamp} …"`,
+  );
   if (target === "local") await runLocal(stamp);
   else await runDeployed(stamp);
 } catch (error) {
@@ -1605,7 +2096,9 @@ try {
 
 for (const note of notes) progress(`note - ${note}`);
 if (failures.length > 0) {
-  process.stderr.write(`t3-live (${target ?? "no target"}) FAILED:\n${failures.map((failure) => `  - ${failure}`).join("\n")}\n`);
+  process.stderr.write(
+    `t3-live (${target ?? "no target"}) FAILED:\n${failures.map((failure) => `  - ${failure}`).join("\n")}\n`,
+  );
   process.exit(1);
 }
 progress(`t3-live (${target}): all checks passed`);

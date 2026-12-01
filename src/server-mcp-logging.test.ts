@@ -7,12 +7,7 @@ import { join } from "node:path";
 import type { ServerConfig } from "./config.js";
 import { SqliteOAuthStateStore } from "./oauth-store.js";
 import { normalizeRootPolicies } from "./roots.js";
-import {
-  answeredProtocolVersion,
-  createServer,
-  mcpInitializeLogFields,
-  mcpRequestTraceFields,
-} from "./server.js";
+import { answeredProtocolVersion, createServer, mcpInitializeLogFields, mcpRequestTraceFields } from "./server.js";
 
 assert.deepEqual(
   mcpRequestTraceFields({
@@ -142,31 +137,31 @@ assert.deepEqual(mcpRequestTraceFields(null), {
 
 // --- Mcp-Protocol-Version header in the per-request trace fields ---
 
-assert.deepEqual(
-  mcpRequestTraceFields({ jsonrpc: "2.0", id: 9, method: "tools/list" }, "POST", "2025-06-18"),
-  {
-    rpcType: "request",
-    rpcMethod: "tools/list",
-    rpcId: 9,
-    resourceUri: undefined,
-    toolName: undefined,
-    promptName: undefined,
-    requestedLogLevel: undefined,
-    relatedRpcId: undefined,
-    protocolVersionHeader: "2025-06-18",
-  },
-);
+assert.deepEqual(mcpRequestTraceFields({ jsonrpc: "2.0", id: 9, method: "tools/list" }, "POST", "2025-06-18"), {
+  rpcType: "request",
+  rpcMethod: "tools/list",
+  rpcId: 9,
+  resourceUri: undefined,
+  toolName: undefined,
+  promptName: undefined,
+  requestedLogLevel: undefined,
+  relatedRpcId: undefined,
+  protocolVersionHeader: "2025-06-18",
+});
 assert.deepEqual(mcpRequestTraceFields(undefined, "GET", "2025-06-18"), {
   rpcType: "transport",
   transportMethod: "GET",
   protocolVersionHeader: "2025-06-18",
 });
-assert.deepEqual(mcpRequestTraceFields([{ jsonrpc: "2.0", method: "notifications/initialized" }], "POST", "2025-03-26"), {
-  rpcType: "batch",
-  rpcBatchSize: 1,
-  rpcMessages: [{ rpcType: "notification", rpcMethod: "notifications/initialized" }],
-  protocolVersionHeader: "2025-03-26",
-});
+assert.deepEqual(
+  mcpRequestTraceFields([{ jsonrpc: "2.0", method: "notifications/initialized" }], "POST", "2025-03-26"),
+  {
+    rpcType: "batch",
+    rpcBatchSize: 1,
+    rpcMessages: [{ rpcType: "notification", rpcMethod: "notifications/initialized" }],
+    protocolVersionHeader: "2025-03-26",
+  },
+);
 assert.equal(
   mcpRequestTraceFields({ jsonrpc: "2.0", id: 1, method: "ping" }, "POST", "x".repeat(200)).protocolVersionHeader,
   `${"x".repeat(61)}...`,
@@ -196,18 +191,34 @@ assert.deepEqual(
 assert.deepEqual(
   mcpInitializeLogFields([
     { jsonrpc: "2.0", id: 2, method: "ping" },
-    { jsonrpc: "2.0", id: 3, method: "initialize", params: { protocolVersion: "2025-03-26", clientInfo: { name: "batched" } } },
+    {
+      jsonrpc: "2.0",
+      id: 3,
+      method: "initialize",
+      params: { protocolVersion: "2025-03-26", clientInfo: { name: "batched" } },
+    },
   ]),
   { requestedProtocolVersion: "2025-03-26", clientName: "batched" },
 );
 assert.deepEqual(
-  mcpInitializeLogFields({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: 7, clientInfo: "nope" } }),
+  mcpInitializeLogFields({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: { protocolVersion: 7, clientInfo: "nope" },
+  }),
   {},
 );
 assert.deepEqual(mcpInitializeLogFields({ jsonrpc: "2.0", id: 1, method: "tools/list" }), {});
 
-assert.equal(answeredProtocolVersion({ jsonrpc: "2.0", id: 1, result: { protocolVersion: "2025-06-18" } }, 1), "2025-06-18");
-assert.equal(answeredProtocolVersion({ jsonrpc: "2.0", id: 2, result: { protocolVersion: "2025-06-18" } }, 1), undefined);
+assert.equal(
+  answeredProtocolVersion({ jsonrpc: "2.0", id: 1, result: { protocolVersion: "2025-06-18" } }, 1),
+  "2025-06-18",
+);
+assert.equal(
+  answeredProtocolVersion({ jsonrpc: "2.0", id: 2, result: { protocolVersion: "2025-06-18" } }, 1),
+  undefined,
+);
 assert.equal(answeredProtocolVersion({ jsonrpc: "2.0", id: 1, error: { code: -32600, message: "bad" } }, 1), undefined);
 assert.equal(answeredProtocolVersion({ jsonrpc: "2.0", method: "notifications/message" }, undefined), undefined);
 
@@ -285,6 +296,7 @@ console.log = (...args: unknown[]) => {
   if (args.length === 1 && typeof args[0] === "string" && args[0].startsWith("{")) {
     try {
       logLines.push(JSON.parse(args[0]) as Record<string, unknown>);
+
       return;
     } catch {
       // not a log line; fall through
@@ -323,8 +335,10 @@ try {
     }),
   });
   assert.equal(initialize.status, 200);
+
   const sessionId = initialize.headers.get("mcp-session-id");
   assert.ok(sessionId);
+
   const initializeBody = await initialize.text();
   const answered = /"protocolVersion":"([^"]+)"/.exec(initializeBody)?.[1];
   assert.ok(answered && answered !== "1999-01-01");
@@ -335,6 +349,7 @@ try {
     body: JSON.stringify({ jsonrpc: "2.0", id: 42, method: "ping" }),
   });
   assert.equal(followUp.status, 200);
+
   await followUp.text();
 
   const created = logLines.filter((line) => line.event === "mcp_session_created");
@@ -383,14 +398,32 @@ try {
     const response = await fetch(`${origin}${path}`, {
       method,
       redirect: "manual",
-      ...(method === "POST" ? { headers: { "content-type": "application/x-www-form-urlencoded" }, body: "client_id=body-value-not-logged" } : {}),
+      ...(method === "POST"
+        ? { headers: { "content-type": "application/x-www-form-urlencoded" }, body: "client_id=body-value-not-logged" }
+        : {}),
     });
     await response.text();
   }
   const oauthLines = logLines.filter((line) => line.event === "http_request").slice(-oauthRequests.length);
-  assert.deepEqual(oauthLines.map((line) => [line.method, line.path]), oauthRequests.map(([method, , logged]) => [method, logged]));
+  assert.deepEqual(
+    oauthLines.map((line) => [line.method, line.path]),
+    oauthRequests.map(([method, , logged]) => [method, logged]),
+  );
+
   for (const line of oauthLines) {
-    const expected = ["durationMs", "event", "host", "ip", "level", "method", "path", "requestId", "status", "ts", "userAgent"];
+    const expected = [
+      "durationMs",
+      "event",
+      "host",
+      "ip",
+      "level",
+      "method",
+      "path",
+      "requestId",
+      "status",
+      "ts",
+      "userAgent",
+    ];
     if (line.method === "POST") expected.push("contentLength");
     assert.deepEqual(Object.keys(line).sort(), expected.sort(), `${line.method} ${line.path}: fields`);
     assert.equal(line.level, "info");

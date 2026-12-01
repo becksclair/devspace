@@ -72,18 +72,22 @@ export class GatewayExecutionRouter {
     if (canonical.length !== 1) {
       throw new Error("Gateway requires exactly one canonical machine");
     }
+
     const canonicalMachine = canonical[0];
     if (!canonicalMachine) throw new Error("Gateway requires exactly one canonical machine");
+
     this.canonical = canonicalMachine;
 
     for (const machine of machines) {
       const id = normalizeMachineName(machine.id);
       if (!id || this.names.has(id)) throw new Error(`Duplicate machine ID or alias: ${machine.id}`);
+
       const normalized = { ...machine, id, aliases: machine.aliases.map(normalizeMachineName) };
       this.machinesById.set(id, normalized);
       this.names.set(id, normalized);
       for (const alias of normalized.aliases) {
         if (!alias || this.names.has(alias)) throw new Error(`Duplicate machine ID or alias: ${alias}`);
+
         this.names.set(alias, normalized);
       }
     }
@@ -104,6 +108,7 @@ export class GatewayExecutionRouter {
         `Unknown workspaceId: ${publicWorkspaceId || "<missing>"}. Call open_workspace first.`,
       );
     }
+
     const machine = this.machinesById.get(binding.machineId);
     if (!machine) {
       throw new GatewayRoutingError(
@@ -111,6 +116,7 @@ export class GatewayExecutionRouter {
         `Workspace target ${binding.machineId} is no longer configured.`,
       );
     }
+
     const target = this.targetFor(machine);
     const operationId = randomUUID();
     const startedAt = new Date().toISOString();
@@ -129,10 +135,16 @@ export class GatewayExecutionRouter {
 
     let result: ExecutorResult;
     try {
-      result = await this.invoke(target, machine, tool, {
-        ...args,
-        workspaceId: binding.executorWorkspaceId,
-      }, options);
+      result = await this.invoke(
+        target,
+        machine,
+        tool,
+        {
+          ...args,
+          workspaceId: binding.executorWorkspaceId,
+        },
+        options,
+      );
     } catch (error) {
       this.appendActivity({
         workspaceId: publicWorkspaceId,
@@ -147,6 +159,7 @@ export class GatewayExecutionRouter {
         createdAt: new Date().toISOString(),
       });
       if (error instanceof GatewayRoutingError) throw error;
+
       const message = error instanceof Error ? error.message : String(error);
       if (/Unknown workspaceId:|Workspace is not active:/.test(message)) {
         this.bindings.delete(publicWorkspaceId);
@@ -157,6 +170,7 @@ export class GatewayExecutionRouter {
           { cause: error },
         );
       }
+
       // Do not perform substring replacement on arbitrary error messages (which may contain
       // file content, patches, or logs). That would corrupt data and is unnecessary for
       // privacy — the workspaceId-specific case is already handled above.
@@ -177,13 +191,19 @@ export class GatewayExecutionRouter {
       createdAt: new Date().toISOString(),
     });
     // RV-003 per-file fan-out for multi_read so gateway UI/audit shows per-file granularity
-    if (tool === "multi_read" && Array.isArray((rewrittenResult.structuredContent as unknown as { results?: unknown[] })?.results)) {
-      const results = (rewrittenResult.structuredContent as unknown as { results: Array<{ path: string; status: string }> }).results;
+    if (
+      tool === "multi_read" &&
+      Array.isArray((rewrittenResult.structuredContent as unknown as { results?: unknown[] })?.results)
+    ) {
+      const results = (
+        rewrittenResult.structuredContent as unknown as { results: Array<{ path: string; status: string }> }
+      ).results;
       const perFileMs = Math.round((Date.now() - startedMs) / Math.max(1, results.length));
       const fanoutCreatedAt = new Date().toISOString();
       for (let idx = 0; idx < results.length; idx++) {
         const r = results[idx];
         if (!r) continue;
+
         const sanitized = r.path.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80) || "file";
         const fileOpId = `${operationId}:${sanitized}:${idx}`;
         this.appendActivity({
@@ -201,15 +221,19 @@ export class GatewayExecutionRouter {
       }
     }
 
-    const workspaceClosed = tool === "close_workspace" && result.structuredContent?.workspace && typeof result.structuredContent.workspace === "object"
-      ? (result.structuredContent.workspace as { closed?: unknown }).closed === true
-      : false;
+    const workspaceClosed =
+      tool === "close_workspace" &&
+      result.structuredContent?.workspace &&
+      typeof result.structuredContent.workspace === "object"
+        ? (result.structuredContent.workspace as { closed?: unknown }).closed === true
+        : false;
     if (workspaceClosed) {
       this.bindings.deleteByExecutor(machine.id, binding.executorWorkspaceId);
       this.scheduleActivityCleanup(publicWorkspaceId);
     } else {
       this.bindings.touch(publicWorkspaceId);
     }
+
     return {
       result: rewrittenResult,
       machine: publicMachine(machine),
@@ -244,6 +268,7 @@ export class GatewayExecutionRouter {
       const waiters = this.activityWaiters.get(publicWorkspaceId) ?? new Set<() => void>();
       const finish = () => {
         if (settled) return;
+
         settled = true;
         clearTimeout(timer);
         signal?.removeEventListener("abort", finish);
@@ -259,6 +284,7 @@ export class GatewayExecutionRouter {
     });
 
     page = this.listActivity(publicWorkspaceId, afterSeq, limit);
+
     return page;
   }
 
@@ -281,6 +307,7 @@ export class GatewayExecutionRouter {
 
     const waiters = this.activityWaiters.get(event.workspaceId);
     if (!waiters) return;
+
     for (const wake of Array.from(waiters)) wake();
   }
 
@@ -294,6 +321,7 @@ export class GatewayExecutionRouter {
       this.activityOperationTotals.delete(publicWorkspaceId);
       const waiters = this.activityWaiters.get(publicWorkspaceId);
       if (!waiters) return;
+
       for (const wake of Array.from(waiters)) wake();
     }, ACTIVITY_RETENTION_AFTER_CLOSE_MS);
     timer.unref();
@@ -304,9 +332,11 @@ export class GatewayExecutionRouter {
     const events = this.activityEvents.get(publicWorkspaceId) ?? [];
     const boundedLimit = Math.max(1, Math.min(200, Math.trunc(limit)));
     const normalizedAfterSeq = Math.max(0, Math.trunc(afterSeq));
-    const selected = normalizedAfterSeq === 0
-      ? events.slice(-boundedLimit)
-      : events.filter((event) => event.seq > normalizedAfterSeq).slice(0, boundedLimit);
+    const selected =
+      normalizedAfterSeq === 0
+        ? events.slice(-boundedLimit)
+        : events.filter((event) => event.seq > normalizedAfterSeq).slice(0, boundedLimit);
+
     return {
       events: selected,
       latestSeq: events.at(-1)?.seq ?? 0,
@@ -325,6 +355,7 @@ export class GatewayExecutionRouter {
     } else if (typeof rawMachine === "string" && rawMachine.trim()) {
       const selected = this.names.get(normalizeMachineName(rawMachine));
       if (!selected) throw this.unknownMachine(rawMachine);
+
       machine = selected;
     } else {
       throw this.unknownMachine(typeof rawMachine === "string" ? rawMachine : String(rawMachine));
@@ -336,9 +367,10 @@ export class GatewayExecutionRouter {
     const executorWorkspaceId = result.structuredContent?.workspaceId;
     if (result.isError || typeof executorWorkspaceId !== "string" || !executorWorkspaceId) {
       return {
-        result: typeof executorWorkspaceId === "string" && executorWorkspaceId
-          ? rewriteExecutorWorkspaceId(result, executorWorkspaceId, "")
-          : result,
+        result:
+          typeof executorWorkspaceId === "string" && executorWorkspaceId
+            ? rewriteExecutorWorkspaceId(result, executorWorkspaceId, "")
+            : result,
         machine: publicMachine(machine),
         publicWorkspaceId: "",
       };
@@ -361,6 +393,7 @@ export class GatewayExecutionRouter {
       ...rewritten.structuredContent,
       machine: publicMachine(machine),
     };
+
     return { result: rewritten, machine: publicMachine(machine), publicWorkspaceId };
   }
 
@@ -376,22 +409,19 @@ export class GatewayExecutionRouter {
     } catch (error) {
       if (error instanceof GatewayRoutingError) throw error;
       if (!(error instanceof TargetUnavailableError)) throw error;
-      throw new GatewayRoutingError(
-        "target_unavailable",
-        `Target ${machine.displayName} is unavailable.`,
-        { cause: error },
-      );
+
+      throw new GatewayRoutingError("target_unavailable", `Target ${machine.displayName} is unavailable.`, {
+        cause: error,
+      });
     }
   }
 
   private targetFor(machine: GatewayMachine): ExecutionTarget {
     const target = this.targets.get(machine.id);
     if (!target) {
-      throw new GatewayRoutingError(
-        "target_unavailable",
-        `Target ${machine.displayName} is unavailable.`,
-      );
+      throw new GatewayRoutingError("target_unavailable", `Target ${machine.displayName} is unavailable.`);
     }
+
     return target;
   }
 
@@ -407,11 +437,7 @@ export function normalizeMachineName(value: string): string {
   return value.trim().toLowerCase();
 }
 
-export function rewriteExecutorWorkspaceId<T>(
-  value: T,
-  executorWorkspaceId: string,
-  publicWorkspaceId: string,
-): T {
+export function rewriteExecutorWorkspaceId<T>(value: T, executorWorkspaceId: string, publicWorkspaceId: string): T {
   return rewriteValue(value, executorWorkspaceId, publicWorkspaceId) as T;
 }
 
@@ -446,11 +472,14 @@ function rewriteValue(value: unknown, privateId: string, publicId: string): unkn
             for (const prefix of prefixes) {
               if (text.startsWith(prefix + privateId)) {
                 const rest = text.slice((prefix + privateId).length);
+
                 return { ...(entry as Record<string, unknown>), text: prefix + publicId + rest };
               }
             }
+
             return entry;
           }
+
           return rewriteValue(entry, privateId, publicId);
         });
       } else if (key === "workspace" && item && typeof item === "object") {
@@ -461,8 +490,10 @@ function rewriteValue(value: unknown, privateId: string, publicId: string): unkn
         out[key] = rewriteValue(item, privateId, publicId);
       }
     }
+
     return out;
   }
+
   return value;
 }
 

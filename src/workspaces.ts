@@ -25,7 +25,12 @@ import {
   type LoadedSkills,
   type SkillReadResolution,
 } from "./skills.js";
-import { createShellRuntime, gitChildEnvironment, registerGitChildSecretNames, type ShellRuntime } from "./shell-environment.js";
+import {
+  createShellRuntime,
+  gitChildEnvironment,
+  registerGitChildSecretNames,
+  type ShellRuntime,
+} from "./shell-environment.js";
 import { probeWorkspaceCapabilities, type WorkspaceCapabilities } from "./workspace-capabilities.js";
 import type { WorkspaceMode, WorkspaceSession, WorkspaceStore } from "./workspace-store.js";
 
@@ -125,11 +130,13 @@ export class WorkspaceRegistry {
     if (mode === "worktree") {
       if (options.create) throw new Error("create is only valid for checkout mode");
       if (options.fresh) throw new Error("fresh is only valid for checkout mode");
+
       return this.openWorktreeWorkspace(options.path, options.baseRef);
     }
     if (mode === "isolated") {
       if (options.create) throw new Error("create is only valid for checkout mode");
       if (options.fresh) throw new Error("fresh is only valid for checkout mode");
+
       return this.openIsolatedWorkspace(options.path, options.baseRef);
     }
 
@@ -140,6 +147,7 @@ export class WorkspaceRegistry {
     const workspace = this.workspaces.get(workspaceId);
     if (workspace) {
       this.store?.touchSession(workspaceId);
+
       return workspace;
     }
 
@@ -150,16 +158,19 @@ export class WorkspaceRegistry {
     const restoredWorkspace = this.restoreWorkspace(session);
     this.store?.touchSession(workspaceId);
     this.workspaces.set(restoredWorkspace.id, restoredWorkspace);
+
     return restoredWorkspace;
   }
 
   hasActiveWorkspace(workspaceId: string): boolean {
     if (this.store) return this.store.getSession(workspaceId)?.status === "active";
+
     return this.workspaces.has(workspaceId);
   }
 
   async workspaceStatus(workspaceId: string): Promise<{ workspace: Workspace; capabilities: WorkspaceCapabilities }> {
     const workspace = this.getWorkspace(workspaceId);
+
     return { workspace, capabilities: await this.probeCapabilities(workspace) };
   }
 
@@ -189,13 +200,20 @@ export class WorkspaceRegistry {
           await rm(identity.canonicalRoot, { recursive: true, force: true });
           removed = true;
         } else if (workspace.sourceRoot) {
-          const sourceIdentity = await this.verifySourceIdentity(workspace.sourceRoot, workspace.worktree.sourceCanonicalRoot);
+          const sourceIdentity = await this.verifySourceIdentity(
+            workspace.sourceRoot,
+            workspace.worktree.sourceCanonicalRoot,
+          );
           if (!sourceIdentity.ok) {
             retainedPath = workspace.root;
             reason = sourceIdentity.reason;
           } else {
             try {
-              await execFileAsync("git", ["worktree", "remove", "--force", workspace.root], { cwd: sourceIdentity.canonicalRoot, maxBuffer: 2 * 1024 * 1024, env: gitChildEnvironment() });
+              await execFileAsync("git", ["worktree", "remove", "--force", workspace.root], {
+                cwd: sourceIdentity.canonicalRoot,
+                maxBuffer: 2 * 1024 * 1024,
+                env: gitChildEnvironment(),
+              });
               removed = true;
             } catch (error) {
               retainedPath = workspace.root;
@@ -208,6 +226,7 @@ export class WorkspaceRegistry {
 
     this.store?.closeSession(workspaceId);
     this.workspaces.delete(workspaceId);
+
     return { workspaceId, mode: workspace.mode, closed: true, removed, retainedPath, dirty, reason };
   }
 
@@ -216,11 +235,17 @@ export class WorkspaceRegistry {
     now = Date.now(),
     protectedWorkspaceIds: ReadonlySet<string> = new Set(),
   ): Promise<WorkspaceMaintenanceResult> {
-    const result: WorkspaceMaintenanceResult = { prunedWorkspaceIds: [], removedPaths: [], retainedDirty: [], retainedUnsafe: [] };
+    const result: WorkspaceMaintenanceResult = {
+      prunedWorkspaceIds: [],
+      removedPaths: [],
+      retainedDirty: [],
+      retainedUnsafe: [],
+    };
     if (!this.store) return result;
 
     for (const session of this.store.listSessions()) {
       if (protectedWorkspaceIds.has(session.id)) continue;
+
       const idleMs = now - Date.parse(session.lastUsedAt);
       if (session.status === "closed") {
         if (idleMs >= policy.closedSessionTtlSeconds * 1000) {
@@ -242,6 +267,7 @@ export class WorkspaceRegistry {
       }
 
       if (idleMs < policy.isolatedIdleTtlSeconds * 1000) continue;
+
       const cleanup = await this.cleanupStoredManagedWorkspace(session);
       if (cleanup.dirty) {
         result.retainedDirty.push({ workspaceId: session.id, path: session.root });
@@ -252,6 +278,7 @@ export class WorkspaceRegistry {
         continue;
       }
       if (!cleanup.removed) continue;
+
       this.store.closeSession(session.id);
       this.store.deleteSession(session.id);
       this.workspaces.delete(session.id);
@@ -259,6 +286,7 @@ export class WorkspaceRegistry {
       result.removedPaths.push(session.root);
     }
     this.store.checkpoint();
+
     return result;
   }
 
@@ -269,6 +297,7 @@ export class WorkspaceRegistry {
   resolveReadPath(workspace: Workspace, inputPath: string): WorkspaceReadPath {
     try {
       const target = this.resolveWorkspaceTarget(workspace, inputPath, "read");
+
       return {
         absolutePath: target.canonicalPath,
         logicalPath: target.logicalPath,
@@ -277,6 +306,7 @@ export class WorkspaceRegistry {
     } catch (workspaceError) {
       const skillRead = resolveSkillReadPath(workspace.skills, workspace.activatedSkillDirs, inputPath);
       if (!skillRead) throw workspaceError;
+
       return {
         absolutePath: skillRead.absolutePath,
         logicalPath: skillRead.absolutePath,
@@ -291,7 +321,9 @@ export class WorkspaceRegistry {
   }
 
   resolveOptionalSearchPath(workspace: Workspace, inputPath: string | undefined): string | undefined {
-    return inputPath === undefined ? undefined : this.resolveWorkspaceTarget(workspace, inputPath, "read").canonicalPath;
+    return inputPath === undefined
+      ? undefined
+      : this.resolveWorkspaceTarget(workspace, inputPath, "read").canonicalPath;
   }
 
   markReadPathLoaded(workspace: Workspace, readPath: WorkspaceReadPath): void {
@@ -300,18 +332,23 @@ export class WorkspaceRegistry {
 
   resolveWorkingDirectory(workspace: Workspace, workingDirectory: string | undefined): string {
     if (!workingDirectory) return workspace.root;
+
     const target = this.resolveWorkspaceTarget(workspace, workingDirectory, "read");
+
     return target.logicalPath;
   }
 
   private async openCheckoutWorkspace(path: string, create: boolean, fresh: boolean): Promise<WorkspaceContext> {
     let authorized;
     try {
-      authorized = authorizeWorkspacePath(path, this.config.rootPolicies, create ? "write" : "read", { allowMissing: create });
+      authorized = authorizeWorkspacePath(path, this.config.rootPolicies, create ? "write" : "read", {
+        allowMissing: create,
+      });
     } catch (error) {
       if (!create && error instanceof AccessDeniedError && error.message.startsWith("Path does not exist:")) {
         throw new Error(`${error.message}. Pass create=true to create it explicitly.`);
       }
+
       throw error;
     }
 
@@ -327,6 +364,7 @@ export class WorkspaceRegistry {
       const reusable = this.findReusableCheckout(authorized.logicalPath, authorized.canonicalPath);
       if (reusable) {
         this.store?.touchSession(reusable.id);
+
         return this.hydrateWorkspaceContext(reusable);
       }
     }
@@ -343,6 +381,7 @@ export class WorkspaceRegistry {
   private async openWorktreeWorkspace(path: string, baseRef: string | undefined): Promise<WorkspaceContext> {
     const source = authorizeWorkspacePath(path, this.config.rootPolicies, "write");
     const worktree = await createManagedWorktree({ sourcePath: source.logicalPath, baseRef, config: this.config });
+
     return this.createManagedWorkspaceContext("worktree", worktree);
   }
 
@@ -354,10 +393,14 @@ export class WorkspaceRegistry {
       config: this.config,
       allowSourceMetadataWrite: source.policy.access === "read-write",
     });
+
     return this.createManagedWorkspaceContext("isolated", isolated);
   }
 
-  private async createManagedWorkspaceContext(mode: "worktree" | "isolated", worktree: ManagedWorktree): Promise<WorkspaceContext> {
+  private async createManagedWorkspaceContext(
+    mode: "worktree" | "isolated",
+    worktree: ManagedWorktree,
+  ): Promise<WorkspaceContext> {
     const identity = await managedPathIdentity(worktree.path);
     const managedWorktree = { ...worktree, rootDevice: identity.device, rootInode: identity.inode };
     try {
@@ -374,7 +417,10 @@ export class WorkspaceRegistry {
       try {
         await this.removeFreshManagedWorkspace(worktree, identity.canonicalRoot);
       } catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], `Failed to open managed workspace ${worktree.path} and could not remove it`);
+        throw new AggregateError(
+          [error, cleanupError],
+          `Failed to open managed workspace ${worktree.path} and could not remove it`,
+        );
       }
       throw error;
     }
@@ -421,6 +467,7 @@ export class WorkspaceRegistry {
       managed: workspace.worktree?.managed,
     });
     this.workspaces.set(workspace.id, workspace);
+
     return context;
   }
 
@@ -430,6 +477,7 @@ export class WorkspaceRegistry {
       this.probeCapabilities(workspace),
       this.findAvailableAgentsFiles(workspace, agentsFiles),
     ]);
+
     return { workspace, capabilities, agentsFiles, availableAgentsFiles };
   }
 
@@ -438,15 +486,19 @@ export class WorkspaceRegistry {
       if (workspace.mode !== "checkout") continue;
       if (workspace.root !== logicalRoot || workspace.canonicalRoot !== canonicalRoot) continue;
       if (!this.hasActiveWorkspace(workspace.id)) continue;
+
       return workspace;
     }
     for (const session of this.store?.listSessions() ?? []) {
       if (session.status !== "active" || session.mode !== "checkout") continue;
       if (session.root !== logicalRoot || session.canonicalRoot !== canonicalRoot) continue;
+
       const workspace = this.restoreWorkspace(session);
       this.workspaces.set(workspace.id, workspace);
+
       return workspace;
     }
+
     return undefined;
   }
 
@@ -461,12 +513,14 @@ export class WorkspaceRegistry {
       if (session.canonicalRoot && session.canonicalRoot !== canonicalRoot) {
         throw new Error(`Stored workspace canonical root changed: ${session.root}`);
       }
+
       if (session.managedDevice && session.managedInode) {
         const stats = statSync(canonicalRoot, { bigint: true });
         if (stats.dev.toString() !== session.managedDevice || stats.ino.toString() !== session.managedInode) {
           throw new Error(`Stored managed workspace filesystem identity changed: ${session.root}`);
         }
       }
+
       return {
         id: session.id,
         root,
@@ -499,6 +553,7 @@ export class WorkspaceRegistry {
     if (session.rootPolicyId && !policyById(session.rootPolicyId, this.config.rootPolicies)) {
       throw new Error(`Stored workspace root policy is no longer configured: ${session.root}`);
     }
+
     return {
       id: session.id,
       root: authorized.logicalPath,
@@ -522,6 +577,7 @@ export class WorkspaceRegistry {
       if (access === "write" && workspace.access !== "read-write") {
         throw new AccessDeniedError(`Workspace is read-only: ${inputPath}`);
       }
+
       return { logicalPath, canonicalPath };
     }
 
@@ -529,15 +585,19 @@ export class WorkspaceRegistry {
     if (!policy || (access === "write" && policy.access !== "read-write")) {
       throw new AccessDeniedError(`Canonical target is outside permitted ${access} roots: ${inputPath}`);
     }
+
     return { logicalPath, canonicalPath };
   }
 
   private fileReadRoots(workspace: Workspace): string[] {
-    return Array.from(new Set([workspace.canonicalRoot, ...this.config.rootPolicies.map((policy) => policy.canonicalPath)]));
+    return Array.from(
+      new Set([workspace.canonicalRoot, ...this.config.rootPolicies.map((policy) => policy.canonicalPath)]),
+    );
   }
 
   private loadSkillsForWorkspace(root: string): Pick<Workspace, "skills" | "skillDiagnostics"> {
     const result = loadWorkspaceSkills(this.config, root);
+
     return { skills: result.skills, skillDiagnostics: result.diagnostics };
   }
 
@@ -559,6 +619,7 @@ export class WorkspaceRegistry {
       const canonicalPath = canonicalTarget(projectInstructions.path);
       if (!seenCanonicalPaths.has(canonicalPath)) files.push(projectInstructions);
     }
+
     return files;
   }
 
@@ -578,6 +639,7 @@ export class WorkspaceRegistry {
       workspace.root,
       async (path, entry) => {
         if (!entry.isFile() || !CONTEXT_FILE_NAMES.has(entry.name) || loadedPaths.has(path)) return;
+
         try {
           this.resolveWorkspaceTarget(workspace, path, "read");
           discovered.push({ path });
@@ -592,10 +654,13 @@ export class WorkspaceRegistry {
     return discovered.sort((a, b) => a.path.localeCompare(b.path));
   }
 
-  private async cleanupStoredManagedWorkspace(session: WorkspaceSession): Promise<{ removed: boolean; dirty: boolean; reason?: string }> {
+  private async cleanupStoredManagedWorkspace(
+    session: WorkspaceSession,
+  ): Promise<{ removed: boolean; dirty: boolean; reason?: string }> {
     if (!session.canonicalRoot || !session.managedDevice || !session.managedInode) {
       return { removed: false, dirty: false, reason: "stored managed workspace identity is incomplete" };
     }
+
     const identity = await this.verifyManagedWorkspaceIdentity(
       session.root,
       session.canonicalRoot,
@@ -603,19 +668,28 @@ export class WorkspaceRegistry {
       session.managedInode,
     );
     if (!identity.ok) return { removed: false, dirty: false, reason: identity.reason };
+
     const dirty = await this.managedWorkspaceDirty(identity.canonicalRoot);
     if (dirty) return { removed: false, dirty: true };
     if (session.strategy === "clone") {
       await rm(identity.canonicalRoot, { recursive: true, force: true });
+
       return { removed: true, dirty: false };
     }
     if (!session.sourceRoot || !session.sourceCanonicalRoot) {
       return { removed: false, dirty: false, reason: "stored worktree source identity is incomplete" };
     }
+
     const sourceIdentity = await this.verifySourceIdentity(session.sourceRoot, session.sourceCanonicalRoot);
     if (!sourceIdentity.ok) return { removed: false, dirty: false, reason: sourceIdentity.reason };
+
     try {
-      await execFileAsync("git", ["worktree", "remove", "--force", session.root], { cwd: sourceIdentity.canonicalRoot, maxBuffer: 2 * 1024 * 1024, env: gitChildEnvironment() });
+      await execFileAsync("git", ["worktree", "remove", "--force", session.root], {
+        cwd: sourceIdentity.canonicalRoot,
+        maxBuffer: 2 * 1024 * 1024,
+        env: gitChildEnvironment(),
+      });
+
       return { removed: true, dirty: false };
     } catch (error) {
       return {
@@ -636,44 +710,75 @@ export class WorkspaceRegistry {
       assertAllowedPath(root, [this.config.worktreeRoot]);
       const canonicalManagedRoot = await realpath(this.config.worktreeRoot);
       const identity = await managedPathIdentity(root);
-      if (identity.canonicalRoot === canonicalManagedRoot || !isPathInsideRoot(identity.canonicalRoot, canonicalManagedRoot)) {
+      if (
+        identity.canonicalRoot === canonicalManagedRoot ||
+        !isPathInsideRoot(identity.canonicalRoot, canonicalManagedRoot)
+      ) {
         return { ok: false, reason: "managed workspace is outside the configured managed root" };
       }
       if (identity.canonicalRoot !== expectedCanonicalRoot) {
-        return { ok: false, reason: `managed workspace identity changed from ${expectedCanonicalRoot} to ${identity.canonicalRoot}` };
+        return {
+          ok: false,
+          reason: `managed workspace identity changed from ${expectedCanonicalRoot} to ${identity.canonicalRoot}`,
+        };
       }
       if (identity.device !== expectedDevice || identity.inode !== expectedInode) {
         return { ok: false, reason: "managed workspace filesystem identity changed" };
       }
+
       return { ok: true, canonicalRoot: identity.canonicalRoot };
     } catch (error) {
-      return { ok: false, reason: `managed workspace identity could not be verified: ${error instanceof Error ? error.message : String(error)}` };
+      return {
+        ok: false,
+        reason: `managed workspace identity could not be verified: ${error instanceof Error ? error.message : String(error)}`,
+      };
     }
   }
 
-  private async verifySourceIdentity(root: string, expectedCanonicalRoot: string): Promise<{ ok: true; canonicalRoot: string } | { ok: false; reason: string }> {
+  private async verifySourceIdentity(
+    root: string,
+    expectedCanonicalRoot: string,
+  ): Promise<{ ok: true; canonicalRoot: string } | { ok: false; reason: string }> {
     try {
       const canonicalRoot = await realpath(root);
       if (canonicalRoot !== expectedCanonicalRoot) {
-        return { ok: false, reason: `source repository identity changed from ${expectedCanonicalRoot} to ${canonicalRoot}` };
+        return {
+          ok: false,
+          reason: `source repository identity changed from ${expectedCanonicalRoot} to ${canonicalRoot}`,
+        };
       }
+
       return { ok: true, canonicalRoot };
     } catch (error) {
-      return { ok: false, reason: `source repository identity could not be verified: ${error instanceof Error ? error.message : String(error)}` };
+      return {
+        ok: false,
+        reason: `source repository identity could not be verified: ${error instanceof Error ? error.message : String(error)}`,
+      };
     }
   }
 
   private async removeFreshManagedWorkspace(worktree: ManagedWorktree, canonicalRoot: string): Promise<void> {
     if (worktree.strategy === "clone") {
       await rm(canonicalRoot, { recursive: true, force: true });
+
       return;
     }
-    await execFileAsync("git", ["worktree", "remove", "--force", worktree.path], { cwd: worktree.sourceCanonicalRoot, maxBuffer: 2 * 1024 * 1024, env: gitChildEnvironment() });
+
+    await execFileAsync("git", ["worktree", "remove", "--force", worktree.path], {
+      cwd: worktree.sourceCanonicalRoot,
+      maxBuffer: 2 * 1024 * 1024,
+      env: gitChildEnvironment(),
+    });
   }
 
   private async managedWorkspaceDirty(root: string): Promise<boolean> {
     try {
-      const { stdout } = await execFileAsync("git", ["status", "--porcelain=v1"], { cwd: root, maxBuffer: 2 * 1024 * 1024, env: gitChildEnvironment() });
+      const { stdout } = await execFileAsync("git", ["status", "--porcelain=v1"], {
+        cwd: root,
+        maxBuffer: 2 * 1024 * 1024,
+        env: gitChildEnvironment(),
+      });
+
       return stdout.trim().length > 0;
     } catch {
       return true;
@@ -695,6 +800,7 @@ async function managedPathIdentity(path: string): Promise<{ canonicalRoot: strin
   const canonicalRoot = await realpath(path);
   const stats = await stat(canonicalRoot, { bigint: true });
   if (!stats.isDirectory()) throw new Error(`Managed workspace is not a directory: ${path}`);
+
   return { canonicalRoot, device: stats.dev.toString(), inode: stats.ino.toString() };
 }
 
@@ -704,9 +810,11 @@ const CONTEXT_FILE_NAMES = new Set<string>(CONTEXT_FILE_CANDIDATES);
 function loadExactContextFile(path: string): LoadedAgentsFile | undefined {
   const absolutePath = resolve(path);
   if (!existsSync(absolutePath)) return undefined;
+
   try {
     const canonicalPath = canonicalTarget(absolutePath);
     if (!statSync(canonicalPath).isFile()) return undefined;
+
     return { path: absolutePath, content: readFileSync(canonicalPath, "utf8") };
   } catch {
     return undefined;
@@ -717,18 +825,32 @@ function loadProjectContextFile(directory: string, canonicalRoot: string): Loade
   for (const filename of CONTEXT_FILE_CANDIDATES) {
     const absolutePath = resolve(directory, filename);
     if (!existsSync(absolutePath)) continue;
+
     try {
       const canonicalPath = canonicalTarget(absolutePath);
       if (!isPathInsideRoot(canonicalPath, canonicalRoot) || !statSync(canonicalPath).isFile()) continue;
+
       return { path: absolutePath, content: readFileSync(canonicalPath, "utf8") };
     } catch {
       // Try the next supported project instruction filename.
     }
   }
+
   return undefined;
 }
 
-export const SKIPPED_CONTEXT_DIRS = new Set([".git", ".hg", ".svn", ".devspace", "node_modules", "dist", "build", ".next", ".turbo", ".cache"]);
+export const SKIPPED_CONTEXT_DIRS = new Set([
+  ".git",
+  ".hg",
+  ".svn",
+  ".devspace",
+  "node_modules",
+  "dist",
+  "build",
+  ".next",
+  ".turbo",
+  ".cache",
+]);
 
 // Heavy vendor/build trees that essentially never contain AGENTS.md.
 // Split: some are always-skipped (safe anywhere), some only when workspace root is $HOME
@@ -764,10 +886,17 @@ export function isHomedirWorkspaceRoot(root: string): boolean {
 
 export function formatAgentsPath(path: string, workspaceRoot: string | undefined): string {
   if (!workspaceRoot) return path.split(sep).join("/");
+
   const relationship = relative(workspaceRoot, path);
-  if (relationship === "" || relationship.startsWith("..") || relationship === ".." || relationship.includes(`..${sep}`)) {
+  if (
+    relationship === "" ||
+    relationship.startsWith("..") ||
+    relationship === ".." ||
+    relationship.includes(`..${sep}`)
+  ) {
     return path.split(sep).join("/");
   }
+
   return relationship.split(sep).join("/");
 }
 
@@ -794,9 +923,11 @@ export async function walkWorkspace(
       if (options?.maxDepth !== undefined && depth >= options.maxDepth) {
         continue;
       }
+
       await walkWorkspace(path, visit, skipDirectory, options, depth + 1);
       continue;
     }
+
     await visit(path, entry);
   }
 }

@@ -13,18 +13,23 @@ export function useHostContext(app: App | null): HostContext | undefined {
 
   useEffect(() => {
     if (!app) return;
+
+    // oxlint-disable-next-line react/set-state-in-effect -- the host context lives in the App, an external system
     setHostContext(app.getHostContext());
     const onChange = (changed: Partial<HostContext>) => {
       setHostContext((previous) => ({ ...previous, ...changed }) as HostContext);
     };
     app.addEventListener("hostcontextchanged", onChange);
+
     return () => app.removeEventListener("hostcontextchanged", onChange);
   }, [app]);
 
   const insets = hostContext?.safeAreaInsets;
   useEffect(() => {
     if (!insets) return;
+
     document.body.style.padding = `${insets.top}px ${insets.right}px ${insets.bottom}px ${insets.left}px`;
+    // oxlint-disable-next-line react/exhaustive-deps -- compare the inset values; the host sends a new object each time
   }, [insets?.top, insets?.right, insets?.bottom, insets?.left]);
 
   return hostContext;

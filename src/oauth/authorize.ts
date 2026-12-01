@@ -16,9 +16,13 @@ export function hasFragmentOrUserinfo(uri: string, url: URL): boolean {
   if (uri.includes("#")) return true;
   if (url.username !== "" || url.password !== "") return true;
   if (url.host === "") return false;
+
   // The URL parser's own preprocessing: trim C0 controls and spaces, drop tabs and newlines.
+  // URL parsing strips leading and trailing C0 controls and spaces; match it before comparing.
+  // oxlint-disable-next-line no-control-regex -- the control characters are what this strips
   const input = uri.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "").replace(/[\t\n\r]/g, "");
   const authority = /^[A-Za-z][A-Za-z0-9+.-]*:[\\/]*([^\\/?#]*)/.exec(input)?.[1] ?? "";
+
   return authority.includes("@");
 }
 
@@ -36,6 +40,7 @@ export function redirectUriMatches(requested: string, registered: string): boole
   }
   if (hasFragmentOrUserinfo(requested, requestedUrl)) return false;
   if (requested === registered) return true;
+
   let registeredUrl: URL;
   try {
     registeredUrl = new URL(registered);
@@ -43,9 +48,11 @@ export function redirectUriMatches(requested: string, registered: string): boole
     return false;
   }
   if (!LOOPBACK_HOSTS.has(requestedUrl.hostname) || !LOOPBACK_HOSTS.has(registeredUrl.hostname)) return false;
+
   // Only the port is relaxed: everything else in the serialized URL must be identical.
   requestedUrl.port = "";
   registeredUrl.port = "";
+
   return requestedUrl.href === registeredUrl.href;
 }
 
@@ -90,6 +97,7 @@ async function verifyClient(provider: OAuthServerProvider, input: unknown): Prom
     if (!client.redirect_uris.some((registered) => redirectUriMatches(requested, registered))) {
       throw new OAuthHttpError(OAuthErrorCode.InvalidRequest, "Unregistered redirect_uri");
     }
+
     return { client, redirectUri: requested };
   }
   if (client.redirect_uris.length === 1) {
@@ -98,9 +106,14 @@ async function verifyClient(provider: OAuthServerProvider, input: unknown): Prom
     if (!redirectUriMatches(registered, registered)) {
       throw new OAuthHttpError(OAuthErrorCode.InvalidRequest, "Registered redirect_uri is not usable");
     }
+
     return { client, redirectUri: registered };
   }
-  throw new OAuthHttpError(OAuthErrorCode.InvalidRequest, "redirect_uri must be specified when client has multiple registered URIs");
+
+  throw new OAuthHttpError(
+    OAuthErrorCode.InvalidRequest,
+    "redirect_uri must be specified when client has multiple registered URIs",
+  );
 }
 
 function requestParam(input: unknown, name: string): unknown {
@@ -110,6 +123,7 @@ function requestParam(input: unknown, name: string): unknown {
 /** The request's `state`, read before any schema check: a non-empty string, or nothing. */
 function requestState(input: unknown): string | undefined {
   const state = requestParam(input, "state");
+
   return typeof state === "string" && state !== "" ? state : undefined;
 }
 
@@ -118,6 +132,7 @@ function errorRedirect(redirectUri: string, error: OAuthError, state: string | u
   url.searchParams.set("error", error.code);
   url.searchParams.set("error_description", error.message);
   if (state !== undefined) url.searchParams.set("state", state);
+
   return url.href;
 }
 
@@ -143,6 +158,7 @@ export function authorizationEndpoint(provider: OAuthServerProvider, defaultScop
       verified = await verifyClient(provider, input);
     } catch (error) {
       sendOAuthError(res, error);
+
       return;
     }
 
@@ -153,10 +169,12 @@ export function authorizationEndpoint(provider: OAuthServerProvider, defaultScop
       const responseType = requestParam(input, "response_type");
       // A repeated parameter arrives as an array and is left to the schema (invalid_request).
       if (typeof responseType === "string" && responseType !== "" && responseType !== "code") {
-        throw new OAuthHttpError(OAuthErrorCode.UnsupportedResponseType, "Only response_type \"code\" is supported");
+        throw new OAuthHttpError(OAuthErrorCode.UnsupportedResponseType, 'Only response_type "code" is supported');
       }
+
       const parsed = RequestParamsSchema.safeParse(input);
       if (!parsed.success) throw new OAuthHttpError(OAuthErrorCode.InvalidRequest, parsed.error.message);
+
       const { state, scope, code_challenge, resource } = parsed.data;
 
       // RFC 9207 is intentionally not implemented: no `iss` is passed to the provider or appended

@@ -38,6 +38,7 @@ export function expandHomePath(path: string): string {
   if (path.startsWith("~/") || path.startsWith("~\\")) {
     return resolve(homedir(), path.slice(2));
   }
+
   return path;
 }
 
@@ -45,13 +46,18 @@ export function isPathInsideRoot(path: string, root: string): boolean {
   const resolvedPath = resolve(expandHomePath(path));
   const resolvedRoot = resolve(expandHomePath(root));
   const relationship = relative(resolvedRoot, resolvedPath);
-  return relationship === "" || (!relationship.startsWith("..") && relationship !== ".." && !relationship.includes(`..${sep}`));
+
+  return (
+    relationship === "" ||
+    (!relationship.startsWith("..") && relationship !== ".." && !relationship.includes(`..${sep}`))
+  );
 }
 
 /** Legacy lexical allowlist helper retained for DevSpace-owned state paths. */
 export function assertAllowedPath(path: string, allowedRoots: string[]): string {
   const resolvedPath = resolve(expandHomePath(path));
   if (allowedRoots.some((root) => isPathInsideRoot(resolvedPath, root))) return resolvedPath;
+
   throw new AccessDeniedError(`Path is outside allowed roots: ${path}`);
 }
 
@@ -92,6 +98,7 @@ export function normalizeRootPolicies(policies: RootPolicy[]): NormalizedRootPol
     for (const logicalPath of logicalPaths) {
       const owner = logicalOwners.get(logicalPath);
       if (owner !== undefined) throw new Error(`Duplicate root or alias: ${logicalPath}`);
+
       logicalOwners.set(logicalPath, index);
     }
 
@@ -99,6 +106,7 @@ export function normalizeRootPolicies(policies: RootPolicy[]): NormalizedRootPol
     if (canonicalOwner !== undefined) {
       throw new Error(`Multiple root policies resolve to the same canonical path: ${canonicalPath}`);
     }
+
     canonicalOwners.set(canonicalPath, index);
 
     return {
@@ -181,7 +189,9 @@ export function canonicalTarget(path: string): string {
 }
 
 function resolveCanonicalTarget(path: string, hops: number, origin: string): string {
-  if (hops > MAX_SYMLINK_HOPS) throw new AccessDeniedError(`Path cannot be resolved (too many symbolic links): ${origin}`);
+  if (hops > MAX_SYMLINK_HOPS)
+    throw new AccessDeniedError(`Path cannot be resolved (too many symbolic links): ${origin}`);
+
   const absolute = resolve(expandHomePath(path));
   if (existsSync(absolute)) return realpathSync.native(absolute);
 
@@ -189,6 +199,7 @@ function resolveCanonicalTarget(path: string, hops: number, origin: string): str
   while (!existsSync(existing)) {
     const parent = dirname(existing);
     if (parent === existing) throw new AccessDeniedError(`Path cannot be resolved: ${origin}`);
+
     existing = parent;
   }
 
@@ -216,8 +227,10 @@ function resolveCanonicalTarget(path: string, hops: number, origin: string): str
     } catch {
       throw new AccessDeniedError(`Path cannot be resolved: ${origin}`);
     }
+
     return resolveCanonicalTarget(rest.length > 0 ? resolve(linkTarget, ...rest) : linkTarget, hops + 1, origin);
   }
+
   return resolve(canonicalParent, suffix);
 }
 
@@ -248,5 +261,6 @@ function assertExistingDirectory(path: string, message: string): void {
 
 function rootPolicyId(path: string, canonicalPath: string, access: RootAccess): string {
   const digest = createHash("sha256").update(`${path}\0${canonicalPath}\0${access}`, "utf8").digest("hex").slice(0, 16);
+
   return `root_${digest}`;
 }

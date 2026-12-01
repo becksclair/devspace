@@ -49,6 +49,7 @@ export function defaultAppRoot(env = process.env) {
 /** Returns the major version of a `process.version` string such as `v24.22.2`, or undefined. */
 export function parseNodeMajor(version) {
   const match = /^v?(\d+)\.\d+\.\d+/.exec(String(version ?? "").trim());
+
   return match ? Number(match[1]) : undefined;
 }
 
@@ -56,6 +57,7 @@ export function parseNodeMajor(version) {
 export function assertReleaseNodeVersion(version, nodePath) {
   const major = parseNodeMajor(version);
   if (major === RELEASE_NODE_MAJOR) return;
+
   throw new Error(
     `${nodePath} is Node ${version || "<unknown version>"}, but a release must be built and smoke-tested with Node ${RELEASE_NODE_MAJOR}, ` +
       `the version the gateway launcher runs. Pass --node <path to the launcher's Node ${RELEASE_NODE_MAJOR} binary>.`,
@@ -88,20 +90,24 @@ export function releaseChildEnvironment(env = process.env) {
   for (const [name, value] of Object.entries(env)) {
     if (value === undefined) continue;
     if (name === "DEVSPACE_OAUTH_OWNER_TOKEN" || name.endsWith("_NODE_TOKEN") || listed.has(name)) continue;
+
     filtered[name] = value;
   }
+
   return filtered;
 }
 
 /** The filtered child environment with the release's Node directory first on PATH. */
 export function releaseEnvironment(binDir, env = process.env) {
   const filtered = releaseChildEnvironment(env);
+
   return { ...filtered, PATH: filtered.PATH ? `${binDir}${delimiter}${filtered.PATH}` : binDir };
 }
 
 function processAlive(pid) {
   try {
     process.kill(pid, 0);
+
     return true;
   } catch (error) {
     // EPERM means the process exists but belongs to someone else.
@@ -117,6 +123,7 @@ export function resolveCommit(repoRoot, rev) {
     stdio: ["ignore", "pipe", "pipe"],
   }).trim();
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error(`could not resolve ${rev} to a full commit`);
+
   return commit;
 }
 
@@ -131,21 +138,32 @@ function run(command, args, options) {
 function describeNode(nodePath, env = releaseChildEnvironment()) {
   const output = execFileSync(
     nodePath,
-    ["-p", "JSON.stringify({ version: process.version, platform: process.platform, arch: process.arch, execPath: process.execPath })"],
+    [
+      "-p",
+      "JSON.stringify({ version: process.version, platform: process.platform, arch: process.arch, execPath: process.execPath })",
+    ],
     { encoding: "utf8", env },
   );
+
   return JSON.parse(output);
 }
 
 function readToolContractHash(cwd, nodePath) {
-  if (!existsSync(join(cwd, "dist/tool-contract.js"))) throw new Error("dist/tool-contract.js is missing after the build");
+  if (!existsSync(join(cwd, "dist/tool-contract.js")))
+    throw new Error("dist/tool-contract.js is missing after the build");
+
   const hash = execFileSync(
     nodePath,
-    ["--input-type=module", "-e", 'import { TOOL_CONTRACT_HASH } from "./dist/tool-contract.js"; console.log(TOOL_CONTRACT_HASH)'],
+    [
+      "--input-type=module",
+      "-e",
+      'import { TOOL_CONTRACT_HASH } from "./dist/tool-contract.js"; console.log(TOOL_CONTRACT_HASH)',
+    ],
     { cwd, encoding: "utf8", env: releaseChildEnvironment() },
   ).trim();
   const bare = hash.startsWith("sha256:") ? hash.slice(7) : hash;
   if (!/^[0-9a-f]{64}$/.test(bare)) throw new Error("tool contract hash is not a lowercase SHA-256");
+
   return `sha256:${bare}`;
 }
 
@@ -158,6 +176,7 @@ export function prepareRelease({
 } = {}) {
   const requested = resolve(nodePath);
   if (!existsSync(requested)) throw new Error(`Node binary ${requested} does not exist`);
+
   const nodeInfo = describeNode(requested);
   assertReleaseNodeVersion(nodeInfo.version, requested);
   // Pin the binary the probe actually ran, so a version-manager shim cannot
@@ -169,6 +188,7 @@ export function prepareRelease({
   const target = join(releases, commit);
   if (existsSync(target)) {
     log(`release ${commit} already prepared at ${target}`);
+
     return { commit, target, prepared: false };
   }
 
@@ -187,8 +207,11 @@ export function prepareRelease({
     const env = releaseEnvironment(binDir);
     const pathNode = describeNode("node", env);
     if (pathNode.version !== nodeInfo.version) {
-      throw new Error(`node on the release PATH is ${pathNode.version} (${pathNode.execPath}), expected ${nodeInfo.version}`);
+      throw new Error(
+        `node on the release PATH is ${pathNode.version} (${pathNode.execPath}), expected ${nodeInfo.version}`,
+      );
     }
+
     log(`${LOG_PREFIX} building ${commit} with Node ${nodeInfo.version} (${node})`);
 
     run("git", ["worktree", "add", "--detach", checkout, commit], { cwd: repoRoot });
@@ -209,7 +232,9 @@ export function prepareRelease({
     );
     run("bun", ["install", "--production", "--frozen-lockfile"], { cwd: stage, env });
 
-    const lockHash = createHash("sha256").update(readFileSync(join(stage, "bun.lock"))).digest("hex");
+    const lockHash = createHash("sha256")
+      .update(readFileSync(join(stage, "bun.lock")))
+      .digest("hex");
     const manifest = {
       schema_version: "saga-service-artifact/v1",
       service_id: "devspace",
@@ -233,11 +258,16 @@ export function prepareRelease({
 
     renameSync(stage, target);
     log(target);
+
     return { commit, target, prepared: true };
   } finally {
     rmSync(stage, { recursive: true, force: true });
     if (worktreeAdded) {
-      spawnSync("git", ["worktree", "remove", "--force", checkout], { cwd: repoRoot, env: releaseChildEnvironment(), stdio: "ignore" });
+      spawnSync("git", ["worktree", "remove", "--force", checkout], {
+        cwd: repoRoot,
+        env: releaseChildEnvironment(),
+        stdio: "ignore",
+      });
     }
     rmSync(build, { recursive: true, force: true });
   }
@@ -247,9 +277,11 @@ export function prepareRelease({
 export function removeStaleStages(appRoot) {
   const releases = join(appRoot, "releases");
   if (!existsSync(releases)) return;
+
   for (const entry of readdirSync(releases)) {
     const pid = /^\.stage-(\d+)$/.exec(entry)?.[1];
     if (pid === undefined) continue;
+
     if (!processAlive(Number(pid))) rmSync(join(releases, entry), { recursive: true, force: true });
   }
 }
@@ -260,6 +292,7 @@ export function currentRelease(appRoot, name = "current") {
     return basename(readlinkSync(join(appRoot, name)));
   } catch (error) {
     if (error?.code === "ENOENT") return undefined;
+
     throw error;
   }
 }
@@ -277,6 +310,7 @@ export function pruneReleases(appRoot, keep) {
   const releases = join(appRoot, "releases");
   for (const entry of readdirSync(releases)) {
     if (entry.startsWith(".") || keep.has(entry)) continue;
+
     rmSync(join(releases, entry), { recursive: true, force: true });
   }
 }
@@ -288,12 +322,14 @@ export function linkedRelease(appRoot, name) {
     target = readlinkSync(join(appRoot, name));
   } catch (error) {
     if (error?.code === "ENOENT") return undefined;
+
     throw error;
   }
   // Compare resolved paths, so an absolute target or a trailing slash still counts.
   const directory = resolve(appRoot, target);
   const release = basename(directory);
   const pointsIntoReleases = release !== "" && directory === resolve(appRoot, "releases", release);
+
   return pointsIntoReleases && existsSync(join(directory, "dist", "cli.js")) ? release : undefined;
 }
 
@@ -320,6 +356,7 @@ function acquireActivationLock(appRoot) {
       rmSync(lock, { recursive: true, force: true });
       throw error;
     }
+
     return () => rmSync(lock, { recursive: true, force: true });
   };
   try {
@@ -333,6 +370,7 @@ function acquireActivationLock(appRoot) {
     mkdirSync(recovery);
   } catch (error) {
     if (error?.code !== "EEXIST") throw error;
+
     throw new Error(`another activation is replacing a stale lock; remove ${recovery} if no activation is running`);
   }
   try {
@@ -345,12 +383,14 @@ function acquireActivationLock(appRoot) {
         throw new Error(`another activation holds ${lock}; remove it if no activation is running`);
       }
       if (processAlive(owner)) throw new Error(`another activation (pid ${owner}) is running for ${appRoot}`);
+
       rmSync(lock, { recursive: true, force: true });
     }
     try {
       return take();
     } catch (error) {
       if (error?.code !== "EEXIST") throw error;
+
       throw new Error(`another activation took the lock for ${appRoot} first`);
     }
   } finally {
@@ -361,10 +401,12 @@ function acquireActivationLock(appRoot) {
 export async function activateRelease({ appRoot, commit, restart, probe }) {
   const prepared = () => existsSync(join(appRoot, "releases", commit, "dist", "cli.js"));
   if (!prepared()) throw new Error(`release ${commit} is not prepared under ${appRoot}`);
+
   const releaseLock = acquireActivationLock(appRoot);
   try {
     // An activation that held the lock until now may have pruned this release.
     if (!prepared()) throw new Error(`release ${commit} is no longer prepared under ${appRoot}`);
+
     return await switchRelease({ appRoot, commit, restart, probe });
   } finally {
     releaseLock();
@@ -393,6 +435,7 @@ async function switchRelease({ appRoot, commit, restart, probe }) {
         `release ${commit} did not become healthy${failure} and there is no previous release to restore; current still points at ${commit}`,
       );
     }
+
     pointLink(appRoot, "current", fallback);
     // Probe even when the restart fails: if no restart went through in either direction (a
     // mistyped label, for example), the process that was running before is still serving.
@@ -422,6 +465,7 @@ async function switchRelease({ appRoot, commit, restart, probe }) {
   } catch (error) {
     return { commit, previous: replaced, pruneFailure: errorMessage(error) };
   }
+
   return { commit, previous: replaced };
 }
 
@@ -431,6 +475,7 @@ async function switchRelease({ appRoot, commit, restart, probe }) {
  */
 export function resolveActivationCommit(appRoot, rev, repoRoot = REPO_ROOT) {
   const prepared = /^[0-9a-f]{40}$/.test(rev) && existsSync(join(appRoot, "releases", rev, "dist", "cli.js"));
+
   return prepared ? rev : resolveCommit(repoRoot, rev);
 }
 
@@ -448,6 +493,7 @@ async function probeHealth(url, commit, { timeoutMs = 30_000, intervalMs = 500 }
     } catch {}
     await new Promise((done) => setTimeout(done, intervalMs));
   }
+
   return false;
 }
 
@@ -455,6 +501,7 @@ async function probeHealth(url, commit, { timeoutMs = 30_000, intervalMs = 500 }
 function appRootOption(value) {
   if (value === undefined) return defaultAppRoot();
   if (value === "") throw new UsageError("--app-root must not be empty");
+
   return resolve(value);
 }
 
@@ -470,6 +517,7 @@ async function runPrepare(args) {
   const { values, positionals } = parseCommandArgs(args, { "app-root": { type: "string" }, node: { type: "string" } });
   if (positionals.length > 1) throw new UsageError("prepare takes at most one revision");
   if (values.node !== undefined && !isAbsolute(values.node)) throw new UsageError("--node must be an absolute path");
+
   const appRoot = appRootOption(values["app-root"]);
   // prepareRelease runs synchronously. With a handler installed, an interrupt ends the running
   // child and lets the cleanup in `finally` run, instead of killing this process before it can.
@@ -486,17 +534,22 @@ async function runActivate(args) {
   if (positionals.length !== 1) throw new UsageError("activate takes exactly one revision");
   if (!values.label) throw new UsageError("activate requires --label <launchd-label>");
   if (!values["health-url"]) throw new UsageError("activate requires --health-url <url>");
-  if (!/^[A-Za-z0-9._-]+$/.test(values.label)) throw new UsageError("--label must be a launchd label such as com.example.service");
+  if (!/^[A-Za-z0-9._-]+$/.test(values.label))
+    throw new UsageError("--label must be a launchd label such as com.example.service");
+
   let healthUrl;
   try {
     healthUrl = new URL(values["health-url"]);
   } catch {
     throw new UsageError("--health-url must be an absolute URL");
   }
-  if (healthUrl.protocol !== "http:" && healthUrl.protocol !== "https:") throw new UsageError("--health-url must use http or https");
+  if (healthUrl.protocol !== "http:" && healthUrl.protocol !== "https:")
+    throw new UsageError("--health-url must use http or https");
+
   // Argument errors come before the platform check, so they read the same on every host.
   const appRoot = appRootOption(values["app-root"]);
-  if (process.platform !== "darwin") throw new UsageError("activate restarts a launchd LaunchAgent and runs only on macOS");
+  if (process.platform !== "darwin")
+    throw new UsageError("activate restarts a launchd LaunchAgent and runs only on macOS");
 
   const commit = resolveActivationCommit(appRoot, positionals[0]);
   const target = `gui/${process.getuid()}/${values.label}`;
@@ -509,7 +562,8 @@ async function runActivate(args) {
   console.log(
     `${LOG_PREFIX} ${values.label} now runs ${result.commit}${result.previous && result.previous !== result.commit ? ` (previous ${result.previous})` : ""}`,
   );
-  if (result.pruneFailure) console.error(`${LOG_PREFIX} warning: old releases were not pruned (${result.pruneFailure})`);
+  if (result.pruneFailure)
+    console.error(`${LOG_PREFIX} warning: old releases were not pruned (${result.pruneFailure})`);
 }
 
 export async function main(argv) {

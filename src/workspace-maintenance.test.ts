@@ -67,6 +67,7 @@ try {
   assert.equal(result.retainedUnsafe[0]?.workspaceId, replaced.workspace.id);
   assert.match(result.retainedUnsafe[0]?.reason ?? "", /filesystem identity changed/);
   await assert.rejects(() => access(clean.workspace.root));
+
   await access(dirty.workspace.root);
   await access(join(replaced.workspace.root, "sentinel.txt"));
   await access(movedReplacedPath);

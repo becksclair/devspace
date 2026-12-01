@@ -39,6 +39,7 @@ export function widgetReducer(state: WidgetState, action: WidgetAction): WidgetS
   switch (action.type) {
     case "toolResult": {
       const card = cardFromToolResult(action.result);
+
       return {
         ...initialWidgetState,
         card,
@@ -60,10 +61,12 @@ export function widgetReducer(state: WidgetState, action: WidgetAction): WidgetS
 /** The text of a failed result, for a failure that was raised before a card could be built. */
 function failureText(result: CallToolResult): string | null {
   if (result.isError !== true) return null;
+
   const text = (result.content ?? [])
     .flatMap((entry) => (entry.type === "text" ? [entry.text] : []))
     .join("\n")
     .trim();
+
   return text || null;
 }
 
@@ -78,6 +81,8 @@ export function cardFromToolResult(result: CallToolResult): ToolResultCard | nul
   const structuredContent = result.structuredContent as Partial<ToolResultCard> | undefined;
   const structured = metaCard ? { ...structuredContent, ...metaCard } : structuredContent;
   if (!isToolName(tool) || !isToolResultCard(structured)) return null;
+
   const card: ToolResultCard = { ...structured, tool: tool as ToolName };
+
   return result.isError === true ? { ...card, isError: true } : card;
 }

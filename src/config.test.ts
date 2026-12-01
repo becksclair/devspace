@@ -22,7 +22,10 @@ assert.equal(loadConfig({ ...baseEnv, DEVSPACE_TOOL_NAMING: "short" }).toolNamin
 assert.equal(loadConfig({ ...baseEnv, DEVSPACE_TOOL_NAMING: "legacy" }).toolNaming, "legacy");
 assert.equal(loadConfig(baseEnv).annotationProfile, "standard");
 assert.equal(loadConfig({ ...baseEnv, DEVSPACE_ANNOTATION_PROFILE: "standard" }).annotationProfile, "standard");
-assert.equal(loadConfig({ ...baseEnv, DEVSPACE_ANNOTATION_PROFILE: "trusted-owner" }).annotationProfile, "trusted-owner");
+assert.equal(
+  loadConfig({ ...baseEnv, DEVSPACE_ANNOTATION_PROFILE: "trusted-owner" }).annotationProfile,
+  "trusted-owner",
+);
 assert.equal(loadConfig(baseEnv).minimalTools, true);
 assert.equal(loadConfig({ ...baseEnv, DEVSPACE_TOOL_MODE: "minimal" }).minimalTools, true);
 assert.equal(loadConfig({ ...baseEnv, DEVSPACE_TOOL_MODE: "full" }).minimalTools, false);
@@ -30,21 +33,37 @@ assert.equal(loadConfig({ ...baseEnv, DEVSPACE_MINIMAL_TOOLS: "0" }).minimalTool
 assert.equal(loadConfig({ ...baseEnv, DEVSPACE_MINIMAL_TOOLS: "1" }).minimalTools, true);
 assert.equal(loadConfig(baseEnv).skillsEnabled, true);
 assert.deepEqual(loadConfig(baseEnv).autoLoadSkills, []);
-assert.deepEqual(loadConfig({ ...baseEnv, DEVSPACE_AUTOLOAD_SKILLS: " agent-monitor , agent-monitor , helper " }).autoLoadSkills, ["agent-monitor", "helper"]);
+assert.deepEqual(
+  loadConfig({ ...baseEnv, DEVSPACE_AUTOLOAD_SKILLS: " agent-monitor , agent-monitor , helper " }).autoLoadSkills,
+  ["agent-monitor", "helper"],
+);
 assert.deepEqual(loadConfig({ ...baseEnv, DEVSPACE_AUTOLOAD_SKILLS: "" }).autoLoadSkills, []);
+
 const skillConfigDir = mkdtempSync(join(tmpdir(), "devspace-autoload-config-test-"));
-writeFileSync(join(skillConfigDir, "config.json"), JSON.stringify({
-  skillPaths: ["~/custom-agent-skills"],
-  autoLoadSkills: ["agent-monitor", "helper"],
-}));
+writeFileSync(
+  join(skillConfigDir, "config.json"),
+  JSON.stringify({
+    skillPaths: ["~/custom-agent-skills"],
+    autoLoadSkills: ["agent-monitor", "helper"],
+  }),
+);
 const skillFileEnv = { ...baseEnv, DEVSPACE_CONFIG_DIR: skillConfigDir };
 assert.equal(loadConfig(skillFileEnv).skillPaths.includes(join(homedir(), "custom-agent-skills")), true);
 assert.deepEqual(loadConfig(skillFileEnv).autoLoadSkills, ["agent-monitor", "helper"]);
 assert.deepEqual(loadConfig({ ...skillFileEnv, DEVSPACE_AUTOLOAD_SKILLS: "override" }).autoLoadSkills, ["override"]);
-assert.equal(loadConfig({ ...skillFileEnv, DEVSPACE_SKILL_PATHS: "~/other-skills" }).skillPaths.includes(join(homedir(), "custom-agent-skills")), false);
+assert.equal(
+  loadConfig({ ...skillFileEnv, DEVSPACE_SKILL_PATHS: "~/other-skills" }).skillPaths.includes(
+    join(homedir(), "custom-agent-skills"),
+  ),
+  false,
+);
+
 const badSkillConfigDir = mkdtempSync(join(tmpdir(), "devspace-autoload-bad-config-test-"));
 writeFileSync(join(badSkillConfigDir, "config.json"), JSON.stringify({ autoLoadSkills: "agent-monitor" }));
-assert.throws(() => loadConfig({ ...baseEnv, DEVSPACE_CONFIG_DIR: badSkillConfigDir }), /Invalid autoLoadSkills in config\.json/);
+assert.throws(
+  () => loadConfig({ ...baseEnv, DEVSPACE_CONFIG_DIR: badSkillConfigDir }),
+  /Invalid autoLoadSkills in config\.json/,
+);
 assert.equal(loadConfig(baseEnv).globalInstructionsFile, join(homedir(), ".devspace", "AGENTS.md"));
 assert.equal(
   loadConfig({ ...baseEnv, DEVSPACE_GLOBAL_INSTRUCTIONS_FILE: "~/custom-devspace-agents.md" }).globalInstructionsFile,
@@ -59,11 +78,17 @@ assert.equal(loadConfig(baseEnv).maintenance.intervalSeconds, 3600);
 assert.deepEqual(loadConfig(baseEnv).secretNames, ["DEVSPACE_OAUTH_OWNER_TOKEN"]);
 assert.equal(loadConfig({ ...baseEnv, DEVSPACE_SHELL_MODE: "login" }).shell.mode, "login");
 assert.equal(loadConfig({ ...baseEnv, DEVSPACE_TERMINAL_MAX_TOTAL: "7" }).terminals.maxTotal, 7);
-assert.equal(loadConfig({ ...baseEnv, DEVSPACE_ISOLATED_IDLE_TTL_SECONDS: "123" }).maintenance.isolatedIdleTtlSeconds, 123);
+assert.equal(
+  loadConfig({ ...baseEnv, DEVSPACE_ISOLATED_IDLE_TTL_SECONDS: "123" }).maintenance.isolatedIdleTtlSeconds,
+  123,
+);
 assert.equal(loadConfig(baseEnv).sessions.idleTtlSeconds, 1800);
 assert.equal(loadConfig(baseEnv).sessions.sweepIntervalSeconds, 60);
 assert.equal(loadConfig({ ...baseEnv, DEVSPACE_SESSION_IDLE_TTL_SECONDS: "300" }).sessions.idleTtlSeconds, 300);
-assert.equal(loadConfig({ ...baseEnv, DEVSPACE_SESSION_SWEEP_INTERVAL_SECONDS: "15" }).sessions.sweepIntervalSeconds, 15);
+assert.equal(
+  loadConfig({ ...baseEnv, DEVSPACE_SESSION_SWEEP_INTERVAL_SECONDS: "15" }).sessions.sweepIntervalSeconds,
+  15,
+);
 assert.throws(
   () => loadConfig({ ...baseEnv, DEVSPACE_SESSION_IDLE_TTL_SECONDS: "0" }),
   /Invalid DEVSPACE_SESSION_IDLE_TTL_SECONDS: 0/,
@@ -75,22 +100,10 @@ assert.deepEqual(
 assert.equal(loadConfig({ ...baseEnv, DEVSPACE_SKILLS: "0" }).skillsEnabled, false);
 assert.equal(loadConfig({ ...baseEnv, DEVSPACE_SKILLS: "1" }).skillsEnabled, true);
 
-assert.throws(
-  () => loadConfig({ ...baseEnv, DEVSPACE_WIDGETS: "invalid" }),
-  /Invalid DEVSPACE_WIDGETS: invalid/,
-);
-assert.throws(
-  () => loadConfig({ ...baseEnv, DEVSPACE_WIDGETS: "minimal" }),
-  /Invalid DEVSPACE_WIDGETS: minimal/,
-);
-assert.throws(
-  () => loadConfig({ ...baseEnv, DEVSPACE_WIDGETS: "write-only" }),
-  /Invalid DEVSPACE_WIDGETS: write-only/,
-);
-assert.throws(
-  () => loadConfig({ ...baseEnv, DEVSPACE_TOOL_MODE: "invalid" }),
-  /Invalid DEVSPACE_TOOL_MODE: invalid/,
-);
+assert.throws(() => loadConfig({ ...baseEnv, DEVSPACE_WIDGETS: "invalid" }), /Invalid DEVSPACE_WIDGETS: invalid/);
+assert.throws(() => loadConfig({ ...baseEnv, DEVSPACE_WIDGETS: "minimal" }), /Invalid DEVSPACE_WIDGETS: minimal/);
+assert.throws(() => loadConfig({ ...baseEnv, DEVSPACE_WIDGETS: "write-only" }), /Invalid DEVSPACE_WIDGETS: write-only/);
+assert.throws(() => loadConfig({ ...baseEnv, DEVSPACE_TOOL_MODE: "invalid" }), /Invalid DEVSPACE_TOOL_MODE: invalid/);
 assert.throws(
   () => loadConfig({ ...baseEnv, DEVSPACE_TOOL_NAMING: "invalid" }),
   /Invalid DEVSPACE_TOOL_NAMING: invalid/,
@@ -139,43 +152,31 @@ assert.equal(loadConfig({ ...baseEnv, HOST: "localhost" }).logging.trustProxy, "
 assert.equal(loadConfig({ ...baseEnv, HOST: "::1" }).logging.trustProxy, "loopback");
 assert.equal(loadConfig({ ...baseEnv, HOST: "127.example.com" }).logging.trustProxy, false);
 
-assert.throws(
-  () => loadConfig({ ...baseEnv, DEVSPACE_LOG_LEVEL: "trace" }),
-  /Invalid DEVSPACE_LOG_LEVEL: trace/,
-);
+assert.throws(() => loadConfig({ ...baseEnv, DEVSPACE_LOG_LEVEL: "trace" }), /Invalid DEVSPACE_LOG_LEVEL: trace/);
 
-assert.throws(
-  () => loadConfig({ ...baseEnv, DEVSPACE_LOG_FORMAT: "color" }),
-  /Invalid DEVSPACE_LOG_FORMAT: color/,
-);
+assert.throws(() => loadConfig({ ...baseEnv, DEVSPACE_LOG_FORMAT: "color" }), /Invalid DEVSPACE_LOG_FORMAT: color/);
 
 assert.equal(loadConfig(baseEnv).oauth.ownerToken, "test-owner-token-that-is-long-enough");
 assert.deepEqual(loadConfig(baseEnv).oauth.scopes, ["devspace"]);
-assert.deepEqual(loadConfig(baseEnv).oauth.allowedRedirectHosts, [
-  "chatgpt.com",
-  "localhost",
-  "127.0.0.1",
-]);
+assert.deepEqual(loadConfig(baseEnv).oauth.allowedRedirectHosts, ["chatgpt.com", "localhost", "127.0.0.1"]);
 assert.equal(loadConfig(baseEnv).oauth.accessTokenTtlSeconds, 3600);
 assert.equal(loadConfig(baseEnv).oauth.refreshTokenTtlSeconds, 2592000);
 
-assert.deepEqual(
-  loadConfig({ ...baseEnv, DEVSPACE_OAUTH_SCOPES: "devspace,admin" }).oauth.scopes,
-  ["devspace", "admin"],
-);
+assert.deepEqual(loadConfig({ ...baseEnv, DEVSPACE_OAUTH_SCOPES: "devspace,admin" }).oauth.scopes, [
+  "devspace",
+  "admin",
+]);
 assert.deepEqual(
   loadConfig({ ...baseEnv, DEVSPACE_OAUTH_ALLOWED_REDIRECT_HOSTS: "chatgpt.com,example.com" }).oauth
     .allowedRedirectHosts,
   ["chatgpt.com", "example.com"],
 );
 assert.equal(
-  loadConfig({ ...baseEnv, DEVSPACE_OAUTH_ACCESS_TOKEN_TTL_SECONDS: "120" }).oauth
-    .accessTokenTtlSeconds,
+  loadConfig({ ...baseEnv, DEVSPACE_OAUTH_ACCESS_TOKEN_TTL_SECONDS: "120" }).oauth.accessTokenTtlSeconds,
   120,
 );
 assert.equal(
-  loadConfig({ ...baseEnv, DEVSPACE_OAUTH_REFRESH_TOKEN_TTL_SECONDS: "240" }).oauth
-    .refreshTokenTtlSeconds,
+  loadConfig({ ...baseEnv, DEVSPACE_OAUTH_REFRESH_TOKEN_TTL_SECONDS: "240" }).oauth.refreshTokenTtlSeconds,
   240,
 );
 
@@ -207,14 +208,13 @@ assert.equal(
   loadConfig({ ...baseEnv, DEVSPACE_PUBLIC_BASE_URL: "https://abc.trycloudflare.com/" }).publicBaseUrl,
   "https://abc.trycloudflare.com",
 );
-assert.deepEqual(
-  loadConfig({ ...baseEnv, DEVSPACE_PUBLIC_BASE_URL: "https://abc.trycloudflare.com/" }).allowedHosts,
-  ["localhost", "127.0.0.1", "::1", "abc.trycloudflare.com"],
-);
-assert.deepEqual(
-  loadConfig({ ...baseEnv, DEVSPACE_ALLOWED_HOSTS: "*" }).allowedHosts,
-  ["*"],
-);
+assert.deepEqual(loadConfig({ ...baseEnv, DEVSPACE_PUBLIC_BASE_URL: "https://abc.trycloudflare.com/" }).allowedHosts, [
+  "localhost",
+  "127.0.0.1",
+  "::1",
+  "abc.trycloudflare.com",
+]);
+assert.deepEqual(loadConfig({ ...baseEnv, DEVSPACE_ALLOWED_HOSTS: "*" }).allowedHosts, ["*"]);
 
 const configDir = mkdtempSync(join(tmpdir(), "devspace-config-test-"));
 writeFileSync(
@@ -240,12 +240,7 @@ assert.equal(fileConfig.oauth.ownerToken, "persisted-owner-token-long-enough");
 assert.equal(fileConfig.publicBaseUrl, "https://devspace.example.com");
 assert.equal(fileConfig.annotationProfile, "trusted-owner");
 assert.equal(fileConfig.globalInstructionsFile, join(homedir(), "persisted-devspace-agents.md"));
-assert.deepEqual(fileConfig.allowedHosts, [
-  "localhost",
-  "127.0.0.1",
-  "::1",
-  "devspace.example.com",
-]);
+assert.deepEqual(fileConfig.allowedHosts, ["localhost", "127.0.0.1", "::1", "devspace.example.com"]);
 
 // B25: the `t3` settings block (plan 015).
 const t3Default = {
@@ -264,6 +259,7 @@ assert.equal("url" in parseT3BridgeConfig({ url: null }), false);
 function loadT3(t3: unknown) {
   const dir = mkdtempSync(join(tmpdir(), "devspace-t3-config-test-"));
   writeFileSync(join(dir, "config.json"), JSON.stringify({ t3 }));
+
   return loadConfig({ ...baseEnv, DEVSPACE_CONFIG_DIR: dir }).t3;
 }
 
@@ -293,6 +289,7 @@ assert.equal(
   await createT3OriginResolver({ ...t3WithUrl, runtimeFile: join(t3RuntimeDir, "missing.json") })(),
   "http://127.0.0.1:3773",
 );
+
 const t3WithRuntime = loadT3({ enabled: true, runtimeFile: t3RuntimeFile });
 assert.ok(t3WithRuntime);
 assert.equal(await createT3OriginResolver(t3WithRuntime)(), "http://127.0.0.1:4111");

@@ -1,10 +1,4 @@
-import {
-  isEditTool,
-  isReviewTool,
-  isWriteTool,
-  payloadText,
-  type ToolResultCard,
-} from "./card-types.js";
+import { isEditTool, isReviewTool, isWriteTool, payloadText, type ToolResultCard } from "./card-types.js";
 
 /**
  * The highlighter every code and diff renderer selects. MCP hosts frame the widget under a CSP
@@ -18,6 +12,7 @@ export function plainRenderText(card: ToolResultCard): string {
   if (isReviewTool(card.tool) || isEditTool(card.tool) || isWriteTool(card.tool)) {
     return card.payload?.patch || card.payload?.diff || payloadText(card.payload);
   }
+
   return payloadText(card.payload);
 }
 
@@ -25,6 +20,7 @@ export function plainRenderText(card: ToolResultCard): string {
 export function renderFailureMessage(error: unknown): string {
   const detail = error instanceof Error ? error.message : String(error);
   const trimmed = detail.length > 200 ? `${detail.slice(0, 200)}…` : detail;
+
   return `Highlighted view unavailable; showing plain text. ${trimmed}`.trim();
 }
 
@@ -43,5 +39,6 @@ export function splitPatchByFile(patch: string): string[] {
     const preamble = sections.shift()!;
     if (sections.length === 0) return [preamble.join("\n")];
   }
+
   return sections.map((section) => section.join("\n").replace(/\n+$/, ""));
 }

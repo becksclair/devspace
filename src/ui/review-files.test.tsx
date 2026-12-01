@@ -9,24 +9,81 @@ assert.equal(isBinaryPatchSection("diff --git a/x b/x\n@@ -1 +1 @@\n-GIT binary 
 assert.equal(isBinaryPatchSection(undefined), false);
 
 const file = (type: string, hunkCount = 1, prevName?: string) => ({ type, name: "b.ts", prevName, hunkCount });
-assert.deepEqual(reviewFileDisplay(file("new"), ""), { kind: "added", binary: false, previousPath: undefined, showStats: true, expandable: true });
-assert.deepEqual(reviewFileDisplay(file("deleted"), ""), { kind: "deleted", binary: false, previousPath: undefined, showStats: true, expandable: true });
-assert.deepEqual(reviewFileDisplay(file("change"), ""), { kind: "modified", binary: false, previousPath: undefined, showStats: true, expandable: true });
-assert.deepEqual(reviewFileDisplay(file("rename-pure", 0, "a.ts"), ""), { kind: "renamed", binary: false, previousPath: "a.ts", showStats: false, expandable: false });
-assert.deepEqual(reviewFileDisplay(file("rename-changed", 1, "a.ts"), ""), { kind: "renamed", binary: false, previousPath: "a.ts", showStats: true, expandable: true });
+assert.deepEqual(reviewFileDisplay(file("new"), ""), {
+  kind: "added",
+  binary: false,
+  previousPath: undefined,
+  showStats: true,
+  expandable: true,
+});
+assert.deepEqual(reviewFileDisplay(file("deleted"), ""), {
+  kind: "deleted",
+  binary: false,
+  previousPath: undefined,
+  showStats: true,
+  expandable: true,
+});
+assert.deepEqual(reviewFileDisplay(file("change"), ""), {
+  kind: "modified",
+  binary: false,
+  previousPath: undefined,
+  showStats: true,
+  expandable: true,
+});
+assert.deepEqual(reviewFileDisplay(file("rename-pure", 0, "a.ts"), ""), {
+  kind: "renamed",
+  binary: false,
+  previousPath: "a.ts",
+  showStats: false,
+  expandable: false,
+});
+assert.deepEqual(reviewFileDisplay(file("rename-changed", 1, "a.ts"), ""), {
+  kind: "renamed",
+  binary: false,
+  previousPath: "a.ts",
+  showStats: true,
+  expandable: true,
+});
 
 // Binary changes keep their change type; "binary" is an extra marker, not the type.
 const binarySection = "Binary files a/b.ts and b/b.ts differ";
-assert.deepEqual(reviewFileDisplay(file("change", 0), "GIT binary patch"), { kind: "modified", binary: true, previousPath: undefined, showStats: false, expandable: false });
-assert.deepEqual(reviewFileDisplay(file("new", 0), binarySection), { kind: "added", binary: true, previousPath: undefined, showStats: false, expandable: false });
-assert.deepEqual(reviewFileDisplay(file("deleted", 0), binarySection), { kind: "deleted", binary: true, previousPath: undefined, showStats: false, expandable: false });
-assert.deepEqual(reviewFileDisplay(file("rename-changed", 0, "a.ts"), binarySection), { kind: "renamed", binary: true, previousPath: "a.ts", showStats: false, expandable: false });
+assert.deepEqual(reviewFileDisplay(file("change", 0), "GIT binary patch"), {
+  kind: "modified",
+  binary: true,
+  previousPath: undefined,
+  showStats: false,
+  expandable: false,
+});
+assert.deepEqual(reviewFileDisplay(file("new", 0), binarySection), {
+  kind: "added",
+  binary: true,
+  previousPath: undefined,
+  showStats: false,
+  expandable: false,
+});
+assert.deepEqual(reviewFileDisplay(file("deleted", 0), binarySection), {
+  kind: "deleted",
+  binary: true,
+  previousPath: undefined,
+  showStats: false,
+  expandable: false,
+});
+assert.deepEqual(reviewFileDisplay(file("rename-changed", 0, "a.ts"), binarySection), {
+  kind: "renamed",
+  binary: true,
+  previousPath: "a.ts",
+  showStats: false,
+  expandable: false,
+});
 assert.equal(reviewFileKindLabel({ kind: "deleted", binary: true }), "deleted · binary");
 assert.equal(reviewFileKindLabel({ kind: "deleted", binary: false }), "deleted");
 
 // Diff cache keys differ between review results, so a renderer never reuses another result's hunks.
 assert.equal(reviewCacheKeyPrefix("diff --git a/x b/x\n"), reviewCacheKeyPrefix("diff --git a/x b/x\n"));
-assert.notEqual(reviewCacheKeyPrefix("diff --git a/x b/x\n-a\n+b\n"), reviewCacheKeyPrefix("diff --git a/x b/x\n-a\n+c\n"));
+assert.notEqual(
+  reviewCacheKeyPrefix("diff --git a/x b/x\n-a\n+b\n"),
+  reviewCacheKeyPrefix("diff --git a/x b/x\n-a\n+c\n"),
+);
 assert.notEqual(reviewCacheKeyPrefix(""), reviewCacheKeyPrefix("x"));
 assert.match(reviewCacheKeyPrefix("x"), /^review-[0-9a-f]{8}-1$/);
 
@@ -90,10 +147,13 @@ const html = renderToStaticMarkup(
 );
 const headers = html.match(/<button[^>]*class="review-diff-file-header"[^>]*>.*?<\/button>/g) ?? [];
 assert.equal(headers.length, 8, html);
-const summary = headers.map((header) => header
-  .replace(/<[^>]+>/g, " ")
-  .replace(/\s+/g, " ")
-  .trim());
+
+const summary = headers.map((header) =>
+  header
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim(),
+);
 assert.deepEqual(summary, [
   "assets/new.png added · binary",
   "assets/old.png deleted · binary",
@@ -104,6 +164,7 @@ assert.deepEqual(summary, [
   "src/feature-flags.ts added +2 -0",
   "src/greeting.ts modified +1 -1",
 ]);
+
 for (const binaryHeader of headers.slice(0, 4)) {
   assert.match(binaryHeader, /disabled=""/);
   assert.equal(binaryHeader.includes("aria-expanded"), false);
@@ -122,7 +183,9 @@ assert.equal(headers[7]!.includes("disabled"), false);
 
 // A clean review (empty patch, no files) says so instead of reporting a missing payload.
 assert.equal(
-  renderToStaticMarkup(<ReviewPayload card={{ tool: "show_changes", files: [], payload: { patch: "" } }} themeType="light" />),
+  renderToStaticMarkup(
+    <ReviewPayload card={{ tool: "show_changes", files: [], payload: { patch: "" } }} themeType="light" />,
+  ),
   '<div class="status muted">No changes to review.</div>',
 );
 assert.equal(

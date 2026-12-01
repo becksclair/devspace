@@ -76,13 +76,17 @@ export function toolResourceUri(tool: ToolDefinition | undefined): string | unde
   const meta = tool?._meta;
   const ui = meta?.ui as { resourceUri?: unknown } | undefined;
   const uri = ui?.resourceUri ?? meta?.["ui/resourceUri"];
+
   return typeof uri === "string" ? uri : undefined;
 }
 
 /** Spec default is ["model", "app"] when `_meta.ui.visibility` is omitted. */
 export function toolVisibility(tool: ToolDefinition | undefined): string[] {
   const ui = tool?._meta?.ui as { visibility?: unknown } | undefined;
-  return Array.isArray(ui?.visibility) ? ui.visibility.filter((value): value is string => typeof value === "string") : ["model", "app"];
+
+  return Array.isArray(ui?.visibility)
+    ? ui.visibility.filter((value): value is string => typeof value === "string")
+    : ["model", "app"];
 }
 
 export class ToolCatalog {
@@ -94,9 +98,11 @@ export class ToolCatalog {
     do {
       const outcome = await transport.rpc("tools/list", cursor ? { cursor } : {});
       if ("error" in outcome) throw new ScenarioError(`tools/list failed: ${outcome.error.message}`);
+
       tools.push(...((outcome.result.tools as ToolDefinition[] | undefined) ?? []));
       cursor = typeof outcome.result.nextCursor === "string" ? outcome.result.nextCursor : undefined;
     } while (cursor);
+
     return new ToolCatalog(tools);
   }
 
@@ -110,6 +116,7 @@ export class ToolCatalog {
 
   definition(tool: CanonicalTool): ToolDefinition | undefined {
     const name = this.name(tool);
+
     return name ? this.byName(name) : undefined;
   }
 
@@ -137,19 +144,26 @@ export function createScenarioContext(
   const call = async (tool: CanonicalTool, args: Record<string, unknown>): Promise<ToolResult> => {
     const name = catalog.name(tool);
     if (!name) throw new ScenarioError(`tool ${tool} is not offered by this server`);
+
     log(`tools/call ${name}`);
     const outcome = await transport.rpc("tools/call", { name, arguments: args });
     if ("error" in outcome) {
-      return { content: [{ type: "text", text: `MCP error ${outcome.error.code}: ${outcome.error.message}` }], isError: true };
+      return {
+        content: [{ type: "text", text: `MCP error ${outcome.error.code}: ${outcome.error.message}` }],
+        isError: true,
+      };
     }
+
     return outcome.result as ToolResult;
   };
+
   return {
     catalog,
     call,
     async step(tool, args) {
       const result = await call(tool, args);
       if (result.isError) throw new ScenarioError(`setup step ${tool} failed: ${resultText(result).slice(0, 400)}`);
+
       return result;
     },
     fixture: () => transport.createFixture(),
@@ -190,6 +204,7 @@ async function openFixture(ctx: ScenarioContext): Promise<string> {
   const result = await ctx.step("open_workspace", { path });
   const workspaceId = result.structuredContent?.workspaceId;
   if (typeof workspaceId !== "string") throw new ScenarioError("open_workspace returned no workspaceId");
+
   return workspaceId;
 }
 
@@ -217,7 +232,8 @@ const GREETING_EDITS = [
   },
   {
     oldText: "  return `Hello, ${name}${punctuation}`;\n}",
-    newText: "  return `Hello, ${trimmed}${punctuation}`;\n}\n\nexport function farewell(name: string): string {\n  return `Goodbye, ${name}.`;\n}",
+    newText:
+      "  return `Hello, ${trimmed}${punctuation}`;\n}\n\nexport function farewell(name: string): string {\n  return `Goodbye, ${name}.`;\n}",
   },
 ];
 
@@ -230,23 +246,27 @@ export const SCENARIOS: Scenario[] = [
     expect: "card",
     async prepare(ctx) {
       const path = await ctx.fixture();
+
       return { display: { tool: "open_workspace", arguments: { path } } };
     },
   },
   {
     id: "activity_feed",
     title: "open_workspace activity feed",
-    description: "Activity feed card; the host then runs read, edit, grep and shell calls so the widget's long poll fills the feed.",
+    description:
+      "Activity feed card; the host then runs read, edit, grep and shell calls so the widget's long poll fills the feed.",
     displayTool: "open_workspace",
     requires: ["workspace_activity", "read", "edit", "shell"],
     expect: "card",
     async prepare(ctx) {
       const path = await ctx.fixture();
+
       return {
         display: { tool: "open_workspace", arguments: { path } },
         afterResult: async (displayResult) => {
           const workspaceId = displayResult.structuredContent?.workspaceId;
           if (typeof workspaceId !== "string") throw new ScenarioError("open_workspace returned no workspaceId");
+
           const followUps: Array<[CanonicalTool, Record<string, unknown>]> = [
             ["read", { workspaceId, path: "src/greeting.ts" }],
             ["edit", { workspaceId, path: "src/greeting.ts", edits: GREETING_EDITS.slice(0, 1) }],
@@ -261,6 +281,7 @@ export const SCENARIOS: Scenario[] = [
           }
           const page = await ctx.call("workspace_activity", { workspaceId, afterSeq: 0, limit: 200, waitMs: 0 });
           const total = page.structuredContent?.totalOperations;
+
           return { activityOperations: typeof total === "number" ? total : undefined };
         },
       };
@@ -274,6 +295,7 @@ export const SCENARIOS: Scenario[] = [
     expect: "card",
     async prepare(ctx) {
       const workspaceId = await openFixture(ctx);
+
       return { workspaceId, display: { tool: "workspace_status", arguments: { workspaceId } } };
     },
   },
@@ -285,6 +307,7 @@ export const SCENARIOS: Scenario[] = [
     expect: "card",
     async prepare(ctx) {
       const workspaceId = await openFixture(ctx);
+
       return { workspaceId, display: { tool: "read", arguments: { workspaceId, path: "src/greeting.ts" } } };
     },
   },
@@ -296,6 +319,7 @@ export const SCENARIOS: Scenario[] = [
     expect: "card",
     async prepare(ctx) {
       const workspaceId = await openFixture(ctx);
+
       return { workspaceId, display: { tool: "read", arguments: { workspaceId, path: "assets/logo.png" } } };
     },
   },
@@ -307,13 +331,18 @@ export const SCENARIOS: Scenario[] = [
     expect: "card",
     async prepare(ctx) {
       const workspaceId = await openFixture(ctx);
+
       return {
         workspaceId,
         display: {
           tool: "multi_read",
           arguments: {
             workspaceId,
-            reads: [{ path: "src/index.ts" }, { path: "docs/mixed-endings.txt" }, { path: "README.md", offset: 1, limit: 2 }],
+            reads: [
+              { path: "src/index.ts" },
+              { path: "docs/mixed-endings.txt" },
+              { path: "README.md", offset: 1, limit: 2 },
+            ],
           },
         },
       };
@@ -327,7 +356,14 @@ export const SCENARIOS: Scenario[] = [
     expect: "card",
     async prepare(ctx) {
       const workspaceId = await openFixture(ctx);
-      return { workspaceId, display: { tool: "write", arguments: { workspaceId, path: "src/feature-flags.ts", content: FEATURE_FLAGS_SOURCE } } };
+
+      return {
+        workspaceId,
+        display: {
+          tool: "write",
+          arguments: { workspaceId, path: "src/feature-flags.ts", content: FEATURE_FLAGS_SOURCE },
+        },
+      };
     },
   },
   {
@@ -338,7 +374,11 @@ export const SCENARIOS: Scenario[] = [
     expect: "card",
     async prepare(ctx) {
       const workspaceId = await openFixture(ctx);
-      return { workspaceId, display: { tool: "edit", arguments: { workspaceId, path: "src/greeting.ts", edits: GREETING_EDITS } } };
+
+      return {
+        workspaceId,
+        display: { tool: "edit", arguments: { workspaceId, path: "src/greeting.ts", edits: GREETING_EDITS } },
+      };
     },
   },
   {
@@ -349,6 +389,7 @@ export const SCENARIOS: Scenario[] = [
     expect: "card",
     async prepare(ctx) {
       const workspaceId = await openFixture(ctx);
+
       return { workspaceId, display: { tool: "grep", arguments: { workspaceId, pattern: "greet" } } };
     },
   },
@@ -360,6 +401,7 @@ export const SCENARIOS: Scenario[] = [
     expect: "card",
     async prepare(ctx) {
       const workspaceId = await openFixture(ctx);
+
       return { workspaceId, display: { tool: "glob", arguments: { workspaceId, pattern: "**/*.ts" } } };
     },
   },
@@ -371,6 +413,7 @@ export const SCENARIOS: Scenario[] = [
     expect: "card",
     async prepare(ctx) {
       const workspaceId = await openFixture(ctx);
+
       return { workspaceId, display: { tool: "ls", arguments: { workspaceId, path: "." } } };
     },
   },
@@ -382,9 +425,16 @@ export const SCENARIOS: Scenario[] = [
     expect: "card",
     async prepare(ctx) {
       const workspaceId = await openFixture(ctx);
+
       return {
         workspaceId,
-        display: { tool: "shell", arguments: { workspaceId, command: "git log --oneline --format='%s' && git status --short --branch && ls src" } },
+        display: {
+          tool: "shell",
+          arguments: {
+            workspaceId,
+            command: "git log --oneline --format='%s' && git status --short --branch && ls src",
+          },
+        },
       };
     },
   },
@@ -396,9 +446,13 @@ export const SCENARIOS: Scenario[] = [
     expect: "error-card",
     async prepare(ctx) {
       const workspaceId = await openFixture(ctx);
+
       return {
         workspaceId,
-        display: { tool: "shell", arguments: { workspaceId, command: "echo 'checking fixture'; echo 'fatal: simulated failure' >&2; exit 3" } },
+        display: {
+          tool: "shell",
+          arguments: { workspaceId, command: "echo 'checking fixture'; echo 'fatal: simulated failure' >&2; exit 3" },
+        },
       };
     },
   },
@@ -420,6 +474,7 @@ export const SCENARIOS: Scenario[] = [
       const terminal = started.structuredContent?.terminal as { terminalId?: unknown } | undefined;
       const terminalId = terminal?.terminalId ?? started.structuredContent?.terminalId;
       if (typeof terminalId !== "string") throw new ScenarioError("terminal_start returned no terminalId");
+
       try {
         let ready = false;
         for (let attempt = 0; attempt < 20 && !ready; attempt += 1) {
@@ -432,6 +487,7 @@ export const SCENARIOS: Scenario[] = [
         await ctx.call("terminal_close", { workspaceId, terminalId, force: true }).catch(() => undefined);
         throw error;
       }
+
       return {
         workspaceId,
         display: { tool: "terminal_read", arguments: { workspaceId, terminalId, mode: "screen" } },
@@ -454,18 +510,25 @@ export const SCENARIOS: Scenario[] = [
       await ctx.step("write", { workspaceId, path: "src/feature-flags.ts", content: FEATURE_FLAGS_SOURCE });
       await ctx.step("shell", {
         workspaceId,
-        command: "git mv src/legacy-name.ts src/display-name.ts && printf '\\000\\001\\002\\003' >> assets/logo.png && rm docs/notes.txt",
+        command:
+          "git mv src/legacy-name.ts src/display-name.ts && printf '\\000\\001\\002\\003' >> assets/logo.png && rm docs/notes.txt",
       });
       await ctx.step("edit", {
         workspaceId,
         path: "src/index.ts",
-        edits: [{ oldText: 'import { legacyName } from "./legacy-name.js";', newText: 'import { legacyName } from "./display-name.js";' }],
+        edits: [
+          {
+            oldText: 'import { legacyName } from "./legacy-name.js";',
+            newText: 'import { legacyName } from "./display-name.js";',
+          },
+        ],
       });
       await ctx.step("edit", {
         workspaceId,
         path: "docs/mixed-endings.txt",
         edits: [{ oldText: "second line uses LF", newText: "second line was edited" }],
       });
+
       return { workspaceId, display: { tool: "show_changes", arguments: { workspaceId } } };
     },
   },
@@ -479,6 +542,7 @@ export const SCENARIOS: Scenario[] = [
     async prepare(ctx) {
       const workspaceId = await openFixture(ctx);
       await ctx.step("write", { workspaceId, path: LARGE_FILE_PATH, content: largeFileContent("rewritten") });
+
       return { workspaceId, display: { tool: "show_changes", arguments: { workspaceId } } };
     },
   },
@@ -490,6 +554,7 @@ export const SCENARIOS: Scenario[] = [
     expect: "card",
     async prepare(ctx) {
       const workspaceId = await openFixture(ctx);
+
       return { workspaceId, display: { tool: "show_changes", arguments: { workspaceId } } };
     },
   },
@@ -501,6 +566,7 @@ export const SCENARIOS: Scenario[] = [
     expect: "card",
     async prepare(ctx) {
       const workspaceId = await openFixture(ctx);
+
       return { workspaceId, display: { tool: "close_workspace", arguments: { workspaceId } } };
     },
   },
@@ -512,6 +578,7 @@ export const SCENARIOS: Scenario[] = [
     expect: "tool-error",
     async prepare(ctx) {
       const workspaceId = await openFixture(ctx);
+
       return { workspaceId, display: { tool: "read", arguments: { workspaceId, path: "missing/does-not-exist.ts" } } };
     },
   },
@@ -532,8 +599,10 @@ export function scenarioUnavailableReason(
   if (options.requireWidget && !toolResourceUri(display)) {
     return `${display.name} has no _meta.ui.resourceUri in this widget mode, so a host would not render a widget for it`;
   }
+
   const missing = (scenario.requires ?? []).filter((tool) => !catalog.name(tool));
   if (missing.length > 0) return `the server does not offer ${missing.join(", ")} in this widget mode`;
+
   return undefined;
 }
 
@@ -549,6 +618,7 @@ export function classifyToolResult(result: ToolResult): ClassifiedResult {
   const structured = metaCard ? { ...result.structuredContent, ...metaCard } : result.structuredContent;
   if (!isToolName(tool)) return { kind: "no-card", reason: "result has no recognised _meta.tool" };
   if (!isToolResultCard(structured)) return { kind: "no-card", reason: "result has no structured card" };
+
   return { kind: "card", tool, card: { ...(structured as Omit<ToolResultCard, "tool">), tool } };
 }
 
@@ -561,14 +631,17 @@ export function checkDisplayResult(scenario: Scenario, catalog: ToolCatalog, res
       if (result.isError) return `expected a successful result, got isError: ${resultText(result).slice(0, 200)}`;
       if (classified.kind !== "card") return `expected a card: ${classified.reason}`;
       if (classified.tool !== expectedName) return `card names tool ${classified.tool}, expected ${expectedName}`;
+
       return undefined;
     case "error-card":
       if (result.isError !== true) return "expected isError: true";
       if (classified.kind !== "card") return `expected an error card: ${classified.reason}`;
       if (classified.tool !== expectedName) return `card names tool ${classified.tool}, expected ${expectedName}`;
+
       return undefined;
     case "tool-error":
       if (result.isError !== true) return "expected isError: true";
+
       return undefined;
   }
 }

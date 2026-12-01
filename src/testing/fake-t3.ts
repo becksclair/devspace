@@ -478,6 +478,7 @@ function checkValue(schema: JsonSchema, value: unknown, nested = false): string 
   if (Array.isArray(schema.enum) && !schema.enum.includes(value)) {
     return `Expected ${schema.enum.map((option) => JSON.stringify(option)).join(" | ")}, actual ${actual}`;
   }
+
   switch (schema.type) {
     case "string":
       return typeof value === "string" ? undefined : expected("string");
@@ -490,7 +491,11 @@ function checkValue(schema: JsonSchema, value: unknown, nested = false): string 
     case "number":
     case "integer": {
       if (nested && (typeof value !== "number" || !Number.isFinite(value))) return expected("number");
-      if (typeof value !== "number" || !Number.isFinite(value) || (schema.type === "integer" && !Number.isInteger(value))) {
+      if (
+        typeof value !== "number" ||
+        !Number.isFinite(value) ||
+        (schema.type === "integer" && !Number.isInteger(value))
+      ) {
         return `Expected ${schema.type === "integer" ? "an integer" : "a number"}, actual ${actual}`;
       }
       if (schema.minimum !== undefined && value < schema.minimum) {
@@ -499,6 +504,7 @@ function checkValue(schema: JsonSchema, value: unknown, nested = false): string 
       if (schema.maximum !== undefined && value > schema.maximum) {
         return `Expected a number less than or equal to ${schema.maximum}, actual ${actual}`;
       }
+
       return undefined;
     }
     default:
@@ -514,9 +520,11 @@ function checkObject(schema: JsonSchema, value: JsonObject, path: string): strin
   for (const [key, child] of Object.entries(value)) {
     const childSchema = schema.properties?.[key];
     if (!childSchema || child === undefined || (child === null && !schema.required?.includes(key))) continue;
+
     const problem = checkTree(childSchema, child, `${path}["${key}"]`, path !== "");
     if (problem) return problem;
   }
+
   return undefined;
 }
 
@@ -524,12 +532,14 @@ function checkTree(schema: JsonSchema, value: unknown, path: string, nested: boo
   const problem = checkValue(schema, value, nested);
   if (problem) return `${problem}\n  at ${path}`;
   if (schema.type === "object" && isRecord(value)) return checkObject(schema, value, path);
+
   if (schema.type === "array" && Array.isArray(value) && schema.items) {
     for (const [index, item] of value.entries()) {
       const itemProblem = checkTree(schema.items, item, `${path}[${index}]`, true);
       if (itemProblem) return itemProblem;
     }
   }
+
   return undefined;
 }
 
@@ -541,29 +551,44 @@ function checkTree(schema: JsonSchema, value: unknown, path: string, nested: boo
 function validateArguments(tool: SnapshotTool, args: JsonObject): string | undefined {
   const selection = args.modelSelection;
   // The raw T3 schema advertises a map but the launch and configure handlers also accept pairs.
-  if ((tool.name === "t3_thread_launch" || tool.name === "t3_thread_configure") && isRecord(selection) && Array.isArray(selection.options)) {
+  if (
+    (tool.name === "t3_thread_launch" || tool.name === "t3_thread_configure") &&
+    isRecord(selection) &&
+    Array.isArray(selection.options)
+  ) {
     const invalid = selection.options.findIndex((entry) => !isModelOptionPair(entry));
     if (invalid >= 0) return `Expected a model option pair\n  at ["modelSelection"]["options"][${invalid}]`;
+
     return checkObject(tool.inputSchema, { ...args, modelSelection: { ...selection, options: undefined } }, "");
   }
+
   return checkObject(tool.inputSchema, args, "");
 }
 
 function isModelOptionPair(entry: unknown): entry is { id: string; value: string | boolean } {
-  return isRecord(entry) && typeof entry.id === "string" && entry.id.trim().length > 0
-    && (typeof entry.value === "boolean" || (typeof entry.value === "string" && entry.value.trim().length > 0));
+  return (
+    isRecord(entry) &&
+    typeof entry.id === "string" &&
+    entry.id.trim().length > 0 &&
+    (typeof entry.value === "boolean" || (typeof entry.value === "string" && entry.value.trim().length > 0))
+  );
 }
 
 /** T3 returns model options as pairs and omits absent or cleared options. */
 function normalizedThreadOptions(options: unknown): JsonObject {
-  const entries = Array.isArray(options) ? options : isRecord(options)
-    ? Object.entries(options).map(([id, value]) => ({ id, value }))
-    : undefined;
+  const entries = Array.isArray(options)
+    ? options
+    : isRecord(options)
+      ? Object.entries(options).map(([id, value]) => ({ id, value }))
+      : undefined;
   if (!entries) return {};
-  return { options: entries.filter(isModelOptionPair).map(({ id, value }) => ({
-    id: id.trim(),
-    value: typeof value === "string" ? value.trim() : value,
-  })) };
+
+  return {
+    options: entries.filter(isModelOptionPair).map(({ id, value }) => ({
+      id: id.trim(),
+      value: typeof value === "string" ? value.trim() : value,
+    })),
+  };
 }
 
 function invalidParams(tool: string, problem: string): Error {
@@ -576,10 +601,12 @@ function invalidParams(tool: string, problem: string): Error {
  */
 function storedModelSelection(tool: string, value: unknown): JsonObject | null | undefined {
   if (value === undefined || value === null) return value;
+
   const selection = value as JsonObject;
   if (typeof selection.instanceId !== "string") {
     throw invalidParams(tool, `Expected string\n  at ["defaultModelSelection"]["instanceId"]`);
   }
+
   return {
     instanceId: selection.instanceId,
     model: String(selection.model),
@@ -591,6 +618,7 @@ function storedModelSelection(tool: string, value: unknown): JsonObject | null |
 function nextFixedTime(timeOfDay: string, weekdays: unknown): string | null {
   const match = /^(\d{1,2}):(\d{2})$/.exec(timeOfDay);
   if (!match) return null;
+
   const allowed = Array.isArray(weekdays) && weekdays.length > 0 ? new Set(weekdays) : undefined;
   const now = Date.now();
   for (let day = 0; day <= 7; day++) {
@@ -599,6 +627,7 @@ function nextFixedTime(timeOfDay: string, weekdays: unknown): string | null {
     candidate.setUTCHours(Number(match[1]), Number(match[2]), 0, 0);
     if (candidate.getTime() > now && (!allowed || allowed.has(candidate.getUTCDay()))) return candidate.toISOString();
   }
+
   return null;
 }
 
@@ -606,10 +635,14 @@ function nextFixedTime(timeOfDay: string, weekdays: unknown): string | null {
 function normalizeSchedule(schedule: JsonObject): JsonObject {
   switch (schedule.type) {
     case "interval":
-      if (typeof schedule.everyMs !== "number") throw new ToolFailure("invalid_request", "An interval schedule needs everyMs.");
+      if (typeof schedule.everyMs !== "number")
+        throw new ToolFailure("invalid_request", "An interval schedule needs everyMs.");
+
       return { type: "interval", everyMs: schedule.everyMs };
     case "fixed_time":
-      if (typeof schedule.timeOfDay !== "string") throw new ToolFailure("invalid_request", "A fixed_time schedule needs timeOfDay.");
+      if (typeof schedule.timeOfDay !== "string")
+        throw new ToolFailure("invalid_request", "A fixed_time schedule needs timeOfDay.");
+
       return {
         type: "fixed_time",
         timeOfDay: schedule.timeOfDay,
@@ -619,15 +652,22 @@ function normalizeSchedule(schedule: JsonObject): JsonObject {
       if (typeof schedule.runAt !== "string" || Number.isNaN(Date.parse(schedule.runAt))) {
         throw new ToolFailure("invalid_request", "A once schedule needs an ISO-8601 runAt.");
       }
+
       return { type: "once", runAt: schedule.runAt };
     default: {
       const signature = isRecord(schedule.signature)
-        ? { header: schedule.signature.header, encoding: schedule.signature.encoding, prefix: schedule.signature.prefix }
+        ? {
+            header: schedule.signature.header,
+            encoding: schedule.signature.encoding,
+            prefix: schedule.signature.prefix,
+          }
         : null;
+
       return {
         type: "webhook",
         signature,
-        maxDeliveryAgeMinutes: typeof schedule.maxDeliveryAgeMinutes === "number" ? schedule.maxDeliveryAgeMinutes : null,
+        maxDeliveryAgeMinutes:
+          typeof schedule.maxDeliveryAgeMinutes === "number" ? schedule.maxDeliveryAgeMinutes : null,
         ...(isRecord(schedule.dedupe) ? { dedupe: structuredClone(schedule.dedupe) } : {}),
         ...(Array.isArray(schedule.filters) ? { filters: structuredClone(schedule.filters) } : {}),
       };
@@ -637,6 +677,7 @@ function normalizeSchedule(schedule: JsonObject): JsonObject {
 
 function nextRunAt(task: Pick<ScheduledTaskRecord, "enabled" | "schedule">): string | null {
   if (!task.enabled) return null;
+
   const schedule = task.schedule;
   switch (schedule.type) {
     case "interval":
@@ -653,6 +694,7 @@ function nextRunAt(task: Pick<ScheduledTaskRecord, "enabled" | "schedule">): str
 /** Is `path` missing, or an empty directory? */
 function isEmptyOrMissing(path: string): boolean {
   if (!existsSync(path)) return true;
+
   try {
     return readdirSync(path).length === 0;
   } catch {
@@ -662,11 +704,15 @@ function isEmptyOrMissing(path: string): boolean {
 
 /** Scripted agent behavior, keyed off the same prompts the live suite uses. */
 function scriptFor(message: string, sleepScaleMs: number): RunScript {
-  const ask = /ask me exactly one question, '([^']*)', with exactly two options: '([^']*)' and '([^']*)'/i.exec(message);
+  const ask = /ask me exactly one question, '([^']*)', with exactly two options: '([^']*)' and '([^']*)'/i.exec(
+    message,
+  );
   if (ask) return { kind: "ask", question: ask[1], options: [ask[2], ask[3]] };
+
   const word = /reply with exactly\s+['"`]?([^\s'"`.,;!?]+)/i.exec(message)?.[1] ?? "OK";
   const sleep = /python3 -c 'import time; time\.sleep\((\d+(?:\.\d+)?)\)'/.exec(message);
   if (sleep) return { kind: "sleep", durationMs: Number(sleep[1]) * sleepScaleMs, command: sleep[0], word };
+
   return { kind: "reply", word };
 }
 
@@ -677,8 +723,10 @@ async function readBody(req: IncomingMessage): Promise<string> {
     const buffer = chunk as Buffer;
     size += buffer.length;
     if (size > MAX_BODY_BYTES) throw new Error("Request body too large");
+
     chunks.push(buffer);
   }
+
   return Buffer.concat(chunks).toString("utf8");
 }
 
@@ -687,8 +735,14 @@ async function readBody(req: IncomingMessage): Promise<string> {
  * the key is lower-cased. With `originUrl` the primary remote is the upstream of a fork.
  */
 function repositoryIdentity(remoteUrl: string, rootPath: string, originUrl: string | null = null): JsonObject {
-  const ownerAndName = (url: string): string => url.replace(/\.git$/, "").split(/[/:]/).slice(-2).join("/");
+  const ownerAndName = (url: string): string =>
+    url
+      .replace(/\.git$/, "")
+      .split(/[/:]/)
+      .slice(-2)
+      .join("/");
   const [owner = "owner", name = "repository"] = ownerAndName(remoteUrl).split("/");
+
   return {
     canonicalKey: `github.com/${owner}/${name}`.toLowerCase(),
     locator: { source: "git-remote", remoteName: originUrl === null ? "origin" : "upstream", remoteUrl },
@@ -699,14 +753,26 @@ function repositoryIdentity(remoteUrl: string, rootPath: string, originUrl: stri
     name,
     ...(originUrl === null
       ? {}
-      : { origin: { canonicalKey: `github.com/${ownerAndName(originUrl)}`.toLowerCase(), remoteUrl: originUrl, displayName: ownerAndName(originUrl) } }),
+      : {
+          origin: {
+            canonicalKey: `github.com/${ownerAndName(originUrl)}`.toLowerCase(),
+            remoteUrl: originUrl,
+            displayName: ownerAndName(originUrl),
+          },
+        }),
   };
 }
 
 function parsePullRequestUrl(url: string): PullRequestTarget | undefined {
   const match = PULL_REQUEST_URL.exec(url.trim());
   if (!match) return undefined;
-  return { host: match[1]!.toLowerCase(), repository: match[2]!.toLowerCase(), number: Number(match[3]), url: url.trim() };
+
+  return {
+    host: match[1]!.toLowerCase(),
+    repository: match[2]!.toLowerCase(),
+    number: Number(match[3]),
+    url: url.trim(),
+  };
 }
 
 function pullRequestKey(target: Pick<PullRequestTarget, "host" | "repository" | "number">): string {
@@ -721,6 +787,7 @@ function numbersByRepository(targets: PullRequestTarget[]): JsonObject[] {
     group.numbers.push(target.number);
     groups.set(key, group);
   }
+
   return [...groups.values()];
 }
 
@@ -753,6 +820,7 @@ function latestRun(thread: ThreadRecord): RunRecord | undefined {
     const run = thread.runs[index];
     if (!thread.queue.includes(run.runId)) return run;
   }
+
   return undefined;
 }
 
@@ -766,6 +834,7 @@ function pendingRequestCount(thread: ThreadRecord): number {
 
 function byUpdatedDesc(a: ThreadRecord, b: ThreadRecord): number {
   if (a.updatedAt !== b.updatedAt) return a.updatedAt < b.updatedAt ? 1 : -1;
+
   return b.touched - a.touched;
 }
 
@@ -881,6 +950,7 @@ export class FakeT3 {
     const httpServer = createServer();
     try {
       const port = await listen(httpServer, 0);
+
       return new FakeT3(tempDir, httpServer, port, options);
     } catch (error) {
       httpServer.close();
@@ -923,7 +993,11 @@ export class FakeT3 {
     unparsedRemote?: boolean;
   }): { projectId: string } {
     const id = randomUUID();
-    const project = this.newProject(id, input.title, input.workspaceRoot ?? join(this.tempDir, "projects", slug(input.title)));
+    const project = this.newProject(
+      id,
+      input.title,
+      input.workspaceRoot ?? join(this.tempDir, "projects", slug(input.title)),
+    );
     project.defaultModelSelection = input.defaultModelSelection ? { ...input.defaultModelSelection } : null;
     project.branches = [...(input.branches ?? [])];
     project.remoteUrl = input.remoteUrl ?? null;
@@ -932,6 +1006,7 @@ export class FakeT3 {
     project.identityResolved = true;
     if (input.git) mkdirSync(join(project.workspaceRoot, ".git"), { recursive: true });
     this.projects.set(id, project);
+
     return { projectId: id };
   }
 
@@ -944,12 +1019,14 @@ export class FakeT3 {
   renameProject(projectId: string, title: string): void {
     const project = this.projects.get(projectId);
     if (!project) throw new Error(`FakeT3.renameProject: unknown project ${projectId}`);
+
     project.title = title;
   }
 
   /** The project row exactly as `t3_project_list` shows it, or `undefined` once removed or deleted. */
   project(projectId: string): Record<string, unknown> | undefined {
     const project = this.projects.get(projectId);
+
     return project ? this.projectRow(project, null, true) : undefined;
   }
 
@@ -970,6 +1047,7 @@ export class FakeT3 {
   setToolDescription(tool: string, description: string): void {
     const entry = this.toolsByName.get(tool);
     if (!entry) throw new Error(`fake T3 has no tool named ${tool}`);
+
     entry.description = description;
   }
 
@@ -984,7 +1062,9 @@ export class FakeT3 {
     schedule: Record<string, unknown>;
     enabled?: boolean;
   }): { scheduledTaskId: string } {
-    if (!this.projects.has(input.projectId)) throw new Error(`FakeT3.addScheduledTask: unknown project ${input.projectId}`);
+    if (!this.projects.has(input.projectId))
+      throw new Error(`FakeT3.addScheduledTask: unknown project ${input.projectId}`);
+
     const task = this.insertTask(`scheduled-task:${randomUUID()}`, {
       title: input.title,
       prompt: input.prompt,
@@ -993,6 +1073,7 @@ export class FakeT3 {
       enabled: input.enabled ?? true,
       freshSession: false,
     });
+
     return { scheduledTaskId: task.scheduledTaskId };
   }
 
@@ -1008,9 +1089,11 @@ export class FakeT3 {
   }): { threadId: string } {
     const projectId = input.projectId ?? this.scratchProjectId;
     if (!this.projects.has(projectId)) throw new Error(`FakeT3.addThread: unknown project ${projectId}`);
+
     const messages = input.messages ?? [];
     const status = input.status ?? (messages.length > 0 ? "completed" : "idle");
     if (!THREAD_STATUSES.has(status as ThreadStatus)) throw new Error(`FakeT3.addThread: unknown status ${status}`);
+
     const at = input.updatedAt ?? nowIso();
     const thread = this.createThread({
       threadId: randomUUID(),
@@ -1044,23 +1127,28 @@ export class FakeT3 {
     for (const message of messages) {
       if (message.role === "user") {
         const messageId = randomUUID();
-        this.addItem(thread, {
-          itemId: `turn-item:message:${messageId}`,
-          runId: run?.runId ?? null,
-          messageId,
-          createdBy: "user",
-          creationSource: "web",
-          type: "user_message",
-          status: "completed",
-          title: null,
-          text: message.text,
-        }, at);
+        this.addItem(
+          thread,
+          {
+            itemId: `turn-item:message:${messageId}`,
+            runId: run?.runId ?? null,
+            messageId,
+            createdBy: "user",
+            creationSource: "web",
+            type: "user_message",
+            status: "completed",
+            title: null,
+            text: message.text,
+          },
+          at,
+        );
       } else {
         this.addReasoningItem(thread, run?.runId ?? null, at);
         this.addAssistantItem(thread, run?.runId ?? null, message.text, at);
       }
     }
     thread.updatedAt = at;
+
     return { threadId: thread.threadId };
   }
 
@@ -1074,6 +1162,7 @@ export class FakeT3 {
   ): void {
     const target = parsePullRequestUrl(url);
     if (!target) throw new Error(`FakeT3.setPullRequest: not a pull request URL: ${url}`);
+
     if (facts.checksState) this.pullRequestChecks.set(pullRequestKey(target), facts.checksState);
     else this.pullRequestChecks.delete(pullRequestKey(target));
     this.pullRequestFacts.set(pullRequestKey(target), {
@@ -1091,7 +1180,9 @@ export class FakeT3 {
   }
 
   /** Adds a linked environment (another machine) to `t3_environment_links`. */
-  addEnvironmentLink(input: { label: string; status?: "reachable" | "unreachable" | "expired" }): { environmentId: string } {
+  addEnvironmentLink(input: { label: string; status?: "reachable" | "unreachable" | "expired" }): {
+    environmentId: string;
+  } {
     const link: EnvironmentLinkRecord = {
       environmentId: randomUUID(),
       label: input.label,
@@ -1101,6 +1192,7 @@ export class FakeT3 {
       lastError: input.status === "unreachable" ? "The linked environment did not answer." : null,
     };
     this.environmentLinks.push(link);
+
     return { environmentId: link.environmentId };
   }
 
@@ -1111,6 +1203,7 @@ export class FakeT3 {
     const record = this.makeQuestion(run, question.question, question.options);
     run.questions.push(record);
     this.touch(thread);
+
     return { requestId: record.requestId };
   }
 
@@ -1138,6 +1231,7 @@ export class FakeT3 {
   /** `false` closes the listener, so connections are refused; MCP sessions are dropped as on a real shutdown. */
   async setAvailable(available: boolean): Promise<void> {
     if (this.stopped) throw new Error("FakeT3 is stopped");
+
     if (available && !this.httpServer) await this.openListener();
     else if (!available && this.httpServer) await this.closeListener();
   }
@@ -1145,6 +1239,7 @@ export class FakeT3 {
   /** Restarts on the same port: MCP sessions are dropped, auth sessions are kept. */
   async restart(): Promise<void> {
     if (this.stopped) throw new Error("FakeT3 is stopped");
+
     await this.closeListener();
     await this.openListener();
   }
@@ -1158,11 +1253,13 @@ export class FakeT3 {
   holdNextResponse(tool: string): () => void {
     let release!: () => void;
     this.holds.set(tool, new Promise<void>((resolve) => (release = resolve)));
+
     return release;
   }
 
   async stop(): Promise<void> {
     if (this.stopped) return;
+
     this.stopped = true;
     this.notify();
     for (const thread of this.threads.values()) {
@@ -1181,7 +1278,10 @@ export class FakeT3 {
   private readonly onRequest = (req: IncomingMessage, res: ServerResponse): void => {
     this.route(req, res).catch((error: unknown) => {
       if (!res.headersSent && !res.destroyed) {
-        sendJson(res, 500, { error: "internal_error", message: error instanceof Error ? error.message : String(error) });
+        sendJson(res, 500, {
+          error: "internal_error",
+          message: error instanceof Error ? error.message : String(error),
+        });
       } else {
         res.destroy();
       }
@@ -1203,22 +1303,31 @@ export class FakeT3 {
         bearer_methods_supported: ["header"],
         resource_name: "T3 Code",
       });
+
       return;
     }
     if (req.method === "POST" && path === "/oauth/mcp/register") return this.handleRegister(req, res);
     if (req.method === "POST" && path === "/oauth/mcp/decision") return this.handleDecision(req, res);
     if (req.method === "POST" && path === "/oauth/mcp/token") return this.handleToken(req, res);
+
     sendJson(res, 404, { error: "not_found", message: "Not found." });
   }
 
   private async handleRegister(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body = await this.readJson(req);
-    const invalid = (error: string, description: string) => sendJson(res, 400, { error, error_description: description });
+    const invalid = (error: string, description: string) =>
+      sendJson(res, 400, { error, error_description: description });
     if (!isRecord(body)) return invalid("invalid_client_metadata", "Expected a JSON object.");
+
     const redirectUris = body.redirect_uris;
-    if (!Array.isArray(redirectUris) || redirectUris.length === 0 || !redirectUris.every((uri) => typeof uri === "string")) {
+    if (
+      !Array.isArray(redirectUris) ||
+      redirectUris.length === 0 ||
+      !redirectUris.every((uri) => typeof uri === "string")
+    ) {
       return invalid("invalid_redirect_uri", "redirect_uris must be a non-empty array of strings.");
     }
+
     for (const uri of redirectUris as string[]) {
       let url: URL;
       try {
@@ -1227,11 +1336,13 @@ export class FakeT3 {
         return invalid("invalid_redirect_uri", `Invalid redirect URI: ${uri}`);
       }
       const allowed = url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname));
-      if (!allowed) return invalid("invalid_redirect_uri", `Redirect URIs must use https, or http on a loopback host: ${uri}`);
+      if (!allowed)
+        return invalid("invalid_redirect_uri", `Redirect URIs must use https, or http on a loopback host: ${uri}`);
     }
     if (body.token_endpoint_auth_method !== undefined && body.token_endpoint_auth_method !== "none") {
       return invalid("invalid_client_metadata", "Only token_endpoint_auth_method 'none' is supported.");
     }
+
     const client: OAuthClient = {
       clientId: randomUUID(),
       clientName: optString(body.client_name),
@@ -1255,19 +1366,24 @@ export class FakeT3 {
     if (!isRecord(body) || !isRecord(body.authorization) || !isRecord(body.decision)) {
       return invalid("invalid_request", "Expected authorization and decision objects.");
     }
+
     const authorization = body.authorization;
     const decision = body.decision;
     const client = this.clients.get(optString(authorization.client_id) ?? "");
     if (!client) return invalid("invalid_client", "Unknown client_id.");
+
     const redirectUri = optString(authorization.redirect_uri);
     if (!redirectUri || !client.redirectUris.includes(redirectUri)) {
       return invalid("invalid_request", "redirect_uri is not registered for this client.");
     }
-    if (authorization.response_type !== "code") return invalid("unsupported_response_type", "response_type must be 'code'.");
+    if (authorization.response_type !== "code")
+      return invalid("unsupported_response_type", "response_type must be 'code'.");
+
     const codeChallenge = optString(authorization.code_challenge);
     if (!codeChallenge || authorization.code_challenge_method !== "S256") {
       return invalid("invalid_request", "A S256 code_challenge is required.");
     }
+
     const resource = optString(authorization.resource);
     if (resource !== undefined && resource !== this.resource) return invalid("invalid_target", "Unknown resource.");
     if (decision._tag !== "pairing-code") return invalid("invalid_request", "Unsupported decision.");
@@ -1276,12 +1392,14 @@ export class FakeT3 {
     if (!pairing || pairing.consumed || pairing.expiresAt <= Date.now()) {
       return invalid("invalid_pairing_code", "The pairing code is invalid or expired.");
     }
+
     pairing.consumed = true;
     let scopes: string[];
     if (decision.access === "full-access") {
       if (!FULL_ACCESS_SCOPES.every((scope) => pairing.scopes.includes(scope))) {
         return invalid("insufficient_scope", "The pairing code does not grant full access.", 403);
       }
+
       scopes = [...FULL_ACCESS_SCOPES];
     } else {
       scopes = pairing.scopes.filter((scope) => SUPPORTED_SCOPES.includes(scope));
@@ -1313,18 +1431,22 @@ export class FakeT3 {
     if (form.get("grant_type") !== "authorization_code") {
       return invalid("unsupported_grant_type", "Only authorization_code is supported.");
     }
+
     const record = this.authorizationCodes.get(form.get("code") ?? "");
     if (!record || record.used || record.expiresAt <= Date.now()) {
       return invalid("invalid_grant", "The authorization code is invalid or expired.");
     }
+
     record.used = true;
     if (form.get("client_id") !== record.clientId || form.get("redirect_uri") !== record.redirectUri) {
       return invalid("invalid_grant", "client_id or redirect_uri does not match the authorization.");
     }
+
     const verifier = form.get("code_verifier") ?? "";
     if (createHash("sha256").update(verifier).digest("base64url") !== record.codeChallenge) {
       return invalid("invalid_grant", "PKCE verification failed.");
     }
+
     const resource = form.get("resource");
     if ((resource ?? record.resource) !== undefined && (resource ?? record.resource) !== this.resource) {
       return invalid("invalid_target", "Unknown resource.");
@@ -1375,8 +1497,10 @@ export class FakeT3 {
         "www-authenticate": ["Bearer", parts.join(", ")].filter((part) => part.length > 0).join(" "),
       });
       res.end(CREDENTIAL_ERROR_BODY);
+
       return;
     }
+
     session.lastConnectedAt = nowIso();
 
     let body: unknown;
@@ -1385,6 +1509,7 @@ export class FakeT3 {
         body = JSON.parse(await readBody(req));
       } catch {
         sendJson(res, 400, { jsonrpc: "2.0", error: { code: -32700, message: "Parse error" }, id: null });
+
         return;
       }
     }
@@ -1396,19 +1521,23 @@ export class FakeT3 {
       if (!entry) {
         res.writeHead(404);
         res.end();
+
         return;
       }
       if (req.method === "GET") {
         res.writeHead(405, { allow: "POST, DELETE" });
         res.end();
+
         return;
       }
+
       entry.authSessionId = session.sessionId;
       const keys = this.trackToolCallSockets(mcpSessionId, body, req.socket);
       res.once("close", () => {
         for (const key of keys) this.requestSockets.delete(key);
       });
       await entry.transport.handleRequest(req, res, body);
+
       return;
     }
 
@@ -1427,13 +1556,16 @@ export class FakeT3 {
       };
       await server.connect(transport);
       await transport.handleRequest(req, res, body);
+
       return;
     }
     if (req.method === "GET") {
       res.writeHead(405, { allow: "POST, DELETE" });
       res.end();
+
       return;
     }
+
     sendJson(res, 400, {
       jsonrpc: "2.0",
       error: { code: -32000, message: "Bad Request: Mcp-Session-Id header is required" },
@@ -1444,12 +1576,17 @@ export class FakeT3 {
   private trackToolCallSockets(mcpSessionId: string, body: unknown, socket: Socket): string[] {
     const keys: string[] = [];
     for (const message of Array.isArray(body) ? body : [body]) {
-      if (isRecord(message) && message.method === "tools/call" && (typeof message.id === "string" || typeof message.id === "number")) {
+      if (
+        isRecord(message) &&
+        message.method === "tools/call" &&
+        (typeof message.id === "string" || typeof message.id === "number")
+      ) {
         const key = `${mcpSessionId}:${String(message.id)}`;
         this.requestSockets.set(key, socket);
         keys.push(key);
       }
     }
+
     return keys;
   }
 
@@ -1461,11 +1598,13 @@ export class FakeT3 {
       if (isRecord(body) && Array.isArray(body.args) && Array.isArray(body.envNames)) {
         this.cliInvocations.push({ args: body.args.map(String), envNames: body.envNames.map(String) });
       }
+
       return reply(200, {});
     }
     if (req.method === "POST" && path === "cli/pairing") {
       const body = await this.readJson(req);
       if (!isRecord(body)) return reply(400, { error: "invalid_request" });
+
       const ttlMs = optInt(body.ttlMs) ?? 5 * 60_000;
       const scopes = Array.isArray(body.scopes) ? body.scopes.map(String) : [...SUPPORTED_SCOPES];
       const pairing: PairingRecord = {
@@ -1479,6 +1618,7 @@ export class FakeT3 {
       };
       this.secrets.push(pairing.credential);
       this.pairings.set(pairing.credential, pairing);
+
       return reply(200, {
         id: pairing.id,
         credential: pairing.credential,
@@ -1489,6 +1629,7 @@ export class FakeT3 {
     }
     if (req.method === "GET" && path === "cli/sessions") {
       const connected = new Set([...this.mcpSessions.values()].map((entry) => entry.authSessionId));
+
       return reply(
         200,
         [...this.sessions.values()]
@@ -1510,9 +1651,12 @@ export class FakeT3 {
       const body = await this.readJson(req);
       const session = isRecord(body) ? this.sessions.get(optString(body.sessionId) ?? "") : undefined;
       if (!session || session.revoked) return reply(404, { error: "not_found" });
+
       session.revoked = true;
+
       return reply(200, { sessionId: session.sessionId });
     }
+
     reply(404, { error: "not_found" });
   }
 
@@ -1537,6 +1681,7 @@ export class FakeT3 {
   private async closeListener(): Promise<void> {
     const server = this.httpServer;
     if (!server) return;
+
     this.httpServer = undefined;
     const entries = [...this.mcpSessions.values()];
     this.mcpSessions.clear();
@@ -1557,8 +1702,8 @@ export class FakeT3 {
 
   private createMcpServer(): Server {
     const server = new Server(SERVER_INFO, { capabilities: { tools: {} } });
-    server.setRequestHandler('tools/list', async () => ({ tools: this.toolsList as unknown as Tool[] }));
-    server.setRequestHandler('tools/call', async (request, ctx) => {
+    server.setRequestHandler("tools/list", async () => ({ tools: this.toolsList as unknown as Tool[] }));
+    server.setRequestHandler("tools/call", async (request, ctx) => {
       const name = request.params.name;
       const args: JsonObject = isRecord(request.params.arguments) ? request.params.arguments : {};
       const entry = ctx.sessionId ? this.mcpSessions.get(ctx.sessionId) : undefined;
@@ -1567,6 +1712,7 @@ export class FakeT3 {
 
       const tool = this.toolsByName.get(name);
       if (!tool) throw rpcError(ProtocolErrorCode.InvalidParams, `Tool '${name}' not found`);
+
       const problem = validateArguments(tool, args);
       if (problem) throw rpcError(ProtocolErrorCode.InvalidParams, `Invalid parameters for tool '${name}': ${problem}`);
 
@@ -1576,7 +1722,9 @@ export class FakeT3 {
       };
       ctx.mcpReq.signal.addEventListener("abort", onCancelled, { once: true });
       try {
-        result = ok(await this.callTool(name, args, { clientId: session?.clientId ?? "unknown", signal: ctx.mcpReq.signal }));
+        result = ok(
+          await this.callTool(name, args, { clientId: session?.clientId ?? "unknown", signal: ctx.mcpReq.signal }),
+        );
       } catch (error) {
         if (error instanceof TextFailure) result = { isError: true, content: [{ type: "text", text: error.message }] };
         else if (error instanceof ToolFailure) result = failure(error.code, error.message);
@@ -1596,8 +1744,10 @@ export class FakeT3 {
         this.drops.set(name, pendingDrops - 1);
         socket.destroy();
       }
+
       return result;
     });
+
     return server;
   }
 
@@ -1666,7 +1816,11 @@ export class FakeT3 {
       case "t3_project_read":
         return this.projectRead(args);
       case "t3_environment_links":
-        return { environmentId: this.environmentId, links: this.environmentLinks.map((link) => ({ ...link })), notListed: LINKS_NOT_LISTED };
+        return {
+          environmentId: this.environmentId,
+          links: this.environmentLinks.map((link) => ({ ...link })),
+          notListed: LINKS_NOT_LISTED,
+        };
       default:
         throw new ToolFailure("not_implemented", `${name} is not implemented in fake T3.`);
     }
@@ -1682,6 +1836,7 @@ export class FakeT3 {
     const limit = clamp(optInt(args.limit) ?? 50, 1, 100);
     const page = projects.slice(cursor, cursor + limit);
     for (const project of page) project.identityResolved = true;
+
     return {
       projects: page.map((project) => this.projectRow(project, null, true)),
       nextCursor: cursor + limit < projects.length ? cursor + limit : null,
@@ -1697,7 +1852,12 @@ export class FakeT3 {
     storedModelSelection("t3_project_create", args.defaultModelSelection);
     const title = String(args.title);
     const given = optString(args.workspaceRoot);
-    if (given === undefined && (args.scripts !== undefined || args.createWorkspaceRootIfMissing !== undefined || args.defaultModelSelection !== undefined)) {
+    if (
+      given === undefined &&
+      (args.scripts !== undefined ||
+        args.createWorkspaceRootIfMissing !== undefined ||
+        args.defaultModelSelection !== undefined)
+    ) {
       throw new ToolFailure(
         "invalid_request",
         "A project started from its title takes only a title; set scripts or defaultModelSelection afterwards with t3_project_update.",
@@ -1709,10 +1869,12 @@ export class FakeT3 {
         "Creating a project does not set its default model; set defaultModelSelection afterwards with t3_project_update.",
       );
     }
+
     const root = given !== undefined ? resolve(this.home, given) : join(this.home, ".t3", "projects", title);
     if ([...this.projects.values()].some((project) => project.workspaceRoot === root)) {
       throw new ToolFailure("invalid_request", "The workspace is already registered to a project.");
     }
+
     let id: string;
     if (given === undefined) {
       id = randomUUID();
@@ -1724,6 +1886,7 @@ export class FakeT3 {
         if (args.createWorkspaceRootIfMissing !== true) {
           throw new ToolFailure("orchestration_error", "The operation could not be completed.");
         }
+
         mkdirSync(root, { recursive: true });
       }
     }
@@ -1731,6 +1894,7 @@ export class FakeT3 {
     project.remoteUrl = this.clones.get(root) ?? null;
     if (Array.isArray(args.scripts)) project.scripts = structuredClone(args.scripts) as JsonObject[];
     this.projects.set(id, project);
+
     return this.projectRow(project);
   }
 
@@ -1747,13 +1911,16 @@ export class FakeT3 {
     if (typeof args.title === "string") project.title = args.title;
     if (typeof args.workspaceRoot === "string") project.workspaceRoot = resolve(this.home, args.workspaceRoot);
     if (typeof args.autoPull === "boolean") project.autoPull = args.autoPull;
-    if (args.projectIcon !== undefined) project.projectIcon = isRecord(args.projectIcon) ? { ...args.projectIcon } : null;
+    if (args.projectIcon !== undefined)
+      project.projectIcon = isRecord(args.projectIcon) ? { ...args.projectIcon } : null;
     if (args.faviconPath !== undefined) project.faviconPath = optString(args.faviconPath) ?? null;
-    if (args.defaultThreadEnvMode !== undefined) project.defaultThreadEnvMode = optString(args.defaultThreadEnvMode) ?? null;
+    if (args.defaultThreadEnvMode !== undefined)
+      project.defaultThreadEnvMode = optString(args.defaultThreadEnvMode) ?? null;
     if (Array.isArray(args.scripts)) project.scripts = structuredClone(args.scripts) as JsonObject[];
     if (typeof args.pinned === "boolean") project.pinnedAt = args.pinned ? (project.pinnedAt ?? at) : null;
     if (typeof args.archived === "boolean") project.archivedAt = args.archived ? (project.archivedAt ?? at) : null;
     project.updatedAt = at;
+
     return this.projectRow(project);
   }
 
@@ -1764,6 +1931,7 @@ export class FakeT3 {
     if (threads.length > 0 && args.force !== true) {
       throw new ToolFailure("invalid_request", "The project has threads; pass force: true to delete it.");
     }
+
     for (const thread of threads) {
       for (const run of thread.runs) this.finishRun(thread, run, "cancelled", false);
       this.threads.delete(thread.threadId);
@@ -1772,13 +1940,16 @@ export class FakeT3 {
     this.projects.delete(project.id);
     project.updatedAt = nowIso();
     this.notify();
+
     return this.projectRow(project, project.updatedAt);
   }
 
   /** A clone is a `.git` marker and a README in the destination; nothing touches the network. */
   private projectClone(args: JsonObject): JsonObject {
     const cwd = resolve(this.home, String(args.destinationPath));
-    if (!isEmptyOrMissing(cwd)) throw new ToolFailure("orchestration_error", "Destination path already exists and is not empty.");
+    if (!isEmptyOrMissing(cwd))
+      throw new ToolFailure("orchestration_error", "Destination path already exists and is not empty.");
+
     const remoteUrl = optString(args.remoteUrl);
     const nameWithOwner = optString(args.repository);
     let result: JsonObject;
@@ -1798,6 +1969,7 @@ export class FakeT3 {
     mkdirSync(join(cwd, ".git"), { recursive: true });
     writeFileSync(join(cwd, "README"), `Cloned from ${String(result.remoteUrl)}\n`);
     this.clones.set(cwd, String(result.remoteUrl));
+
     return result;
   }
 
@@ -1806,11 +1978,14 @@ export class FakeT3 {
     const search = optString(args.search)?.trim().toLowerCase();
     const providers = CAPABILITY_PROVIDERS.map((provider) => structuredClone(provider)).flatMap((provider) => {
       if (!search) return [provider];
+
       const models = (provider.models as JsonObject[]).filter((model) =>
         [model.id, model.label].some((value) => typeof value === "string" && value.toLowerCase().includes(search)),
       );
+
       return models.length > 0 ? [{ ...provider, models }] : [];
     });
+
     return {
       parentThreadId: null,
       inheritedProviderInstanceId: null,
@@ -1830,6 +2005,7 @@ export class FakeT3 {
       throw invalidParams("t3_thread_update", "rename requires title; regenerate_title does not accept one.");
     }
     if (typeof args.threadId !== "string") throw new ToolFailure("target_required", `Pass threadId: ${NOT_IN_THREAD}`);
+
     const thread = this.requireThread(args.threadId);
     const commandId = `command:mcp:${encodeURIComponent(`client:${context.clientId}`)}:thread-update:${encodeURIComponent(thread.threadId)}:${action}:${optString(args.clientRequestId) ?? randomUUID()}`;
     const previous = this.idempotent.get(commandId);
@@ -1837,11 +2013,16 @@ export class FakeT3 {
 
     this.touch(thread);
     if (title !== undefined) {
-      thread.title = title.split(/[\r\n\u2028\u2029]/).map((line) => line.trim()).find(Boolean) ?? title;
+      thread.title =
+        title
+          .split(/[\r\n\u2028\u2029]/)
+          .map((line) => line.trim())
+          .find(Boolean) ?? title;
     } else {
       thread.titleRegeneration = { requestId: commandId, startedAt: thread.updatedAt };
       this.later(this.completionDelayMs, () => {
         if (this.threads.get(thread.threadId) !== thread || thread.titleRegeneration?.requestId !== commandId) return;
+
         const firstMessage = thread.items.find((item) => item.type === "user_message")?.text.trim();
         thread.title = firstMessage ? firstMessage.slice(0, 40) : REGENERATED_TITLE_FALLBACK;
         thread.titleRegeneration = null;
@@ -1860,6 +2041,7 @@ export class FakeT3 {
       updatedAt: thread.updatedAt,
     };
     this.idempotent.set(commandId, result);
+
     return result;
   }
 
@@ -1873,6 +2055,7 @@ export class FakeT3 {
 
     const projectId = optString(args.projectId);
     if (projectId === undefined) throw new ToolFailure("target_required", `Pass projectId: ${NOT_IN_THREAD}`);
+
     // The project needs no default model of its own: T3 falls back to the default model in its
     // settings, which this fake always has. (Real T3 without one fails with `invalid_request`.)
     const project = this.requireProject(projectId);
@@ -1888,6 +2071,7 @@ export class FakeT3 {
     if (prompt === undefined || !isRecord(args.schedule)) {
       throw new ToolFailure("invalid_request", "Pass prompt and schedule to create a scheduled task.");
     }
+
     return this.taskView(
       this.insertTask(id, {
         title: optString(args.title) ?? prompt.slice(0, 80),
@@ -1912,12 +2096,14 @@ export class FakeT3 {
     if (isRecord(args.schedule)) this.applySchedule(task, args.schedule);
     if (typeof args.enabled === "boolean") task.enabled = args.enabled;
     if (scheduleChanged || enabledChanged) task.nextRunAt = nextRunAt(task);
+
     return this.taskView(task);
   }
 
   private listScheduledTasks(args: JsonObject): JsonObject {
     const projectId = optString(args.projectId);
     const scheduledTaskId = optString(args.scheduledTaskId);
+
     return {
       tasks: this.sortedTasks()
         .filter((task) => projectId === undefined || task.projectId === projectId)
@@ -1929,6 +2115,7 @@ export class FakeT3 {
   private deleteScheduledTask(args: JsonObject): JsonObject {
     const task = this.requireTask(String(args.scheduledTaskId));
     this.tasks.delete(task.scheduledTaskId);
+
     return { scheduledTaskId: task.scheduledTaskId, deleted: true };
   }
 
@@ -1941,13 +2128,20 @@ export class FakeT3 {
   private runScheduledTaskNow(args: JsonObject): JsonObject {
     const task = this.tasks.get(String(args.taskId));
     if (!task) throw new ToolFailure("invalid_request", "The scheduled task was not found.");
+
     const project = this.requireProject(task.projectId);
     const repository = existsSync(join(project.workspaceRoot, ".git"));
     let worktreePath: string | null = null;
     let branch: string | null = null;
     if (repository) {
       const short = randomBytes(4).toString("hex");
-      worktreePath = join(this.home, ".t3", "worktrees", basename(project.workspaceRoot), `t3-${short}-${randomBytes(8).toString("hex")}`);
+      worktreePath = join(
+        this.home,
+        ".t3",
+        "worktrees",
+        basename(project.workspaceRoot),
+        `t3-${short}-${randomBytes(8).toString("hex")}`,
+      );
       mkdirSync(worktreePath, { recursive: true });
       branch = `t3/${short}`;
     }
@@ -1969,6 +2163,7 @@ export class FakeT3 {
     this.beginRun(thread, run, "launch", messageId);
     task.lastRunStatus = "succeeded";
     task.runCount += 1;
+
     return {
       taskId: task.scheduledTaskId,
       threadId: thread.threadId,
@@ -1988,6 +2183,7 @@ export class FakeT3 {
         "Pass projectId, or allProjects: true for every project. This MCP client is not running inside a T3 thread.",
       );
     }
+
     const statuses = Array.isArray(args.statuses) ? new Set(args.statuses) : undefined;
     const titleContains = optString(args.titleContains)?.toLowerCase();
     const rows = [...this.threads.values()]
@@ -2001,6 +2197,7 @@ export class FakeT3 {
       .sort(byUpdatedDesc);
     const cursor = optInt(args.cursor) ?? 0;
     const limit = clamp(optInt(args.limit) ?? 50, 1, 100);
+
     return {
       projectId: projectId ?? null,
       currentThreadId: null,
@@ -2015,6 +2212,7 @@ export class FakeT3 {
     const limit = clamp(optInt(args.limit) ?? 50, 1, 50);
     const projectId = optString(args.projectId);
     if (!query) return { currentThreadId: null, matches: [] };
+
     const candidates = [...this.threads.values()]
       .filter((thread) => !thread.archived && thread.relationshipToParent !== "subagent")
       .filter((thread) => projectId === undefined || thread.projectId === projectId)
@@ -2032,6 +2230,7 @@ export class FakeT3 {
     const messageMatches: Array<JsonObject & { messageCreatedAt: string }> = [];
     for (const thread of candidates) {
       if (titled.has(thread.threadId)) continue;
+
       const item = [...thread.items]
         .reverse()
         .find(
@@ -2040,6 +2239,7 @@ export class FakeT3 {
             candidate.text.toLowerCase().includes(query),
         );
       if (!item) continue;
+
       const start = Math.max(0, item.text.toLowerCase().indexOf(query) - 80);
       messageMatches.push({
         threadId: thread.threadId,
@@ -2051,7 +2251,10 @@ export class FakeT3 {
         messageCreatedAt: item.updatedAt,
       });
     }
-    messageMatches.sort((a, b) => (a.messageCreatedAt < b.messageCreatedAt ? 1 : a.messageCreatedAt > b.messageCreatedAt ? -1 : 0));
+    messageMatches.sort((a, b) =>
+      a.messageCreatedAt < b.messageCreatedAt ? 1 : a.messageCreatedAt > b.messageCreatedAt ? -1 : 0,
+    );
+
     return { currentThreadId: null, matches: [...titleMatches, ...messageMatches].slice(0, limit) };
   }
 
@@ -2070,6 +2273,7 @@ export class FakeT3 {
     if (itemId !== undefined) {
       const item = thread.items.find((candidate) => candidate.itemId === itemId);
       if (!item) throw new ToolFailure("not_found", `Item ${itemId} was not found in thread ${thread.threadId}.`);
+
       page = [{ item, offset: optInt(args.textOffset) ?? 0 }];
       hasMore = visible.some((candidate) => candidate.position > item.position);
     } else {
@@ -2082,7 +2286,8 @@ export class FakeT3 {
           (afterPosition === undefined || item.position > afterPosition) &&
           (beforePosition === undefined || item.position < beforePosition),
       );
-      const selected = beforePosition !== undefined && afterPosition === undefined ? range.slice(-limit) : range.slice(0, limit);
+      const selected =
+        beforePosition !== undefined && afterPosition === undefined ? range.slice(-limit) : range.slice(0, limit);
       page = selected.map((item) => ({ item, offset: 0 }));
       // Whether items follow the page; an empty page before `beforePosition` still has that item on.
       const end = selected.at(-1)?.position ?? (beforePosition !== undefined ? beforePosition - 1 : undefined);
@@ -2090,7 +2295,9 @@ export class FakeT3 {
     }
     const first = page[0]?.item.position;
     const last = page.at(-1)?.item.position;
-    const positioned = args.afterPosition !== undefined || args.beforePosition !== undefined || args.itemId !== undefined;
+    const positioned =
+      args.afterPosition !== undefined || args.beforePosition !== undefined || args.itemId !== undefined;
+
     return {
       thread: this.threadDetail(thread, positioned),
       recentRuns: [...thread.runs]
@@ -2122,10 +2329,18 @@ export class FakeT3 {
     const run = runId !== undefined ? thread.runs.find((candidate) => candidate.runId === runId) : thread.runs.at(-1);
     if (runId !== undefined && !run) throw new ToolFailure("not_found", `Run ${runId} was not found.`);
     if (!run) return { threadId: thread.threadId, runId: null, status: "idle", timedOut: false };
+
     const timeoutMs = clamp(typeof args.timeoutMs === "number" ? args.timeoutMs : 30_000, 0, 600_000);
     const timedOut = await this.waitForRun(run, timeoutMs, context.signal);
+
     // `untilOutput` also waits for the output a run owes; the fake submits it as the run completes.
-    return { threadId: thread.threadId, runId: run.runId, status: run.status, timedOut, ...(run.output ? { output: run.output } : {}) };
+    return {
+      threadId: thread.threadId,
+      runId: run.runId,
+      status: run.status,
+      timedOut,
+      ...(run.output ? { output: run.output } : {}),
+    };
   }
 
   private threadLaunch(args: JsonObject, context: CallContext): JsonObject {
@@ -2137,6 +2352,7 @@ export class FakeT3 {
     if (!scratch && projectId === undefined) {
       throw new ToolFailure("target_required", `Pass projectId or scratch: ${NOT_IN_THREAD}`);
     }
+
     const clientRequestId = optString(args.clientRequestId);
     const key = clientRequestId !== undefined ? `${context.clientId}:launch:${clientRequestId}` : undefined;
     const previous = key !== undefined ? this.idempotent.get(key) : undefined;
@@ -2144,6 +2360,7 @@ export class FakeT3 {
 
     const project = this.projects.get(scratch ? this.scratchProjectId : (projectId ?? ""));
     if (!project) throw new ToolFailure("not_found", `Project ${projectId} was not found.`);
+
     const threadId =
       clientRequestId !== undefined
         ? `mcp:launch:${sha256Hex(`client:${context.clientId}:${clientRequestId}`)}`
@@ -2161,21 +2378,33 @@ export class FakeT3 {
       runtimeMode: optString(args.runtimeMode) ?? "full-access",
       interactionMode: optString(args.interactionMode) ?? "default",
       worktreePath: scratch
-        ? join(project.workspaceRoot, `${nowIso().slice(0, 10)}-${slug(message ?? String(args.title))}-${sha256Hex(threadId).slice(-8)}`)
+        ? join(
+            project.workspaceRoot,
+            `${nowIso().slice(0, 10)}-${slug(message ?? String(args.title))}-${sha256Hex(threadId).slice(-8)}`,
+          )
         : null,
       createdAt: nowIso(),
     });
     if (message) {
-      const run = this.newRun(thread, "preparing", message, threadId, isRecord(args.outputSchema) ? args.outputSchema : undefined);
+      const run = this.newRun(
+        thread,
+        "preparing",
+        message,
+        threadId,
+        isRecord(args.outputSchema) ? args.outputSchema : undefined,
+      );
       this.beginRun(thread, run, "launch");
     }
     if (key !== undefined) this.idempotent.set(key, { threadId });
+
     return this.launchResult(thread);
   }
 
   private launchResult(thread: ThreadRecord | undefined): JsonObject {
     if (!thread) throw new ToolFailure("not_found", "Thread was not found.");
+
     const run = thread.runs[0];
+
     return {
       threadId: thread.threadId,
       link: this.link(thread.threadId),
@@ -2190,10 +2419,12 @@ export class FakeT3 {
     const thread = this.requireThread(args.threadId);
     const message = String(args.message);
     const clientRequestId = optString(args.clientRequestId);
-    const key = clientRequestId !== undefined ? `${context.clientId}:send:${thread.threadId}:${clientRequestId}` : undefined;
+    const key =
+      clientRequestId !== undefined ? `${context.clientId}:send:${thread.threadId}:${clientRequestId}` : undefined;
     const previous = key !== undefined ? this.idempotent.get(key) : undefined;
     if (previous) {
       const run = thread.runs.find((candidate) => candidate.runId === previous.runId);
+
       return { ...previous, status: run?.status ?? previous.status };
     }
 
@@ -2212,6 +2443,7 @@ export class FakeT3 {
           `Thread ${thread.threadId} has no running turn that can be steered. Send with mode: "auto" or "queue" to start a new turn there.`,
         );
       }
+
       this.addUserItem(thread, active.runId, messageId, message);
       this.touch(thread);
       run = active;
@@ -2236,6 +2468,7 @@ export class FakeT3 {
       delivery,
     };
     if (key !== undefined) this.idempotent.set(key, result);
+
     return result;
   }
 
@@ -2248,11 +2481,12 @@ export class FakeT3 {
     if (previous) return previous;
 
     if (args.stop === true) {
-      for (const queuedRunId of [...thread.queue]) this.removeQueued(thread, queuedRunId);
+      for (const queuedRunId of thread.queue) this.removeQueued(thread, queuedRunId);
     }
     const runId = optString(args.runId);
     const run = runId !== undefined ? thread.runs.find((candidate) => candidate.runId === runId) : activeRun(thread);
     if (runId !== undefined && !run) throw new ToolFailure("not_found", `Run ${runId} was not found.`);
+
     let result: JsonObject;
     if (!run) {
       result = { threadId: thread.threadId, runId: null, status: "no_active_run" };
@@ -2271,6 +2505,7 @@ export class FakeT3 {
     }
     if (result.status === "interrupt_requested") this.touch(thread);
     if (key !== undefined) this.idempotent.set(key, result);
+
     return result;
   }
 
@@ -2281,8 +2516,10 @@ export class FakeT3 {
 
     const requestId = optString(args.requestId);
     if (requestId === undefined) throw new ToolFailure("invalid_request", "Pass requestId.");
+
     const found = questions.find(({ question }) => question.requestId === requestId);
     if (!found) throw new ToolFailure("not_found", `Pending request ${requestId} was not found.`);
+
     const { run, question } = found;
     if (args.action === "read") {
       return {
@@ -2301,6 +2538,7 @@ export class FakeT3 {
 
     const answers = args.answers;
     if (!isRecord(answers)) throw new ToolFailure("invalid_request", "Pass answers keyed by question id.");
+
     const answer = answers[question.id];
     const text =
       typeof answer === "string"
@@ -2308,12 +2546,15 @@ export class FakeT3 {
         : Array.isArray(answer) && answer.every((value) => typeof value === "string")
           ? answer.join(", ")
           : undefined;
-    if (text === undefined) throw new ToolFailure("invalid_request", `Missing an answer for question ${JSON.stringify(question.id)}.`);
+    if (text === undefined)
+      throw new ToolFailure("invalid_request", `Missing an answer for question ${JSON.stringify(question.id)}.`);
+
     run.questions = run.questions.filter((candidate) => candidate !== question);
     if (run.questions.length === 0 && (run.script.kind === "ask" || run.script.kind === "static")) {
       this.after(run, this.completionDelayMs, () => this.completeWithReply(thread, run, text));
     }
     this.touch(thread);
+
     return { sequence: this.nextSequence() };
   }
 
@@ -2332,6 +2573,7 @@ export class FakeT3 {
         if (until === undefined || Number.isNaN(Date.parse(until))) {
           throw new ToolFailure("invalid_request", "`snooze` needs an ISO-8601 `snoozedUntil`.");
         }
+
         thread.snoozedUntil = new Date(until).toISOString();
         break;
       }
@@ -2361,6 +2603,7 @@ export class FakeT3 {
         break;
     }
     this.touch(thread);
+
     return { sequence: this.nextSequence() };
   }
 
@@ -2377,6 +2620,7 @@ export class FakeT3 {
     if (args.action === "list") {
       const cursor = optInt(args.cursor) ?? 0;
       const limit = clamp(optInt(args.limit) ?? 50, 1, 100);
+
       return {
         items: queued.slice(cursor, cursor + limit).map((run) => view(run, 1000)),
         nextCursor: cursor + limit < queued.length ? cursor + limit : null,
@@ -2385,14 +2629,17 @@ export class FakeT3 {
 
     const queuedRunId = optString(args.queuedRunId);
     if (queuedRunId === undefined) throw new ToolFailure("invalid_request", "Pass queuedRunId.");
+
     const run = queued.find((candidate) => candidate.runId === queuedRunId);
     if (!run) throw new ToolFailure("not_found", `Run ${queuedRunId} is not queued.`);
+
     switch (args.action) {
       case "read":
         return view(run, 16_000);
       case "edit": {
         const text = optString(args.text);
         if (text === undefined) throw new ToolFailure("invalid_request", "Pass text.");
+
         run.message = text;
         run.script = scriptFor(text, this.sleepScaleMs);
         break;
@@ -2411,15 +2658,24 @@ export class FakeT3 {
       case "promote_to_steer": {
         const active = activeRun(thread);
         const target = optString(args.targetRunId);
-        if (!active || !STEERABLE_RUN_STATUSES.has(active.status) || (target !== undefined && target !== active.runId)) {
-          throw new ToolFailure("thread_not_sendable", `Thread ${thread.threadId} has no running turn that can be steered.`);
+        if (
+          !active ||
+          !STEERABLE_RUN_STATUSES.has(active.status) ||
+          (target !== undefined && target !== active.runId)
+        ) {
+          throw new ToolFailure(
+            "thread_not_sendable",
+            `Thread ${thread.threadId} has no running turn that can be steered.`,
+          );
         }
+
         this.removeQueued(thread, run.runId);
         this.addUserItem(thread, active.runId, run.messageId ?? randomUUID(), run.message ?? "");
         break;
       }
     }
     this.touch(thread);
+
     return { sequence: this.nextSequence() };
   }
 
@@ -2432,8 +2688,10 @@ export class FakeT3 {
   /** T3's pull-request tools answer in plain text, not with its failure JSON. */
   private pullRequestThread(threadId: unknown): ThreadRecord {
     if (typeof threadId !== "string") throw new TextFailure(`Pass threadId: ${NOT_IN_THREAD}`);
+
     const thread = this.threads.get(threadId);
     if (!thread) throw new TextFailure(`Thread ${threadId} was not found.${OTHER_ENVIRONMENT_HINT}`);
+
     return thread;
   }
 
@@ -2446,16 +2704,22 @@ export class FakeT3 {
     const url = optString(args.url);
     if (url !== undefined) {
       const target = parsePullRequestUrl(url);
-      if (!target) throw new TextFailure("This is not a recognised pull request URL. Pass repository and number instead.");
+      if (!target)
+        throw new TextFailure("This is not a recognised pull request URL. Pass repository and number instead.");
+
       return target;
     }
+
     const repository = optString(args.repository);
     const number = optInt(args.number);
-    if (repository === undefined || number === undefined) throw new TextFailure("Pass either url, or both repository and number.");
+    if (repository === undefined || number === undefined)
+      throw new TextFailure("Pass either url, or both repository and number.");
+
     const remote = thread ? this.projects.get(thread.projectId)?.remoteUrl : null;
     // T3 keys a link by its lower-cased host, as `parsePullRequestUrl` does for a URL.
     const host = (optString(args.host) ?? (remote ? "github.com" : undefined))?.toLowerCase();
     if (host === undefined) throw new TextFailure("This thread's project has no recognised remote. Pass host or url.");
+
     return { host, repository: repository.toLowerCase(), number, url: `https://${host}/${repository}/pull/${number}` };
   }
 
@@ -2502,6 +2766,7 @@ export class FakeT3 {
     const alreadyLinked = targets.filter(isLinked);
     const fresh = targets.filter((target) => !isLinked(target));
     for (const target of fresh) thread.pullRequests.push({ ...target, watching: false, linked: ++this.linkCounter });
+
     return {
       linked: numbersByRepository(fresh),
       alreadyLinked: numbersByRepository(alreadyLinked),
@@ -2523,6 +2788,7 @@ export class FakeT3 {
       .filter((link) => states === undefined || states.includes(this.factsOf(link).state ?? "open"))
       .filter((link) => cursor === undefined || link.linked > Number(cursor));
     const page = after.slice(0, PULL_REQUEST_PAGE_SIZE);
+
     return {
       pullRequests: page.map((link) => this.pullRequestEntry(link)),
       chains: page.map((link) => ({ kind: "derived", numbers: [link.number] })),
@@ -2535,6 +2801,7 @@ export class FakeT3 {
     const states = Array.isArray(args.states) ? args.states : [];
     const matching = this.sortedLinks(thread).flatMap((link) => {
       const state = this.factsOf(link).state;
+
       return state !== null && states.includes(state) ? [{ link, state }] : [];
     });
     const removed = new Set(matching.map(({ link }) => link));
@@ -2547,6 +2814,7 @@ export class FakeT3 {
       group.numbers.push(link.number);
       groups.set(key, group);
     }
+
     return { unlinked: [...groups.values()], unlinkedCount: matching.length, remaining: before - matching.length };
   }
 
@@ -2557,6 +2825,7 @@ export class FakeT3 {
     const remaining = thread.pullRequests.filter((link) => pullRequestKey(link) !== pullRequestKey(target));
     const wasLinked = remaining.length < thread.pullRequests.length;
     thread.pullRequests = remaining;
+
     return { host: target.host, repository: target.repository, number: target.number, wasLinked };
   }
 
@@ -2576,6 +2845,7 @@ export class FakeT3 {
         "This thread is a subagent, so it cannot watch pull requests. Its parent thread owns the pull request: finish your task and report back instead.",
       );
     }
+
     let link = thread.pullRequests.find((entry) => pullRequestKey(entry) === pullRequestKey(target));
     const wasWatching = link?.watching === true;
     if (watching) {
@@ -2592,6 +2862,7 @@ export class FakeT3 {
           next: `This PR is already ${state}, so there is nothing to watch. Report that and end your turn.`,
         };
       }
+
       if (!link) {
         link = { ...target, watching: false, linked: ++this.linkCounter };
         thread.pullRequests.push(link);
@@ -2599,6 +2870,7 @@ export class FakeT3 {
     }
     if (link) link.watching = watching;
     const checksState = watching && !wasWatching ? this.pullRequestChecks.get(pullRequestKey(target)) : undefined;
+
     return {
       host: target.host,
       repository: target.repository,
@@ -2623,11 +2895,13 @@ export class FakeT3 {
         interactionMode: thread.interactionMode,
       };
     }
+
     const selection = args.modelSelection as JsonObject;
     const instanceId = selection.instanceId ?? selection.provider ?? thread.providerInstanceId;
     if (!CAPABILITY_PROVIDERS.some((provider) => provider.providerInstanceId === instanceId)) {
       throw new ToolFailure("orchestration_error", "The operation could not be completed.");
     }
+
     thread.modelSelection = {
       instanceId,
       model: String(selection.model),
@@ -2636,6 +2910,7 @@ export class FakeT3 {
     thread.providerInstanceId = String(instanceId);
     thread.model = String(selection.model);
     this.touch(thread);
+
     return { sequence: this.nextSequence() };
   }
 
@@ -2644,10 +2919,13 @@ export class FakeT3 {
     if (args.action === "status") {
       return {
         transfers: this.contextTransfers
-          .filter((transfer) => transfer.sourceThreadId === source.threadId || transfer.targetThreadId === source.threadId)
+          .filter(
+            (transfer) => transfer.sourceThreadId === source.threadId || transfer.targetThreadId === source.threadId,
+          )
           .map((transfer) => ({ ...transfer })),
       };
     }
+
     const record = (type: "fork" | "merge_back", targetThreadId: string): void => {
       const part = (id: string): string => encodeURIComponent(id);
       this.contextTransfers.push({
@@ -2660,20 +2938,32 @@ export class FakeT3 {
     if (args.action === "merge_back") {
       const targetThreadId = optString(args.targetThreadId);
       if (targetThreadId === undefined) throw new ToolFailure("invalid_request", "This action needs `targetThreadId`.");
+
       const target = this.threads.get(targetThreadId);
       if (!target) throw new ToolFailure("thread_not_found", `The thread was not found.${OTHER_ENVIRONMENT_HINT}`);
       if (!source.runs.some((run) => TERMINAL_RUN_STATUSES.has(run.status))) {
-        throw new ToolFailure("orchestration_error", "No stable source run was found for merge-back source latest_stable.");
+        throw new ToolFailure(
+          "orchestration_error",
+          "No stable source run was found for merge-back source latest_stable.",
+        );
       }
-      if (target.projectId !== source.projectId) throw new ToolFailure("orchestration_error", "The operation could not be completed.");
+      if (target.projectId !== source.projectId)
+        throw new ToolFailure("orchestration_error", "The operation could not be completed.");
+
       record("merge_back", target.threadId);
       this.touch(target);
+
       return { sequence: this.nextSequence(), targetThreadId: target.threadId };
     }
+
     const sourcePoint = isRecord(args.sourcePoint) ? args.sourcePoint.type : undefined;
-    if ((sourcePoint === undefined || sourcePoint === "latest_stable") && !source.runs.some((run) => run.status === "completed")) {
+    if (
+      (sourcePoint === undefined || sourcePoint === "latest_stable") &&
+      !source.runs.some((run) => run.status === "completed")
+    ) {
       throw new ToolFailure("orchestration_error", "No stable source run was found for fork source latest_stable.");
     }
+
     // A fork copies the source's history and setup; it is idle until it gets a message.
     const fork = this.createThread({
       threadId: `mcp:${randomUUID()}:fork`,
@@ -2692,6 +2982,7 @@ export class FakeT3 {
     fork.relationshipToParent = "fork";
     fork.items = source.items.map((item) => ({ ...item, runId: null }));
     record("fork", fork.threadId);
+
     return { sequence: this.nextSequence(), targetThreadId: fork.threadId };
   }
 
@@ -2704,6 +2995,7 @@ export class FakeT3 {
     if (!existsSync(join(project.workspaceRoot, ".git"))) {
       return { refs: [], isRepo: false, hasPrimaryRemote: false, nextCursor: null, totalCount: 0 };
     }
+
     const names = [...new Set(["main", ...project.branches, ...(thread.branch ? [thread.branch] : [])])];
     const query = optString(args.query)?.toLowerCase();
     const refs = names
@@ -2711,6 +3003,7 @@ export class FakeT3 {
       .map((name) => {
         const own = name === thread.branch;
         const current = own || (thread.branch === null && name === "main");
+
         return {
           name,
           isRemote: false,
@@ -2721,6 +3014,7 @@ export class FakeT3 {
       });
     const cursor = optInt(args.cursor) ?? 0;
     const limit = clamp(optInt(args.limit) ?? 100, 1, 200);
+
     return {
       isAtRepositoryRoot: true,
       refs: refs.slice(cursor, cursor + limit),
@@ -2734,11 +3028,13 @@ export class FakeT3 {
   private projectRead(args: JsonObject): JsonObject {
     const project = this.projects.get(String(args.projectId));
     if (!project) throw new ToolFailure("invalid_request", "The project was not found.");
+
     return this.projectRow(project);
   }
 
   private newProject(id: string, title: string, workspaceRoot: string): ProjectRecord {
     const at = nowIso();
+
     return {
       id,
       title,
@@ -2765,6 +3061,7 @@ export class FakeT3 {
   /** `listed`: the row of a project listing, which carries the resolved repository identity. */
   private projectRow(project: ProjectRecord, deletedAt: string | null = null, listed = false): JsonObject {
     const identified = project.remoteUrl !== null && (listed || project.identityResolved);
+
     return {
       id: project.id,
       title: project.title,
@@ -2772,7 +3069,9 @@ export class FakeT3 {
       repositoryIdentity: identified
         ? {
             ...repositoryIdentity(project.remoteUrl!, project.workspaceRoot, project.originUrl),
-            ...(project.unparsedRemote ? { canonicalKey: project.remoteUrl!.toLowerCase().replace(/\.git$/, ""), provider: "unknown" } : {}),
+            ...(project.unparsedRemote
+              ? { canonicalKey: project.remoteUrl!.toLowerCase().replace(/\.git$/, ""), provider: "unknown" }
+              : {}),
           }
         : null,
       faviconPath: project.faviconPath,
@@ -2793,12 +3092,20 @@ export class FakeT3 {
   private requireProject(projectId: unknown): ProjectRecord {
     const project = this.projects.get(String(projectId));
     if (!project) throw new ToolFailure("invalid_request", `Project ${String(projectId)} was not found.`);
+
     return project;
   }
 
   private insertTask(
     scheduledTaskId: string,
-    input: { title: string; prompt: string; projectId: string; schedule: JsonObject; enabled: boolean; freshSession: boolean },
+    input: {
+      title: string;
+      prompt: string;
+      projectId: string;
+      schedule: JsonObject;
+      enabled: boolean;
+      freshSession: boolean;
+    },
   ): ScheduledTaskRecord {
     const task: ScheduledTaskRecord = {
       scheduledTaskId,
@@ -2818,6 +3125,7 @@ export class FakeT3 {
     this.applySchedule(task, input.schedule);
     task.nextRunAt = nextRunAt(task);
     this.tasks.set(scheduledTaskId, task);
+
     return task;
   }
 
@@ -2862,6 +3170,7 @@ export class FakeT3 {
   private requireTask(scheduledTaskId: string): ScheduledTaskRecord {
     const task = this.tasks.get(scheduledTaskId);
     if (!task) throw new ToolFailure("task_not_found", `Scheduled task ${scheduledTaskId} was not found.`);
+
     return task;
   }
 
@@ -2914,6 +3223,7 @@ export class FakeT3 {
       nextOrdinal: 1,
     };
     this.threads.set(thread.threadId, thread);
+
     return thread;
   }
 
@@ -2945,6 +3255,7 @@ export class FakeT3 {
       ...(outputSchema ? { outputSchema } : {}),
     };
     thread.runs.push(run);
+
     return run;
   }
 
@@ -2957,7 +3268,13 @@ export class FakeT3 {
     thread.settledAt = null;
     if (run.message !== null) {
       const messageId = run.messageId ?? randomUUID();
-      this.addUserItem(thread, run.runId, messageId, run.message, userItemKey ?? (phase === "launch" ? thread.threadId : undefined));
+      this.addUserItem(
+        thread,
+        run.runId,
+        messageId,
+        run.message,
+        userItemKey ?? (phase === "launch" ? thread.threadId : undefined),
+      );
     }
     this.touch(thread);
     this.notify();
@@ -3026,6 +3343,7 @@ export class FakeT3 {
   /** A run asked for an `outputSchema` submits `{ answer: <reply> }` before it completes. */
   private completeWithReply(thread: ThreadRecord, run: RunRecord, text: string): void {
     if (!isActive(run)) return;
+
     if (run.outputSchema) run.output = { answer: text };
     this.addAssistantItem(thread, run.runId, text);
     this.finishRun(thread, run, "completed");
@@ -3033,6 +3351,7 @@ export class FakeT3 {
 
   private finishRun(thread: ThreadRecord, run: RunRecord, status: RunStatus, dispatch = true): void {
     if (TERMINAL_RUN_STATUSES.has(run.status)) return;
+
     this.clearTimers(run);
     run.status = status;
     run.completedAt = nowIso();
@@ -3049,9 +3368,11 @@ export class FakeT3 {
 
   private dispatchQueue(thread: ThreadRecord): void {
     if (activeRun(thread)) return;
+
     const runId = thread.queue.shift();
     const run = runId === undefined ? undefined : thread.runs.find((candidate) => candidate.runId === runId);
     if (!run) return;
+
     run.status = "starting";
     this.beginRun(thread, run, "send");
   }
@@ -3068,16 +3389,19 @@ export class FakeT3 {
   private ensureActiveRun(thread: ThreadRecord): RunRecord {
     const existing = activeRun(thread);
     if (existing) return existing;
+
     const run = this.newRun(thread, "running", null, null);
     run.startedAt = run.requestedAt;
     thread.settled = false;
     thread.settledAt = null;
     this.notify();
+
     return run;
   }
 
   private makeQuestion(run: RunRecord, question: string, options: string[]): QuestionRecord {
     const turn = `provider-turn:provider:${run.providerInstanceId}:native-turn:${encodeURIComponent(`turn:run-attempt:${run.runId}:attempt:1`)}`;
+
     return {
       requestId: `runtime-request:provider:${run.providerInstanceId}:provider-turn:${encodeURIComponent(turn)}:native-request:toolu_${randomBytes(12).toString("hex")}:${randomUUID()}`,
       id: question,
@@ -3094,6 +3418,7 @@ export class FakeT3 {
   ): ItemRecord {
     const record: ItemRecord = { ...item, position: thread.items.length, updatedAt };
     thread.items.push(record);
+
     return record;
   }
 
@@ -3155,6 +3480,7 @@ export class FakeT3 {
     const boundary = start + maxChars;
     const end = splitsPair(boundary) ? (boundary - 1 > start ? boundary - 1 : boundary + 1) : boundary;
     const truncated = end < item.text.length;
+
     return {
       position: item.position,
       visibility: "local",
@@ -3266,6 +3592,7 @@ export class FakeT3 {
   private requireThread(threadId: unknown, gone = false): ThreadRecord {
     const thread = this.threads.get(String(threadId));
     if (thread) return thread;
+
     const what = gone || this.deletedThreads.has(String(threadId)) ? "is no longer available" : "was not found";
     throw new ToolFailure("thread_not_found", `Thread ${String(threadId)} ${what}.${OTHER_ENVIRONMENT_HINT}`);
   }
@@ -3273,14 +3600,17 @@ export class FakeT3 {
   /** Tools whose `threadId` is optional inside T3 refuse outside callers without it. */
   private requireTargetThread(threadId: unknown): ThreadRecord {
     if (typeof threadId !== "string") throw new ToolFailure("target_required", `Pass threadId: ${NOT_IN_THREAD}`);
+
     const thread = this.threads.get(threadId);
     if (!thread) throw new ToolFailure("thread_not_found", `The thread was not found.${OTHER_ENVIRONMENT_HINT}`);
+
     return thread;
   }
 
   private controlThread(threadId: string): ThreadRecord {
     const thread = this.threads.get(threadId);
     if (!thread) throw new Error(`FakeT3: unknown thread ${threadId}`);
+
     return thread;
   }
 
@@ -3291,6 +3621,7 @@ export class FakeT3 {
 
   private nextSequence(): number {
     this.sequence += 1;
+
     return this.sequence;
   }
 
@@ -3319,12 +3650,14 @@ export class FakeT3 {
   }
 
   private notify(): void {
+    // oxlint-disable-next-line unicorn/no-useless-spread -- a waiter added during notify must wait for the next one
     for (const waiter of [...this.waiters]) waiter();
   }
 
   /** Resolves `true` on timeout (or stop/abort), `false` once the run is terminal. */
   private waitForRun(run: RunRecord, timeoutMs: number, signal: AbortSignal): Promise<boolean> {
     if (TERMINAL_RUN_STATUSES.has(run.status)) return Promise.resolve(false);
+
     return new Promise((resolve) => {
       const finish = (timedOut: boolean) => {
         clearTimeout(timer);

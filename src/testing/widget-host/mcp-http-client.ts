@@ -13,9 +13,7 @@ export interface JsonRpcError {
   data?: unknown;
 }
 
-export type RpcOutcome =
-  | { result: Record<string, unknown> }
-  | { error: JsonRpcError };
+export type RpcOutcome = { result: Record<string, unknown> } | { error: JsonRpcError };
 
 interface JsonRpcResponse {
   jsonrpc: "2.0";
@@ -25,7 +23,10 @@ interface JsonRpcResponse {
 }
 
 export class McpHttpError extends Error {
-  constructor(message: string, readonly status?: number) {
+  constructor(
+    message: string,
+    readonly status?: number,
+  ) {
     super(message);
     this.name = "McpHttpError";
   }
@@ -66,6 +67,7 @@ export class McpHttpClient {
       return await this.send(method, params);
     } catch (error) {
       if (!(error instanceof McpHttpError) || error.status !== 404) throw error;
+
       // The server evicted the session (idle TTL or restart): start a new one and retry once.
       // A concurrent request that lost the same session may already have replaced it.
       if (this.sessionId === sessionId) {
@@ -73,6 +75,7 @@ export class McpHttpClient {
         this.initializing = undefined;
       }
       await this.ensureInitialized();
+
       return this.send(method, params);
     }
   }
@@ -83,6 +86,7 @@ export class McpHttpClient {
     this.sessionId = undefined;
     this.initializing = undefined;
     if (!sessionId) return;
+
     try {
       const response = await fetch(this.endpoint, { method: "DELETE", headers: this.headers(sessionId) });
       await response.body?.cancel();
@@ -98,6 +102,7 @@ export class McpHttpClient {
       this.initializing = undefined;
       throw error;
     });
+
     return this.initializing;
   }
 
@@ -116,6 +121,7 @@ export class McpHttpClient {
     const sessionId = response.headers.get("mcp-session-id");
     const message = await readResponseMessage(response, id);
     if (message.error) throw new McpHttpError(`initialize failed: ${message.error.message}`);
+
     const version = message.result?.protocolVersion;
     this.protocolVersion = typeof version === "string" ? version : HARNESS_PROTOCOL_VERSION;
     this.sessionId = sessionId ?? undefined;
@@ -132,6 +138,7 @@ export class McpHttpClient {
     const response = await this.post({ jsonrpc: "2.0", id, method, params });
     const message = await readResponseMessage(response, id);
     if (message.error) return { error: message.error };
+
     return { result: message.result ?? {} };
   }
 
@@ -153,6 +160,7 @@ export class McpHttpClient {
       const text = await response.text().catch(() => "");
       throw new McpHttpError(`MCP HTTP ${response.status}: ${text.slice(0, 300)}`, response.status);
     }
+
     return response;
   }
 
@@ -160,6 +168,7 @@ export class McpHttpClient {
     const headers: Record<string, string> = { Authorization: `Bearer ${this.bearerToken}` };
     if (sessionId) headers["Mcp-Session-Id"] = sessionId;
     if (this.protocolVersion) headers["Mcp-Protocol-Version"] = this.protocolVersion;
+
     return headers;
   }
 }
@@ -169,18 +178,22 @@ async function readResponseMessage(response: Response, id: number): Promise<Json
   if (contentType.includes("text/event-stream")) {
     const message = await readEventStream(response, id);
     if (!message) throw new McpHttpError(`event stream ended without a response to request ${id}`);
+
     return message;
   }
+
   const parsed = (await response.json()) as JsonRpcResponse | JsonRpcResponse[];
   const messages = Array.isArray(parsed) ? parsed : [parsed];
   const message = messages.find((candidate) => candidate.id === id);
   if (!message) throw new McpHttpError(`response did not include request ${id}`);
+
   return message;
 }
 
 /** Reads SSE events until the JSON-RPC response for `id` arrives; other messages are ignored. */
 async function readEventStream(response: Response, id: number): Promise<JsonRpcResponse | undefined> {
   if (!response.body) return undefined;
+
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   try {

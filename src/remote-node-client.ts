@@ -48,7 +48,10 @@ class RemoteNodeStaleHelloError extends TargetUnavailableError {
 }
 
 class RemoteNodeExecutionError extends Error {
-  constructor(readonly code: string, message: string) {
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
     super(message);
     this.name = "RemoteNodeExecutionError";
   }
@@ -61,25 +64,32 @@ export class RemoteNodeClient implements ExecutionTarget {
 
   constructor(private readonly config: RemoteNodeClientConfig) {
     const url = new URL(config.url);
-    if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("Remote node URL must use HTTPS or HTTP");
+    if (url.protocol !== "https:" && url.protocol !== "http:")
+      throw new Error("Remote node URL must use HTTPS or HTTP");
     if (url.protocol === "http:" && !isTailnetUrl(url)) {
-      throw new Error("Remote node HTTP is only allowed for Tailnet targets (100.64.0.0/10, fd7a:115c:a1e0::/48, or *.ts.net)");
+      throw new Error(
+        "Remote node HTTP is only allowed for Tailnet targets (100.64.0.0/10, fd7a:115c:a1e0::/48, or *.ts.net)",
+      );
     }
+
     this.helloCacheTtlMs = config.helloCacheTtlMs ?? 30_000;
   }
 
   async hello(signal: AbortSignal): Promise<NodeHello> {
     let hello: NodeHello;
     try {
-      hello = await this.withTimeout(signal, (boundedSignal) => this.retryTransient(
-        async () => {
-          const response = await this.request("/internal/v1/hello", { method: "GET" }, boundedSignal);
-          if (!response.ok) throw new TargetUnavailableError(`Remote node hello failed (${response.status})`);
-          return readBoundedJson<NodeHello>(response, this.maxBodyBytes());
-        },
-        boundedSignal,
-        HELLO_RETRY_ATTEMPTS,
-      ));
+      hello = await this.withTimeout(signal, (boundedSignal) =>
+        this.retryTransient(
+          async () => {
+            const response = await this.request("/internal/v1/hello", { method: "GET" }, boundedSignal);
+            if (!response.ok) throw new TargetUnavailableError(`Remote node hello failed (${response.status})`);
+
+            return readBoundedJson<NodeHello>(response, this.maxBodyBytes());
+          },
+          boundedSignal,
+          HELLO_RETRY_ATTEMPTS,
+        ),
+      );
     } catch (error) {
       throw normalizeTargetError(error, signal, "Remote node hello failed");
     }
@@ -90,6 +100,7 @@ export class RemoteNodeClient implements ExecutionTarget {
     ) {
       throw new TargetUnavailableError("Remote node identity is incompatible");
     }
+
     return hello;
   }
 
@@ -97,17 +108,24 @@ export class RemoteNodeClient implements ExecutionTarget {
     const now = Date.now();
     if (this.helloCache && now < this.helloCache.expiresAt) return this.helloCache.hello;
     if (signal.aborted) throw signal.reason ?? new Error("Remote node call cancelled");
+
     if (!this.helloInflight) {
       // The shared hello belongs to the client, not to whichever caller started
       // it: one caller's cancellation must not fail concurrent waiters. hello()
       // still bounds the request with its own timeout.
-      const inflight = this.hello(new AbortController().signal).then((h) => {
-        this.helloCache = { hello: h, expiresAt: Date.now() + this.helloCacheTtlMs };
-        return h;
-      }).finally(() => { this.helloInflight = null; });
+      const inflight = this.hello(new AbortController().signal)
+        .then((h) => {
+          this.helloCache = { hello: h, expiresAt: Date.now() + this.helloCacheTtlMs };
+
+          return h;
+        })
+        .finally(() => {
+          this.helloInflight = null;
+        });
       inflight.catch(() => undefined); // the shared promise must never become an unhandled rejection; callers observe errors via raceAbort
       this.helloInflight = inflight;
     }
+
     return raceAbort(this.helloInflight, signal);
   }
 
@@ -124,9 +142,8 @@ export class RemoteNodeClient implements ExecutionTarget {
       // gateway-side operation ID unique to this execute() invocation and keep it
       // stable only across automatic transport reattachments for that call.
       const remoteRequestId = randomUUID();
-      const nodeInstanceId = typeof hello.nodeInstanceId === "string" && hello.nodeInstanceId.length > 0
-        ? hello.nodeInstanceId
-        : undefined;
+      const nodeInstanceId =
+        typeof hello.nodeInstanceId === "string" && hello.nodeInstanceId.length > 0 ? hello.nodeInstanceId : undefined;
       const resumable = hello.resumableCalls === true && nodeInstanceId !== undefined;
       const body = JSON.stringify({
         protocolMajor: PROTOCOL_MAJOR,
@@ -153,6 +170,7 @@ export class RemoteNodeClient implements ExecutionTarget {
         }
 
         if (!nodeInstanceId) throw new Error("Missing nodeInstanceId for resumable call");
+
         return await this.executeResumable(body, tool, args, remoteRequestId, nodeInstanceId, options);
       } catch (error) {
         if (bustAttempt === 0 && isHelloStaleError(error)) {
@@ -162,6 +180,7 @@ export class RemoteNodeClient implements ExecutionTarget {
           bustAttempt++;
           continue;
         }
+
         throw error;
       }
     }
@@ -207,6 +226,7 @@ export class RemoteNodeClient implements ExecutionTarget {
         if (!(error instanceof RemoteNodeTransportError)) {
           throw normalizeTargetError(error, options.signal, "Remote node call failed");
         }
+
         retry += 1;
         try {
           await waitForRetry(retry, attemptSignal);
@@ -219,6 +239,7 @@ export class RemoteNodeClient implements ExecutionTarget {
             await this.bestEffortCancel(remoteRequestId, nodeInstanceId);
             throw new TargetUnavailableError("Remote node call exceeded its execution deadline", { cause: waitError });
           }
+
           throw waitError;
         }
       }
@@ -226,23 +247,37 @@ export class RemoteNodeClient implements ExecutionTarget {
   }
 
   private async callOnce(body: string, signal: AbortSignal): Promise<ExecutorResult> {
-    const response = await this.request("/internal/v1/call", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body,
-    }, signal);
+    const response = await this.request(
+      "/internal/v1/call",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      },
+      signal,
+    );
     const envelope = await readBoundedJson<NodeCallEnvelope>(response, this.maxBodyBytes());
     if (!response.ok || !envelope.ok) {
       const code = !envelope.ok && envelope.error?.code ? envelope.error.code : "target_error";
-      if (code === "protocol_mismatch" || code === "identity_mismatch" || code === "unauthorized" || code === "target_error") {
+      if (
+        code === "protocol_mismatch" ||
+        code === "identity_mismatch" ||
+        code === "unauthorized" ||
+        code === "target_error"
+      ) {
         throw new TargetUnavailableError(`Remote node call failed (${code})`);
       }
-      const message = !envelope.ok && envelope.error?.message ? envelope.error.message.slice(0, 1024) : `Remote node call failed (${code})`;
+
+      const message =
+        !envelope.ok && envelope.error?.message
+          ? envelope.error.message.slice(0, 1024)
+          : `Remote node call failed (${code})`;
       throw new RemoteNodeExecutionError(code, message);
     }
     if (envelope.machineId !== this.config.machineId) {
       throw new TargetUnavailableError("Remote node call identity is incompatible");
     }
+
     return envelope.result;
   }
 
@@ -255,11 +290,15 @@ export class RemoteNodeClient implements ExecutionTarget {
       nodeInstanceId,
     });
     try {
-      const response = await this.request("/internal/v1/cancel", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body,
-      }, AbortSignal.timeout(CANCEL_TIMEOUT_MS));
+      const response = await this.request(
+        "/internal/v1/cancel",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+        },
+        AbortSignal.timeout(CANCEL_TIMEOUT_MS),
+      );
       await response.body?.cancel();
     } catch {
       // The remote executor still enforces its own tool timeout. Cancellation
@@ -287,19 +326,17 @@ export class RemoteNodeClient implements ExecutionTarget {
         await response.body?.cancel();
         throw new RemoteNodeTransportError(`Remote node transport failed (${response.status})`);
       }
+
       return response;
     } catch (error) {
       if (signal.aborted) throw signal.reason ?? new Error("Remote node call cancelled");
       if (error instanceof TargetUnavailableError) throw error;
+
       throw new RemoteNodeTransportError("Remote node transport failed", { cause: error });
     }
   }
 
-  private async retryTransient<T>(
-    operation: () => Promise<T>,
-    signal: AbortSignal,
-    maxAttempts: number,
-  ): Promise<T> {
+  private async retryTransient<T>(operation: () => Promise<T>, signal: AbortSignal, maxAttempts: number): Promise<T> {
     let attempt = 0;
     while (true) {
       try {
@@ -307,6 +344,7 @@ export class RemoteNodeClient implements ExecutionTarget {
       } catch (error) {
         attempt += 1;
         if (!(error instanceof RemoteNodeTransportError) || attempt >= maxAttempts) throw error;
+
         await waitForRetry(attempt, signal);
       }
     }
@@ -318,6 +356,7 @@ export class RemoteNodeClient implements ExecutionTarget {
     timeoutMs = this.config.timeoutMs ?? DEFAULT_TIMEOUT_MS,
   ): Promise<T> {
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
+
     return operation(AbortSignal.any([signal, timeoutSignal]));
   }
 
@@ -329,24 +368,34 @@ export class RemoteNodeClient implements ExecutionTarget {
 export function remoteToolTimeoutMs(tool: ToolName, args: Record<string, unknown>, overrideMs?: number): number {
   if (overrideMs !== undefined) return overrideMs;
   if (tool !== "run_shell") return DEFAULT_TIMEOUT_MS;
+
   const requestedSeconds = typeof args.timeout === "number" && Number.isFinite(args.timeout) ? args.timeout : 30;
+
   return Math.min(Math.max(requestedSeconds, 1), 300) * 1000 + 10_000;
 }
 
 function normalizeTargetError(error: unknown, callerSignal: AbortSignal, message: string): unknown {
   if (callerSignal.aborted) return callerSignal.reason ?? new Error("Remote node call cancelled");
   if (error instanceof TargetUnavailableError) return error;
+
   return new TargetUnavailableError(message, { cause: error });
 }
 
 function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(signal.reason ?? new Error("Remote node call cancelled"));
+
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(signal.reason ?? new Error("Remote node call cancelled"));
     signal.addEventListener("abort", onAbort, { once: true });
     promise.then(
-      (value) => { signal.removeEventListener("abort", onAbort); resolve(value); },
-      (error) => { signal.removeEventListener("abort", onAbort); reject(error); },
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
     );
   });
 }
@@ -359,6 +408,7 @@ function isHelloStaleError(error: unknown): boolean {
   if (error instanceof RemoteNodeExecutionError) {
     return error.code === "protocol_mismatch" || error.code === "identity_mismatch";
   }
+
   return false;
 }
 
@@ -367,8 +417,9 @@ function isTransientTransportStatus(status: number): boolean {
 }
 
 async function waitForRetry(attempt: number, signal: AbortSignal): Promise<void> {
-  const delayMs = Math.min(2_000, 100 * (2 ** Math.min(attempt - 1, 5)));
+  const delayMs = Math.min(2_000, 100 * 2 ** Math.min(attempt - 1, 5));
   if (signal.aborted) throw signal.reason ?? new Error("Remote node call cancelled");
+
   await new Promise<void>((resolve, reject) => {
     const timer = setTimeout(() => {
       signal.removeEventListener("abort", onAbort);
@@ -388,6 +439,7 @@ async function readBoundedJson<T>(response: Response, maxBytes: number): Promise
     await response.body?.cancel();
     throw new Error("Remote node response is too large");
   }
+
   const chunks: Uint8Array[] = [];
   let size = 0;
   if (response.body) {
@@ -395,11 +447,13 @@ async function readBoundedJson<T>(response: Response, maxBytes: number): Promise
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
+
       size += value.byteLength;
       if (size > maxBytes) {
         await reader.cancel();
         throw new Error("Remote node response is too large");
       }
+
       chunks.push(value);
     }
   }

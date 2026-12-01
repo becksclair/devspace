@@ -94,6 +94,7 @@ async function startServer(config: ServerConfig): Promise<RunningTestServer> {
     httpServer.once("error", reject);
   });
   const address = httpServer.address() as AddressInfo;
+
   return {
     endpoint: `http://${config.host}:${address.port}/mcp`,
     close: () =>
@@ -129,16 +130,16 @@ async function initializeSession(endpoint: string): Promise<string> {
     },
   });
   assert.equal(response.status, 200);
+
   const sessionId = response.headers.get("mcp-session-id");
   assert.ok(sessionId);
+
   await response.text();
-  const initialized = await postMcp(
-    endpoint,
-    { jsonrpc: "2.0", method: "notifications/initialized" },
-    sessionId,
-  );
+  const initialized = await postMcp(endpoint, { jsonrpc: "2.0", method: "notifications/initialized" }, sessionId);
   assert.ok(initialized.status === 200 || initialized.status === 202);
+
   await initialized.text();
+
   return sessionId;
 }
 
@@ -153,12 +154,14 @@ try {
   const sessionId = await initializeSession(idleServer.endpoint);
   const warm = await ping(idleServer.endpoint, sessionId, 2);
   assert.ok(warm.status === 200 || warm.status === 202);
+
   await warm.text();
 
   await sleep(3500);
 
   const stale = await ping(idleServer.endpoint, sessionId, 3);
   assert.equal(stale.status, 404);
+
   const payload = (await stale.json()) as { error?: { message?: string } };
   assert.equal(payload.error?.message, "Unknown MCP session");
 } finally {
@@ -173,10 +176,12 @@ try {
     await sleep(900);
     const keepAlive = await ping(activeServer.endpoint, sessionId, 10 + tick);
     assert.ok(keepAlive.status === 200 || keepAlive.status === 202);
+
     await keepAlive.text();
   }
   const final = await ping(activeServer.endpoint, sessionId, 20);
   assert.ok(final.status === 200 || final.status === 202);
+
   await final.text();
 } finally {
   await activeServer.close();

@@ -12,16 +12,32 @@ export interface SkyToolDef {
   description?: string;
   inputSchema: z.ZodTypeAny;
   outputSchema?: z.ZodTypeAny;
-  annotations?: { readOnlyHint?: boolean; destructiveHint?: boolean; idempotentHint?: boolean; openWorldHint?: boolean; title?: string };
+  annotations?: {
+    readOnlyHint?: boolean;
+    destructiveHint?: boolean;
+    idempotentHint?: boolean;
+    openWorldHint?: boolean;
+    title?: string;
+  };
 }
 
 export interface SkyBridge {
   tools: SkyToolDef[];
-  rawTools: Array<{ name: string; description?: string; inputSchema?: unknown; outputSchema?: unknown; annotations?: unknown }>;
+  rawTools: Array<{
+    name: string;
+    description?: string;
+    inputSchema?: unknown;
+    outputSchema?: unknown;
+    annotations?: unknown;
+  }>;
   healthy: boolean;
   error?: string;
   close(): Promise<void>;
-  callTool(name: string, args: unknown, signal?: AbortSignal): Promise<{ content: unknown[]; structuredContent?: unknown; isError?: boolean }>;
+  callTool(
+    name: string,
+    args: unknown,
+    signal?: AbortSignal,
+  ): Promise<{ content: unknown[]; structuredContent?: unknown; isError?: boolean }>;
 }
 
 export async function createSkyBridge(config: SkyCuaConfig, secretNames: string[]): Promise<SkyBridge> {
@@ -44,7 +60,10 @@ export async function createSkyBridge(config: SkyCuaConfig, secretNames: string[
   // Ensure a sane default so initialize is <1s even when the parent has no XDG_RUNTIME_DIR.
   if (!env.XDG_RUNTIME_DIR) {
     try {
-      const uid = typeof (process as unknown as { getuid?: () => number }).getuid === "function" ? (process as unknown as { getuid: () => number }).getuid() : 1000;
+      const uid =
+        typeof (process as unknown as { getuid?: () => number }).getuid === "function"
+          ? (process as unknown as { getuid: () => number }).getuid()
+          : 1000;
       env.XDG_RUNTIME_DIR = `/run/user/${uid}`;
     } catch {
       env.XDG_RUNTIME_DIR = "/run/user/1000";
@@ -71,20 +90,32 @@ export async function createSkyBridge(config: SkyCuaConfig, secretNames: string[
       rawTools: [],
       healthy: false,
       error: `failed to connect to sky-cua mcp: ${e instanceof Error ? e.message : String(e)}`,
-      async close() { try { await client.close(); } catch {} },
+      async close() {
+        try {
+          await client.close();
+        } catch {}
+      },
       async callTool() {
         const msg = e instanceof Error ? e.message : String(e);
+
         return { content: [{ type: "text", text: `sky-cua mcp connect failed: ${msg}` }], isError: true };
       },
     };
   }
 
-  let rawTools: Array<{ name: string; description?: string; inputSchema?: unknown; outputSchema?: unknown; annotations?: unknown }> = [];
+  let rawTools: Array<{
+    name: string;
+    description?: string;
+    inputSchema?: unknown;
+    outputSchema?: unknown;
+    annotations?: unknown;
+  }> = [];
   try {
     const res = await client.listTools();
     rawTools = (res.tools ?? []) as typeof rawTools;
   } catch (e) {
     await client.close().catch(() => undefined);
+
     return {
       tools: [],
       rawTools: [],
@@ -100,6 +131,7 @@ export async function createSkyBridge(config: SkyCuaConfig, secretNames: string[
   const tools: SkyToolDef[] = rawTools.map((t) => {
     const inputSchema = t.inputSchema ? jsonSchemaToZod(t.inputSchema) : z.looseObject({}).passthrough();
     const outputSchema = t.outputSchema ? jsonSchemaToZod(t.outputSchema) : undefined;
+
     return {
       name: t.name,
       title: (t as { title?: string }).title,
@@ -114,7 +146,11 @@ export async function createSkyBridge(config: SkyCuaConfig, secretNames: string[
     tools,
     rawTools,
     healthy: true,
-    async close() { try { await client.close(); } catch {} },
+    async close() {
+      try {
+        await client.close();
+      } catch {}
+    },
     async callTool(name, args, signal) {
       try {
         const res = await client.callTool({ name, arguments: args as Record<string, unknown> }, { signal });
@@ -122,9 +158,11 @@ export async function createSkyBridge(config: SkyCuaConfig, secretNames: string[
         const content = (res as { content?: unknown[] }).content ?? [];
         const structuredContent = (res as { structuredContent?: unknown }).structuredContent;
         const isError = (res as { isError?: boolean }).isError;
+
         return { content: content as unknown[], structuredContent, isError };
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
+
         // surface SKY_CUA error codes transparently
         return { content: [{ type: "text", text: msg }], isError: true };
       }
