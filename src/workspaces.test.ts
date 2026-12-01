@@ -216,6 +216,20 @@ try {
   const readOnlyIsolated = await readOnlyRegistry.openWorkspace({ path: gitRoot, mode: "isolated" });
   assert.equal(readOnlyIsolated.workspace.worktree?.strategy, "clone");
 
+  // File tools authorize through WorkspaceRegistry. ../AGENTS.md lands in the
+  // read-only root, which grants reads, so only the lexical guard refuses it.
+  const readOnlyCheckout = await readOnlyRegistry.openWorkspace({ path: gitRoot });
+  assert.equal(readOnlyCheckout.workspace.access, "read-only");
+  assert.equal(readOnlyRegistry.resolvePath(readOnlyCheckout.workspace, "README.md"), join(gitRoot, "README.md"));
+  assert.throws(
+    () => readOnlyRegistry.resolvePath(readOnlyCheckout.workspace, "../AGENTS.md"),
+    /^AccessDeniedError: Path is outside workspace root: \.\.\/AGENTS\.md$/,
+  );
+  assert.throws(
+    () => readOnlyRegistry.resolveWritePath(readOnlyCheckout.workspace, "new-file.txt"),
+    /^AccessDeniedError: Workspace is read-only: new-file\.txt$/,
+  );
+
   await rm(readOnlyConfig.worktreeRoot, { recursive: true, force: true });
 
   await chmod(join(gitRoot, ".git"), 0o555);

@@ -51,43 +51,79 @@ try {
   await mkdir(project);
   await symlink(externalReadOnly, join(project, "linked-config"), "dir");
   await symlink(undeclared, join(project, "escape"), "dir");
+  const workspace = { root: project, canonicalRoot: project, access: "read-write" as const };
 
-  const crossRootRead = authorizeWorkspaceTarget("linked-config/config.txt", project, policies, "read");
+  const crossRootRead = authorizeWorkspaceTarget("linked-config/config.txt", workspace, policies, "read");
   assert.equal(crossRootRead.canonicalPath, join(externalReadOnly, "config.txt"));
   assert.throws(
-    () => authorizeWorkspaceTarget("linked-config/config.txt", project, policies, "write"),
+    () => authorizeWorkspaceTarget("linked-config/config.txt", workspace, policies, "write"),
     AccessDeniedError,
   );
-  assert.throws(() => authorizeWorkspaceTarget("escape/secret.txt", project, policies, "read"), AccessDeniedError);
+  assert.throws(
+    () => authorizeWorkspaceTarget("escape/secret.txt", workspace, policies, "read"),
+    /^AccessDeniedError: Canonical target is outside permitted read roots: escape\/secret\.txt$/,
+  );
 
   await symlink(join(undeclared, "planted.txt"), join(project, "planted"));
-  assert.throws(() => authorizeWorkspaceTarget("planted", project, policies, "write"), AccessDeniedError);
+  assert.throws(() => authorizeWorkspaceTarget("planted", workspace, policies, "write"), AccessDeniedError);
 
   await symlink(join(undeclared, "missing-dir"), join(project, "dangdir"));
-  assert.throws(() => authorizeWorkspaceTarget("dangdir/x.txt", project, policies, "write"), AccessDeniedError);
+  assert.throws(() => authorizeWorkspaceTarget("dangdir/x.txt", workspace, policies, "write"), AccessDeniedError);
 
   await symlink(join(project, "sub", "future.txt"), join(project, "inner"));
   assert.equal(
-    authorizeWorkspaceTarget("inner", project, policies, "write").canonicalPath,
+    authorizeWorkspaceTarget("inner", workspace, policies, "write").canonicalPath,
     join(project, "sub", "future.txt"),
   );
 
   await symlink(join(project, "loop-b"), join(project, "loop-a"));
   await symlink(join(project, "loop-a"), join(project, "loop-b"));
-  assert.throws(() => authorizeWorkspaceTarget("loop-a", project, policies, "write"), AccessDeniedError);
+  assert.throws(() => authorizeWorkspaceTarget("loop-a", workspace, policies, "write"), AccessDeniedError);
 
   await symlink(join("..", "..", "..", "undeclared", "relative.txt"), join(project, "rel-planted"));
-  assert.throws(() => authorizeWorkspaceTarget("rel-planted", project, policies, "write"), AccessDeniedError);
+  assert.throws(() => authorizeWorkspaceTarget("rel-planted", workspace, policies, "write"), AccessDeniedError);
 
   await symlink(join("sub", "rel-future.txt"), join(project, "rel-inner"));
   assert.equal(
-    authorizeWorkspaceTarget("rel-inner", project, policies, "write").canonicalPath,
+    authorizeWorkspaceTarget("rel-inner", workspace, policies, "write").canonicalPath,
     join(project, "sub", "rel-future.txt"),
   );
 
-  const future = authorizeWorkspaceTarget("new-file.txt", project, policies, "write");
+  const future = authorizeWorkspaceTarget("new-file.txt", workspace, policies, "write");
   assert.equal(future.canonicalPath, join(project, "new-file.txt"));
   assert.equal(canonicalTarget(join(alias, "project", "new-file.txt")), join(project, "new-file.txt"));
+
+  // Only the lexical guard refuses these: each canonical target is the parent
+  // root's README.md, which the read-write projects policy would grant.
+  assert.throws(
+    () => authorizeWorkspaceTarget("../README.md", workspace, policies, "read"),
+    /^AccessDeniedError: Path is outside workspace root: \.\.\/README\.md$/,
+  );
+  assert.throws(
+    () => authorizeWorkspaceTarget(join(projects, "README.md"), workspace, policies, "write"),
+    /^AccessDeniedError: Path is outside workspace root: /,
+  );
+
+  // A read-only workspace refuses writes to its own canonical root and still reads.
+  const readOnlyWorkspace = { ...workspace, access: "read-only" as const };
+  assert.equal(
+    authorizeWorkspaceTarget("new-file.txt", readOnlyWorkspace, policies, "read").canonicalPath,
+    join(project, "new-file.txt"),
+  );
+  assert.throws(
+    () => authorizeWorkspaceTarget("new-file.txt", readOnlyWorkspace, policies, "write"),
+    /^AccessDeniedError: Workspace is read-only: new-file\.txt$/,
+  );
+
+  // Workspace access governs its canonical root even outside every policy, as a
+  // managed worktree under the worktree root is.
+  const managed = join(root, "managed");
+  await mkdir(managed);
+  const managedWorkspace = { root: managed, canonicalRoot: managed, access: "read-write" as const };
+  assert.equal(
+    authorizeWorkspaceTarget("file.txt", managedWorkspace, policies, "write").canonicalPath,
+    join(managed, "file.txt"),
+  );
 
   const wrongAlias = join(root, "wrong-alias");
   await symlink(externalReadOnly, wrongAlias, "dir");

@@ -153,29 +153,52 @@ export function authorizeWorkspacePath(
   return { logicalPath, canonicalPath, policy };
 }
 
+/** The workspace a relative path is authorized against. */
+export interface WorkspaceBoundary {
+  /** Logical root that every input path must stay inside lexically. */
+  root: string;
+  /** Canonical root whose targets the workspace's own access governs. */
+  canonicalRoot: string;
+  access: RootAccess;
+}
+
+export interface WorkspaceTarget {
+  logicalPath: string;
+  canonicalPath: string;
+}
+
 /**
  * Authorize a workspace-relative operation at the moment it is executed.
- * The lexical path must begin in the logical workspace; its canonical target
- * may enter another explicitly configured root when that root grants access.
+ * The lexical path must begin in the logical workspace. A canonical target
+ * inside the workspace's canonical root is governed by the workspace's access;
+ * any other target must land in a configured root that grants the access.
  */
 export function authorizeWorkspaceTarget(
   inputPath: string,
-  workspaceRoot: string,
+  workspace: WorkspaceBoundary,
   policies: NormalizedRootPolicy[],
   access: "read" | "write",
-): AuthorizedPath {
-  const logicalPath = resolve(workspaceRoot, expandHomePath(inputPath));
-  if (!isPathInsideRoot(logicalPath, workspaceRoot)) {
+): WorkspaceTarget {
+  const logicalPath = resolve(workspace.root, expandHomePath(inputPath));
+  if (!isPathInsideRoot(logicalPath, workspace.root)) {
     throw new AccessDeniedError(`Path is outside workspace root: ${inputPath}`);
   }
 
   const canonicalPath = canonicalTarget(logicalPath);
+  if (isPathInsideRoot(canonicalPath, workspace.canonicalRoot)) {
+    if (access === "write" && workspace.access !== "read-write") {
+      throw new AccessDeniedError(`Workspace is read-only: ${inputPath}`);
+    }
+
+    return { logicalPath, canonicalPath };
+  }
+
   const policy = longestCanonicalPolicy(canonicalPath, policies);
   if (!policy || (access === "write" && policy.access !== "read-write")) {
     throw new AccessDeniedError(`Canonical target is outside permitted ${access} roots: ${inputPath}`);
   }
 
-  return { logicalPath, canonicalPath, policy };
+  return { logicalPath, canonicalPath };
 }
 
 export function policyById(id: string | undefined, policies: NormalizedRootPolicy[]): NormalizedRootPolicy | undefined {
@@ -241,14 +264,10 @@ function longestLogicalPolicy(path: string, policies: NormalizedRootPolicy[]): N
     .sort((a, b) => b.root.length - a.root.length)[0]?.policy;
 }
 
-export function findCanonicalPolicy(path: string, policies: NormalizedRootPolicy[]): NormalizedRootPolicy | undefined {
+function longestCanonicalPolicy(path: string, policies: NormalizedRootPolicy[]): NormalizedRootPolicy | undefined {
   return policies
     .filter((policy) => isPathInsideRoot(path, policy.canonicalPath))
     .sort((a, b) => b.canonicalPath.length - a.canonicalPath.length)[0];
-}
-
-function longestCanonicalPolicy(path: string, policies: NormalizedRootPolicy[]): NormalizedRootPolicy | undefined {
-  return findCanonicalPolicy(path, policies);
 }
 
 function assertExistingDirectory(path: string, message: string): void {
