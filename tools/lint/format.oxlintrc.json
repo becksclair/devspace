@@ -1,0 +1,11 @@
+{
+  "$schema": "../../node_modules/oxlint/configuration_schema.json",
+  "plugins": [],
+  "categories": { "correctness": "off" },
+  "jsPlugins": ["./spacing-plugin.mjs", "@stylistic/eslint-plugin"],
+  "rules": {
+    "spacing/guard": "error",
+    "spacing/assertions": "error",
+    "@stylistic/padding-line-between-statements": ["error", { "blankLine": "always", "prev": "*", "next": "return" }]
+  }
+}
