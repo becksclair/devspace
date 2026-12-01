@@ -3,10 +3,12 @@
 // host does: open a workspace, read a file inside the root, then read one outside it.
 // Requires a build (`bun run build:check`). Usage: node scripts/smoke-mcp.mjs
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 const cli = resolve(import.meta.dirname, "../dist/cli.js");
 const work = mkdtempSync(join(tmpdir(), "devspace-smoke-"));
@@ -69,8 +71,21 @@ try {
   console.log(`read ../outside/secret.txt: refused (${outsideText})`);
   console.log("smoke passed");
 } finally {
-  server?.kill();
+  if (server) await stopServer(server);
   rmSync(work, { recursive: true, force: true });
+}
+
+/** SIGTERM, then SIGKILL after five seconds, so a stuck server can neither hang the run nor outlive it. */
+async function stopServer(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+
+  const exited = once(child, "exit");
+  child.kill("SIGTERM");
+  const stuck = await Promise.race([exited.then(() => false), delay(5_000, true, { ref: false })]);
+  if (!stuck) return;
+
+  child.kill("SIGKILL");
+  await exited;
 }
 
 function mintKey() {
