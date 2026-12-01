@@ -100,8 +100,10 @@ async function connect(key) {
   let nextId = 0;
 
   async function post(message) {
+    // The signal also bounds reading the body, so a stalled response cannot hold up the run.
     const response = await fetch(`${baseUrl}/mcp`, {
       method: "POST",
+      signal: AbortSignal.timeout(10_000),
       headers: {
         authorization: `Bearer ${key}`,
         "content-type": "application/json",
@@ -155,9 +157,10 @@ async function waitForHealth(child, output) {
     if (child.exitCode !== null) throw new Error(`devspace serve exited with ${child.exitCode}:\n${output()}`);
 
     try {
-      if ((await fetch(`${baseUrl}/healthz`)).ok) return;
+      const remaining = Math.max(1, deadline - Date.now());
+      if ((await fetch(`${baseUrl}/healthz`, { signal: AbortSignal.timeout(remaining) })).ok) return;
     } catch {
-      // Not listening yet.
+      // Not listening yet, or the attempt ran past the deadline.
     }
     await new Promise((resolveDelay) => setTimeout(resolveDelay, 100));
   }
