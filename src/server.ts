@@ -2308,7 +2308,6 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
   const transports = new Map<string, Transport>();
   const lastActiveAt = new Map<string, number>();
   const inFlight = new Set<string>();
-  const sessionEffectiveDisabled = new Map<string, Set<string>>();
   const mcpUrl = new URL("/mcp", config.publicBaseUrl);
   const resourceServerUrl = resourceUrlFromServerUrl(mcpUrl);
   const oauthStore = createOAuthStateStore(config.stateDir);
@@ -2487,18 +2486,6 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
         }
 
         lastActiveAt.set(sessionId, Date.now());
-        // Refresh stored effective set from current header/query - tools remain fixed until new session, but map stays current for diagnostics.
-        try {
-          const cur = parseEffectiveDisabledFromRequest(req, config);
-          const bm = (req.body as unknown as { params?: { _meta?: { disabledCapabilities?: unknown } } })?.params?._meta
-            ?.disabledCapabilities as unknown;
-          if (Array.isArray(bm))
-            for (const v of bm as string[])
-              if (typeof v === "string" && v.trim()) cur.add(v.trim().toLowerCase());
-              else if (typeof bm === "string" && (bm as string).trim())
-                for (const v of (bm as string).split(",")) if (v.trim()) cur.add(v.trim().toLowerCase());
-          sessionEffectiveDisabled.set(sessionId, cur);
-        } catch {}
       } else if (initializeRequest) {
         const pendingEffectiveDisabled = parseEffectiveDisabledFromRequest(req, config);
         // Merge body _meta disabledCapabilities if present in initialize
@@ -2522,7 +2509,6 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
             if (transport) {
               transports.set(newSessionId, transport);
               lastActiveAt.set(newSessionId, Date.now());
-              sessionEffectiveDisabled.set(newSessionId, new Set(pendingEffectiveDisabled));
               // Link per-session node_repl bridge now that sid is known (RB-001)
               if (serverForBridge) {
                 const maybeBridge = serverNodeReplBridge.get(serverForBridge);
@@ -2540,7 +2526,6 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
                     else {
                       transports.delete(newSessionId);
                       lastActiveAt.delete(newSessionId);
-                      sessionEffectiveDisabled.delete(newSessionId);
                       logEvent(config.logging, "info", "mcp_session_closed", {
                         sessionIdPrefix: sessionIdPrefix(newSessionId),
                       });
@@ -2585,7 +2570,6 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
           if (closedSessionId) {
             transports.delete(closedSessionId);
             lastActiveAt.delete(closedSessionId);
-            sessionEffectiveDisabled.delete(closedSessionId);
             const b = sessionNodeReplBridges.get(closedSessionId);
             if (b) {
               void b.close().catch(() => {});
@@ -2677,7 +2661,6 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
       const transport = transports.get(sessionId);
       if (!transport) {
         lastActiveAt.delete(sessionId);
-        sessionEffectiveDisabled.delete(sessionId);
         const b = sessionNodeReplBridges.get(sessionId);
         if (b) {
           void b.close().catch(() => {});
@@ -2723,7 +2706,6 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
       for (const transport of transports.values()) void transport.close();
       transports.clear();
       lastActiveAt.clear();
-      sessionEffectiveDisabled.clear();
       for (const b of sessionNodeReplBridges.values()) void b.close().catch(() => {});
       sessionNodeReplBridges.clear();
       // WeakMap serverNodeReplBridge entries will be GC'd with servers
