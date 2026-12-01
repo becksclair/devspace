@@ -29,7 +29,7 @@ Three transitions are enforced by lint rules whose fixes `bun run format` applie
 
 The worked example is root authorization:
 
-- [`authorizeWorkspacePath` in `src/roots.ts`](../src/roots.ts), which authorizes the folder that `open_workspace` opens: the two guards sit together, a blank line separates them from the canonicalization they protect, and another separates the policy check from the `return`. `resolveWorkspaceTarget` in [`src/workspaces.ts`](../src/workspaces.ts), which authorizes each workspace-relative read and write, follows the same shape.
+- [`authorizeWorkspacePath` in `src/roots.ts`](../src/roots.ts), which authorizes the folder that `open_workspace` opens: the two guards sit together, a blank line separates them from the canonicalization they protect, and another separates the policy check from the `return`. `authorizeWorkspaceTarget` beside it, which authorizes each workspace-relative read and write, follows the same shape.
 - [`src/executor-root-policy.test.ts`](../src/executor-root-policy.test.ts): each action is followed by its assertions, and a blank line opens the next step.
 
 ```ts

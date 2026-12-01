@@ -11,9 +11,8 @@ import {
   AccessDeniedError,
   assertAllowedPath,
   authorizeWorkspacePath,
+  authorizeWorkspaceTarget,
   canonicalTarget,
-  expandHomePath,
-  findCanonicalPolicy,
   isPathInsideRoot,
   policyById,
   type RootAccess,
@@ -567,26 +566,7 @@ export class WorkspaceRegistry {
   }
 
   private resolveWorkspaceTarget(workspace: Workspace, inputPath: string, access: "read" | "write") {
-    const logicalPath = resolve(workspace.root, expandHomePath(inputPath));
-    if (!isPathInsideRoot(logicalPath, workspace.root)) {
-      throw new AccessDeniedError(`Path is outside workspace root: ${inputPath}`);
-    }
-
-    const canonicalPath = canonicalTarget(logicalPath);
-    if (isPathInsideRoot(canonicalPath, workspace.canonicalRoot)) {
-      if (access === "write" && workspace.access !== "read-write") {
-        throw new AccessDeniedError(`Workspace is read-only: ${inputPath}`);
-      }
-
-      return { logicalPath, canonicalPath };
-    }
-
-    const policy = findCanonicalPolicy(canonicalPath, this.config.rootPolicies);
-    if (!policy || (access === "write" && policy.access !== "read-write")) {
-      throw new AccessDeniedError(`Canonical target is outside permitted ${access} roots: ${inputPath}`);
-    }
-
-    return { logicalPath, canonicalPath };
+    return authorizeWorkspaceTarget(inputPath, workspace, this.config.rootPolicies, access);
   }
 
   private fileReadRoots(workspace: Workspace): string[] {

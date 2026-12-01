@@ -43,7 +43,7 @@ server.ts  →  executor.ts  →  workspaces.ts  →  roots.ts
 
 `tool-contract.ts` sits beside this chain: the canonical tool names, their Zod schemas, and the contract hash. The server, executor, gateway router, and remote nodes all import it, and it imports nothing local. `roots.ts` imports nothing local either; keep both of them as leaves. `bun run lint` enforces both leaves, and also stops `executor.ts` and `workspaces.ts` from importing leftward (the `overrides` in `.oxlintrc.json`).
 
-`workspace_status` is the smallest complete tool to copy: it touches each layer once. File tools such as `read_file` add path authorization: `executor.ts` asks `WorkspaceRegistry.resolveReadPath` or `resolveWritePath` for the path, and both authorize it in `resolveWorkspaceTarget` with the `roots.ts` primitives (`canonicalTarget`, `findCanonicalPolicy`) before any filesystem access.
+`workspace_status` is the smallest complete tool to copy: it touches each layer once. File tools such as `read_file` add path authorization: `executor.ts` asks `WorkspaceRegistry.resolveReadPath` or `resolveWritePath` for the path, and both authorize it with `authorizeWorkspaceTarget` in `roots.ts` before any filesystem access. That function is the single authority for workspace-relative paths: the lexical workspace-root guard, `canonicalTarget`, the workspace's own access for targets inside its canonical root, and the root policies for everything else.
 
 ## Add the next tool
 
