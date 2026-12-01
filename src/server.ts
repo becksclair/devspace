@@ -109,7 +109,7 @@ export function parseEffectiveDisabledFromRequest(req: Request, config: ServerCo
   // Also support clientInfo _meta disabledCapabilities passed via JSON-RPC body for initialize: check header fallback below in mcp handler.
   const headerSet = parseDisabledCapabilities(headerRaw);
   const querySet = parseDisabledCapabilities(queryRaw);
-  const merged = new Set<string>([...global]);
+  const merged = new Set<string>(global);
   for (const c of headerSet) merged.add(c);
   for (const c of querySet) merged.add(c);
 
@@ -877,7 +877,7 @@ function sendJsonRpcError(res: Response, status: number, code: number, message: 
   });
 }
 
-function requestLogFields(req: Request, config: ServerConfig): Record<string, unknown> {
+function requestLogFields(req: Request, _config: ServerConfig): Record<string, unknown> {
   return {
     ip: requestIp(req),
     host: req.header("host"),

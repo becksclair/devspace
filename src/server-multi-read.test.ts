@@ -7,7 +7,6 @@ import { join } from "node:path";
 import type { ServerConfig } from "./config.js";
 import { SqliteOAuthStateStore } from "./oauth-store.js";
 import { createServer } from "./server.js";
-import { DEVSPACE_VERSION } from "./version.js";
 import { normalizeRootPolicies } from "./roots.js";
 
 const root = await mkdtemp(join(tmpdir(), "devspace-server-multi-read-test-"));
@@ -159,7 +158,7 @@ try {
   });
   assert.notEqual(allOk.result?.isError, true, JSON.stringify(allOk.result?.content));
 
-  const allOkResults = (allOk.result?.structuredContent as { results?: ReadResult[] }).results ?? [];
+  const allOkResults = (allOk.result!.structuredContent as { results?: ReadResult[] }).results ?? [];
   assert.equal(allOkResults.length, 2);
   assert.ok(allOkResults.every((r) => r.status === "ok"));
 

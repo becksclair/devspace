@@ -186,6 +186,7 @@ function ReviewCard({ card, state, themeType, onShowAllReviewFiles }: CardProps)
           <SummaryBadgeView card={card} />
           {machine ? <MachineBadge name={machine} /> : null}
         </div>
+
         <div className="review-summary" ref={summaryRef} tabIndex={-1}>
           {/* A new result remounts the list, so no file stays open from the previous review. */}
           <PayloadBody
@@ -196,6 +197,7 @@ function ReviewCard({ card, state, themeType, onShowAllReviewFiles }: CardProps)
             visibleFileCount={state.reviewFilesExpanded ? undefined : REVIEW_COLLAPSED_FILES}
           />
         </div>
+
         {hidden > 0 ? (
           <div className="review-actions">
             <button className="review-action" type="button" onClick={showAllFiles}>

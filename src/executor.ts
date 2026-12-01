@@ -591,7 +591,7 @@ export class LocalExecutor {
     const maxTotalBytes = input.maxTotalBytes ?? 1_000_000;
     const startedAt = performance.now();
     const perFileStarted = input.reads.map(() => performance.now());
-    const resolvedReadPaths: (WorkspaceReadPath | null)[] = new Array(input.reads.length).fill(null);
+    const resolvedReadPaths: (WorkspaceReadPath | null)[] = Array.from({ length: input.reads.length }, () => null);
     const statSizes = await Promise.all(
       input.reads.map(async (entry, idx) => {
         try {

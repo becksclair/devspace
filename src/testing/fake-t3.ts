@@ -2481,7 +2481,7 @@ export class FakeT3 {
     if (previous) return previous;
 
     if (args.stop === true) {
-      for (const queuedRunId of [...thread.queue]) this.removeQueued(thread, queuedRunId);
+      for (const queuedRunId of thread.queue) this.removeQueued(thread, queuedRunId);
     }
     const runId = optString(args.runId);
     const run = runId !== undefined ? thread.runs.find((candidate) => candidate.runId === runId) : activeRun(thread);
@@ -3650,6 +3650,7 @@ export class FakeT3 {
   }
 
   private notify(): void {
+    // oxlint-disable-next-line unicorn/no-useless-spread -- a waiter added during notify must wait for the next one
     for (const waiter of [...this.waiters]) waiter();
   }
 

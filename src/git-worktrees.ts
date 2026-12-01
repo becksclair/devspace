@@ -137,7 +137,7 @@ async function resolveGitRoot(path: string, allowedRoots: string[]): Promise<str
 
     throw new GitWorktreeError(
       "GIT_REPOSITORY_NOT_FOUND",
-      `Cannot open workspace because this path is not inside a Git repository: ${path}. Use mode=\"checkout\" or initialize Git first.`,
+      `Cannot open workspace because this path is not inside a Git repository: ${path}. Use mode="checkout" or initialize Git first.`,
     );
   }
 }
@@ -163,7 +163,7 @@ async function assertGitRootAllowed(gitRoot: string, allowedRoots: string[]): Pr
 async function resolveBaseCommit(sourceRoot: string, baseRef: string): Promise<string> {
   try {
     return (await git(["rev-parse", "--verify", `${baseRef}^{commit}`], sourceRoot)).trim();
-  } catch (error) {
+  } catch {
     if (baseRef === "HEAD") {
       throw new GitWorktreeError(
         "GIT_REPOSITORY_HAS_NO_COMMITS",

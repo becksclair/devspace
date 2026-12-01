@@ -252,7 +252,7 @@ assert.equal(prunedStore.get(prunedOpen.publicWorkspaceId), undefined);
   // Test: does not corrupt file content containing private id substring
   const privateId = "private-file-content-123";
   const fileTarget: ExecutionTarget = {
-    async execute(tool, args): Promise<ExecutorResult> {
+    async execute(tool, _args): Promise<ExecutorResult> {
       if (tool === "open_workspace") {
         return {
           content: [{ type: "text", text: `Opened workspace ${privateId}` }],
@@ -298,7 +298,7 @@ assert.equal(prunedStore.get(prunedOpen.publicWorkspaceId), undefined);
   const privateId = "private-patch-xyz";
   const patchText = `diff contains ${privateId} as code`;
   const patchTarget: ExecutionTarget = {
-    async execute(tool, args): Promise<ExecutorResult> {
+    async execute(tool, _args): Promise<ExecutorResult> {
       if (tool === "open_workspace") {
         return {
           content: [{ type: "text", text: `Opened workspace ${privateId}` }],
@@ -333,7 +333,7 @@ assert.equal(prunedStore.get(prunedOpen.publicWorkspaceId), undefined);
   // Test: rewrites only workspaceId fields and leaks no private id
   const privateId = "private-workspace-only-789";
   const wsTarget: ExecutionTarget = {
-    async execute(tool, args): Promise<ExecutorResult> {
+    async execute(tool, _args): Promise<ExecutorResult> {
       if (tool === "open_workspace") {
         return {
           content: [{ type: "text", text: `Opened workspace ${privateId}` }],
@@ -371,7 +371,7 @@ assert.equal(prunedStore.get(prunedOpen.publicWorkspaceId), undefined);
   // Test: error message rewrite preserves integrity
   const privateId = "private-error-456";
   const errorTarget: ExecutionTarget = {
-    async execute(tool, args): Promise<ExecutorResult> {
+    async execute(tool, _args): Promise<ExecutorResult> {
       if (tool === "open_workspace") {
         return {
           content: [{ type: "text", text: `Opened workspace ${privateId}` }],
@@ -414,7 +414,7 @@ assert.equal(prunedStore.get(prunedOpen.publicWorkspaceId), undefined);
 
   // Unknown workspace error mapping should use publicId without leaking privateId
   const unknownTarget: ExecutionTarget = {
-    async execute(tool, args): Promise<ExecutorResult> {
+    async execute(tool, _args): Promise<ExecutorResult> {
       if (tool === "open_workspace") {
         return {
           content: [{ type: "text", text: `Opened workspace ${privateId}` }],
@@ -453,7 +453,7 @@ assert.equal(prunedStore.get(prunedOpen.publicWorkspaceId), undefined);
   const privateId = "private-large-999";
   const largePatch = "a".repeat(1024 * 1024); // 1 MB
   const largeTarget: ExecutionTarget = {
-    async execute(tool, args): Promise<ExecutorResult> {
+    async execute(tool, _args): Promise<ExecutorResult> {
       if (tool === "open_workspace") {
         return {
           content: [{ type: "text", text: `Opened workspace ${privateId}` }],

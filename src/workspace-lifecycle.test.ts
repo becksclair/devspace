@@ -55,7 +55,7 @@ try {
     { workspaceId: cleanId },
     { requestId: "status-clean" },
   );
-  assert.equal("shadowGitDir" in (cleanStatus.structuredContent?.review as Record<string, unknown>), false);
+  assert.equal("shadowGitDir" in (cleanStatus.structuredContent!.review as Record<string, unknown>), false);
   assert.equal(executor.reviewCheckpoints.status({ workspaceId: cleanId }).initialized, true);
 
   const cleanClose = await executor.execute("close_workspace", { workspaceId: cleanId }, { requestId: "close-clean" });
@@ -140,7 +140,7 @@ try {
 
   await busyShell;
   const quietClose = await executor.execute("close_workspace", { workspaceId: busyId }, { requestId: "quiet-close" });
-  assert.equal((quietClose.structuredContent?.workspace as { closed?: boolean }).closed, true);
+  assert.equal((quietClose.structuredContent!.workspace as { closed?: boolean }).closed, true);
 
   const dirtyOpen = await executor.execute(
     "open_workspace",

@@ -1277,6 +1277,7 @@ async function threadTools(run: ScenarioRun): Promise<Record<string, unknown>> {
       });
     }
     if (unwatched?.watching !== false) {
+      // oxlint-disable-next-line no-unsafe-finally -- a watch left on outranks the step's own error
       throw new Error(
         `the watch on ${SCENARIO_PULL_REQUEST} may still be on in thread ${inRepository.threadId}: ${failures.join("; ") || "unwatch reported watching"}`,
       );

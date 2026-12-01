@@ -18,6 +18,8 @@ export function hasFragmentOrUserinfo(uri: string, url: URL): boolean {
   if (url.host === "") return false;
 
   // The URL parser's own preprocessing: trim C0 controls and spaces, drop tabs and newlines.
+  // URL parsing strips leading and trailing C0 controls and spaces; match it before comparing.
+  // oxlint-disable-next-line no-control-regex -- the control characters are what this strips
   const input = uri.replace(/^[\u0000-\u0020]+|[\u0000-\u0020]+$/g, "").replace(/[\t\n\r]/g, "");
   const authority = /^[A-Za-z][A-Za-z0-9+.-]*:[\\/]*([^\\/?#]*)/.exec(input)?.[1] ?? "";
 

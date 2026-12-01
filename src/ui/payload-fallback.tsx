@@ -36,6 +36,7 @@ export class PayloadErrorBoundary extends Component<BoundaryProps, { error: unkn
 
   override componentDidUpdate(previous: BoundaryProps): void {
     if (this.state.error !== undefined && previous.fallbackText !== this.props.fallbackText) {
+      // oxlint-disable-next-line react/no-did-update-set-state -- new fallback text means new content, so retry rendering it
       this.setState({ error: undefined });
     }
   }

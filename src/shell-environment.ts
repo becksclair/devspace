@@ -56,7 +56,7 @@ export function createShellRuntime(
   }
   const environment: NodeJS.ProcessEnv = {
     ...baseEnvironment,
-    ...(config.environment ?? {}),
+    ...config.environment,
   };
   environment.PATH = mergePathEntries(userExecutablePaths(environment), environment.PATH).join(delimiter);
   const filteredSecretNames = normalizeSecretNames(secretNames);

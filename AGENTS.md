@@ -34,16 +34,22 @@ Package manager is Bun; runtime is Node `>=24 <27`.
 | Purpose | Command |
 |---|---|
 | Install | `bun install --frozen-lockfile` |
+| Format (oxfmt plus the semantic-spacing fixes) | `bun run format` |
+| Everything CI checks: format check, lint, typecheck, tests, build, smoke. Changes no tracked file | `bun run verify` |
+| Lint | `bun run lint` |
 | Typecheck | `bun run typecheck` |
-| Full test suite (about 65 s, needs `tmux` on PATH) | `bun run test` |
+| Full test suite (about two minutes, needs `tmux` on PATH) | `bun run test` |
 | One test suite | `bunx tsx src/<name>.test.ts` |
 | Gateway/node protocol tests | `bun run test:protocol` |
 | T3 bridge against the real T3 Code and `t3` CLI on this machine, through an in-process DevSpace | `bun run test:t3-live` |
 | T3 bridge through the public DevSpace URL and the deployed Svartal gateway | `bun run test:t3-deployed` |
 | Build without a version bump. Deletes and rewrites `dist` (clean, `vite build` into `dist/ui`, then `tsc -p tsconfig.build.json`) | `bun run build:check` |
+| Call the built `devspace serve` over `/mcp`: a read inside a throwaway root succeeds, one outside is refused. Needs `build:check` first | `bun run smoke` |
 | Build a self-contained release directory for this host; does not touch the running gateway (on Svartal pass `--node` with the launcher's Node 24, see `docs/svartal-gateway.md`) | `bun run release:prepare` |
 
 `bun test` is not the test command: it invokes Bun's own runner, which these scripts are not written for.
+
+Run `bun run format`, then `bun run verify`, before handing back a change. Formatting, semantic spacing, and lint suppressions are covered in `docs/coding-guidelines.md`; where a new tool goes and which way imports point are covered in `CONTRIBUTING.md`.
 
 ## Never run unless explicitly asked
 
@@ -54,7 +60,7 @@ Package manager is Bun; runtime is Node `>=24 <27`.
 
 ## Tests
 
-- Tests under `src/` are standalone `tsx` scripts using `node:assert/strict`; `scripts/release-utils.test.mjs` and `scripts/local-release.test.mjs` run under `node --test`.
+- Tests under `src/` are standalone `tsx` scripts using `node:assert/strict`; `scripts/release-utils.test.mjs`, `scripts/local-release.test.mjs`, and `tools/lint/spacing-plugin.test.mjs` run under `node --test`.
 - Append every new `src/*.test.ts` to the `"test"` script in `package.json` by hand, or it never runs.
 - `src/testing/` holds the fake T3 Code server and CLI, the captured T3 contract fixtures, and the T3 orchestrator scenarios and behavior checks shared by the T3 suites; `tsconfig.build.json` excludes it from the build.
   `src/testing/widget-host/` is the developer MCP Apps host for the workspace card (`bun run widget:host`, see `docs/widget-host.md`).
