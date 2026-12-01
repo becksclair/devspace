@@ -15,17 +15,23 @@
  * `allowWasm` adds `'wasm-unsafe-eval'` to script-src; it is a harness opt-in (`?csp=wasm`),
  * not something the spec lets a resource declare.
  */
-export function widgetContentSecurityPolicy(csp: {
-  resourceDomains?: string[];
-  connectDomains?: string[];
-  frameDomains?: string[];
-  baseUriDomains?: string[];
-} | undefined, allowWasm = false): string {
+export function widgetContentSecurityPolicy(
+  csp:
+    | {
+        resourceDomains?: string[];
+        connectDomains?: string[];
+        frameDomains?: string[];
+        baseUriDomains?: string[];
+      }
+    | undefined,
+  allowWasm = false,
+): string {
   const resources = (csp?.resourceDomains ?? []).join(" ");
   const wasm = allowWasm ? "'wasm-unsafe-eval' " : "";
   const connects = (csp?.connectDomains ?? []).join(" ");
   const frames = (csp?.frameDomains ?? []).join(" ") || "'none'";
   const baseUris = (csp?.baseUriDomains ?? []).join(" ") || "'self'";
+
   return [
     "default-src 'none'",
     `script-src 'self' 'unsafe-inline' ${wasm}${resources}`,
@@ -37,7 +43,9 @@ export function widgetContentSecurityPolicy(csp: {
     `frame-src ${frames}`,
     "object-src 'none'",
     `base-uri ${baseUris}`,
-  ].map((directive) => directive.trim()).join("; ");
+  ]
+    .map((directive) => directive.trim())
+    .join("; ");
 }
 
 /** Sandbox attribute for the inner iframe; matches the reference host's default. */
@@ -45,6 +53,7 @@ export const INNER_SANDBOX = "allow-scripts allow-same-origin allow-forms";
 
 export function sandboxProxyHtml(hostOrigin: string): string {
   const config = JSON.stringify({ hostOrigin, innerSandbox: INNER_SANDBOX });
+
   return `<!doctype html>
 <html lang="en">
 <head>

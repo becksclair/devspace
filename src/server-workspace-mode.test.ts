@@ -6,11 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ServerConfig } from "./config.js";
-import {
-  GatewayExecutionRouter,
-  type ExecutionTarget,
-  type ExecutorResult,
-} from "./gateway-router.js";
+import { GatewayExecutionRouter, type ExecutionTarget, type ExecutorResult } from "./gateway-router.js";
 import type { GatewayWorkspaceStore, PublicWorkspaceBinding } from "./gateway-workspace-store.js";
 import { SqliteOAuthStateStore } from "./oauth-store.js";
 import { normalizeRootPolicies } from "./roots.js";
@@ -18,16 +14,24 @@ import { createServer } from "./server.js";
 
 class MemoryStore implements GatewayWorkspaceStore {
   readonly rows = new Map<string, PublicWorkspaceBinding>();
-  save(binding: PublicWorkspaceBinding): void { this.rows.set(binding.publicWorkspaceId, binding); }
-  get(id: string): PublicWorkspaceBinding | undefined { return this.rows.get(id); }
+  save(binding: PublicWorkspaceBinding): void {
+    this.rows.set(binding.publicWorkspaceId, binding);
+  }
+  get(id: string): PublicWorkspaceBinding | undefined {
+    return this.rows.get(id);
+  }
   findByExecutor(machineId: string, executorWorkspaceId: string): PublicWorkspaceBinding | undefined {
-    return Array.from(this.rows.values()).find((row) => row.machineId === machineId && row.executorWorkspaceId === executorWorkspaceId);
+    return Array.from(this.rows.values()).find(
+      (row) => row.machineId === machineId && row.executorWorkspaceId === executorWorkspaceId,
+    );
   }
   touch(id: string): void {
     const row = this.rows.get(id);
     if (row) row.lastUsedAt = new Date().toISOString();
   }
-  delete(id: string): void { this.rows.delete(id); }
+  delete(id: string): void {
+    this.rows.delete(id);
+  }
   deleteByExecutor(machineId: string, executorWorkspaceId: string): void {
     for (const [id, row] of this.rows) {
       if (row.machineId === machineId && row.executorWorkspaceId === executorWorkspaceId) this.rows.delete(id);
@@ -98,10 +102,7 @@ const config = {
   },
 } satisfies ServerConfig;
 
-assert.throws(
-  () => createServer(config),
-  /DEVSPACE_WIDGETS=workspace is only supported in gateway mode/,
-);
+assert.throws(() => createServer(config), /DEVSPACE_WIDGETS=workspace is only supported in gateway mode/);
 
 const privateWorkspaceId = "private-workspace";
 const target: ExecutionTarget = {
@@ -140,6 +141,7 @@ const target: ExecutionTarget = {
     if (tool === "run_shell") {
       return { content: [{ type: "text", text: "one\ntwo" }] };
     }
+
     return { content: [{ type: "text", text: String(args.workspaceId ?? "") }] };
   },
 };
@@ -182,6 +184,7 @@ try {
   });
   const sessionId = init.headers.get("mcp-session-id");
   assert.ok(sessionId);
+
   await init.text();
   await postMcp(endpoint, { jsonrpc: "2.0", method: "notifications/initialized" }, sessionId);
 
@@ -190,7 +193,9 @@ try {
   const open = byName.get("open_workspace") as { _meta?: Record<string, unknown> } | undefined;
   const bash = byName.get("bash") as { _meta?: Record<string, unknown> } | undefined;
   const status = byName.get("workspace_status") as { _meta?: Record<string, unknown> } | undefined;
-  const activity = byName.get("workspace_activity") as { _meta?: { ui?: { visibility?: string[] }; "openai/outputTemplate"?: string } } | undefined;
+  const activity = byName.get("workspace_activity") as
+    | { _meta?: { ui?: { visibility?: string[] }; "openai/outputTemplate"?: string } }
+    | undefined;
   assert.equal(typeof open?._meta?.["openai/outputTemplate"], "string");
   assert.equal(bash?._meta?.["openai/outputTemplate"], undefined);
   assert.equal(status?._meta?.["openai/outputTemplate"], undefined);
@@ -213,14 +218,17 @@ try {
     arguments: { workspaceId, afterSeq: 0, waitMs: 0 },
   });
   const events = activityResult.result?.structuredContent?.events as Array<Record<string, unknown>>;
-  assert.deepEqual(events.map((event) => [event.tool, event.status]), [
-    ["run_shell", "running"],
-    ["run_shell", "success"],
-  ]);
+  assert.deepEqual(
+    events.map((event) => [event.tool, event.status]),
+    [
+      ["run_shell", "running"],
+      ["run_shell", "success"],
+    ],
+  );
   assert.equal(events[1]?.detail, "2 lines");
   assert.equal(events[1]?.label, "printf 'one\\ntwo\\n'");
 } finally {
-  await new Promise<void>((resolve, reject) => httpServer.close((error) => error ? reject(error) : resolve()));
+  await new Promise<void>((resolve, reject) => httpServer.close((error) => (error ? reject(error) : resolve())));
   running.close?.();
   rmSync(stateDir, { recursive: true, force: true });
   removeUiFixture();
@@ -245,12 +253,15 @@ function installUiFixture(): () => void {
   mkdirSync(viteDir, { recursive: true });
   mkdirSync(assetsDir, { recursive: true });
   writeFileSync(assetPath, "export {};\n");
-  writeFileSync(manifestPath, JSON.stringify({
-    "workspace-app.html": {
-      file: "assets/workspace-app-test.js",
-      isEntry: true,
-    },
-  }));
+  writeFileSync(
+    manifestPath,
+    JSON.stringify({
+      "workspace-app.html": {
+        file: "assets/workspace-app-test.js",
+        isEntry: true,
+      },
+    }),
+  );
 
   return () => {
     rmSync(manifestPath, { force: true });
@@ -265,6 +276,7 @@ function installUiFixture(): () => void {
 async function rpc(endpoint: string, sessionId: string, id: number, method: string, params: unknown): Promise<any> {
   const response = await postMcp(endpoint, { jsonrpc: "2.0", id, method, params }, sessionId);
   assert.equal(response.status, 200);
+
   return parseSsePayload(await response.text());
 }
 
@@ -284,5 +296,6 @@ function postMcp(endpoint: string, body: unknown, sessionId?: string): Promise<R
 function parseSsePayload(responseText: string): any {
   const dataLine = responseText.split("\n").find((line) => line.startsWith("data: "));
   if (!dataLine) throw new Error(`SSE response contained no data line: ${responseText}`);
+
   return JSON.parse(dataLine.slice("data: ".length));
 }

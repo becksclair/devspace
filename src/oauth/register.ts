@@ -21,7 +21,9 @@ const CLIENT_SECRET_TTL_SECONDS = 30 * 24 * 60 * 60;
 export function registrationEndpoint(clientsStore: OAuthRegisteredClientsStore): RequestHandler {
   const router = express.Router();
   router.use(allowAnyOrigin());
-  router.use(endpointRateLimit(60 * 60 * 1000, 20, "You have exceeded the rate limit for client registration requests"));
+  router.use(
+    endpointRateLimit(60 * 60 * 1000, 20, "You have exceeded the rate limit for client registration requests"),
+  );
   router.use(allowedMethods(["POST"]));
   router.use(express.json());
 
@@ -32,7 +34,10 @@ export function registrationEndpoint(clientsStore: OAuthRegisteredClientsStore):
       if (!metadata.success) throw new OAuthHttpError(OAuthErrorCode.InvalidClientMetadata, metadata.error.message);
       // The schema only admits parsable URLs.
       if (metadata.data.redirect_uris.some((uri) => hasFragmentOrUserinfo(uri, new URL(uri)))) {
-        throw new OAuthHttpError(OAuthErrorCode.InvalidRedirectUri, "Client redirect_uri must not contain a fragment or userinfo");
+        throw new OAuthHttpError(
+          OAuthErrorCode.InvalidRedirectUri,
+          "Client redirect_uri must not contain a fragment or userinfo",
+        );
       }
 
       const isPublicClient = (metadata.data.token_endpoint_auth_method ?? "none") === "none";

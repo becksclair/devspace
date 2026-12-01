@@ -1,14 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -55,23 +47,13 @@ test("parses the latest changelog marker", () => {
 });
 
 test("requires the release marker on HEAD's first-parent history", () => {
-  const firstParentCommits = [
-    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-  ];
+  const firstParentCommits = ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"];
 
   assert.doesNotThrow(() =>
-    assertFirstParentReleaseMarker(
-      firstParentCommits,
-      "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    ),
+    assertFirstParentReleaseMarker(firstParentCommits, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
   );
   assert.throws(
-    () =>
-      assertFirstParentReleaseMarker(
-        firstParentCommits,
-        "cccccccccccccccccccccccccccccccccccccccc",
-      ),
+    () => assertFirstParentReleaseMarker(firstParentCommits, "cccccccccccccccccccccccccccccccccccccccc"),
     /not on HEAD's first-parent history/,
   );
 });
@@ -110,12 +92,7 @@ test("source renames expose the deleted build-input path", () => {
     assert.deepEqual(changedPaths.filter(isBuildInputPath), ["src/feature.ts"]);
 
     git(directory, ["add", "--all"]);
-    const stagedPaths = git(directory, [
-      "diff",
-      "--cached",
-      "--no-renames",
-      "--name-only",
-    ]).split("\n");
+    const stagedPaths = git(directory, ["diff", "--cached", "--no-renames", "--name-only"]).split("\n");
     assert.ok(stagedPaths.includes("src/feature.ts"));
     assert.deepEqual(stagedPaths.filter(isBuildInputPath), ["src/feature.ts"]);
   });
@@ -139,10 +116,7 @@ test("formats and prepends a release section", () => {
     commit: "cccccccccccccccccccccccccccccccccccccccc",
     notes: ["Add changelog automation"],
   });
-  const changelog = prependRelease(
-    "# Changelog\n\n## 1.0.1 - 2026-06-17\n",
-    section,
-  );
+  const changelog = prependRelease("# Changelog\n\n## 1.0.1 - 2026-06-17\n", section);
 
   assert.match(changelog, /^# Changelog\n\n## 1\.0\.2 - 2026-07-17/);
   assert.match(changelog, /- Add changelog automation/);
@@ -154,14 +128,12 @@ test("updates package and lockfile versions", () => {
     const packagePath = join(directory, "package.json");
     const packageLockPath = join(directory, "package-lock.json");
     writeFileSync(packagePath, '{"name":"devspace","version":"1.0.1"}\n');
-    writeFileSync(
-      packageLockPath,
-      '{"name":"devspace","version":"1.0.1","packages":{"":{"version":"1.0.1"}}}\n',
-    );
+    writeFileSync(packageLockPath, '{"name":"devspace","version":"1.0.1","packages":{"":{"version":"1.0.1"}}}\n');
 
     updatePackageVersions(packagePath, packageLockPath, "1.0.2");
 
     assert.equal(JSON.parse(readFileSync(packagePath, "utf8")).version, "1.0.2");
+
     const packageLock = JSON.parse(readFileSync(packageLockPath, "utf8"));
     assert.equal(packageLock.version, "1.0.2");
     assert.equal(packageLock.packages[""].version, "1.0.2");
@@ -284,6 +256,7 @@ function git(directory, args) {
 
 function mkdir(path) {
   mkdirSync(path, { recursive: true });
+
   return path;
 }
 
@@ -293,24 +266,28 @@ test("package-manager command honours JS and native npm_execpath", () => {
     packageManagerCommand(["run", "x"], { ...base, npmExecPath: "/usr/lib/node_modules/npm/bin/npm-cli.js" }),
     { command: "/usr/bin/node", args: ["/usr/lib/node_modules/npm/bin/npm-cli.js", "run", "x"], shell: false },
   );
-  assert.deepEqual(
-    packageManagerCommand(["run", "x"], { ...base, npmExecPath: "/opt/pnpm/bin/pnpm.cjs" }),
-    { command: "/usr/bin/node", args: ["/opt/pnpm/bin/pnpm.cjs", "run", "x"], shell: false },
-  );
-  assert.deepEqual(
-    packageManagerCommand(["run", "x"], { ...base, npmExecPath: "/home/u/.bun/bin/bun" }),
-    { command: "/home/u/.bun/bin/bun", args: ["run", "x"], shell: false },
-  );
-  assert.deepEqual(
-    packageManagerCommand(["run", "x"], { ...base, npmExecPath: undefined }),
-    { command: "bun", args: ["run", "x"], shell: false },
-  );
+  assert.deepEqual(packageManagerCommand(["run", "x"], { ...base, npmExecPath: "/opt/pnpm/bin/pnpm.cjs" }), {
+    command: "/usr/bin/node",
+    args: ["/opt/pnpm/bin/pnpm.cjs", "run", "x"],
+    shell: false,
+  });
+  assert.deepEqual(packageManagerCommand(["run", "x"], { ...base, npmExecPath: "/home/u/.bun/bin/bun" }), {
+    command: "/home/u/.bun/bin/bun",
+    args: ["run", "x"],
+    shell: false,
+  });
+  assert.deepEqual(packageManagerCommand(["run", "x"], { ...base, npmExecPath: undefined }), {
+    command: "bun",
+    args: ["run", "x"],
+    shell: false,
+  });
   assert.deepEqual(
     packageManagerCommand(["run", "x"], { ...base, npmExecPath: undefined, hasBunLock: false, platform: "win32" }),
     { command: "npm.cmd", args: ["run", "x"], shell: true },
   );
-  assert.deepEqual(
-    packageManagerCommand(["run", "x"], { ...base, npmExecPath: undefined, hasBunLock: false }),
-    { command: "npm", args: ["run", "x"], shell: false },
-  );
+  assert.deepEqual(packageManagerCommand(["run", "x"], { ...base, npmExecPath: undefined, hasBunLock: false }), {
+    command: "npm",
+    args: ["run", "x"],
+    shell: false,
+  });
 });

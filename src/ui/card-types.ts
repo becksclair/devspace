@@ -76,6 +76,7 @@ export interface ToolResultCard {
 /** Returns the configured machine name when it is present and displayable. */
 export function machineDisplayName(card: { machine?: ToolResultCard["machine"] }): string | undefined {
   const displayName = card.machine?.displayName?.trim();
+
   return displayName || undefined;
 }
 
@@ -159,6 +160,7 @@ export function payloadText(payload: ToolPayload | undefined): string {
     payload?.content
       ?.map((item) => {
         if (item.type === "text") return item.text ?? "";
+
         return `[${item.mimeType ?? "image"} image payload]`;
       })
       .filter(Boolean)
@@ -166,11 +168,9 @@ export function payloadText(payload: ToolPayload | undefined): string {
   );
 }
 
-export function summaryNumber(
-  summary: Record<string, unknown> | undefined,
-  key: string,
-): number | undefined {
+export function summaryNumber(summary: Record<string, unknown> | undefined, key: string): number | undefined {
   const value = summary?.[key];
+
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 

@@ -30,50 +30,86 @@ export class TerminalStore {
   create(input: Omit<TerminalSession, "status" | "createdAt" | "lastUsedAt" | "closedAt">): TerminalSession {
     const now = new Date().toISOString();
     const session: TerminalSession = { ...input, status: "active", createdAt: now, lastUsedAt: now };
-    this.database.db.insert(terminalSessions).values({
-      id: session.id,
-      workspaceSessionId: session.workspaceSessionId,
-      backendSessionName: session.backendSessionName,
-      commandSummary: session.commandSummary,
-      workingDirectory: session.workingDirectory,
-      status: session.status,
-      cols: session.cols,
-      rows: session.rows,
-      retainOnWorkspaceClose: String(session.retainOnWorkspaceClose),
-      createdAt: session.createdAt,
-      lastUsedAt: session.lastUsedAt,
-      closedAt: null,
-    }).run();
+    this.database.db
+      .insert(terminalSessions)
+      .values({
+        id: session.id,
+        workspaceSessionId: session.workspaceSessionId,
+        backendSessionName: session.backendSessionName,
+        commandSummary: session.commandSummary,
+        workingDirectory: session.workingDirectory,
+        status: session.status,
+        cols: session.cols,
+        rows: session.rows,
+        retainOnWorkspaceClose: String(session.retainOnWorkspaceClose),
+        createdAt: session.createdAt,
+        lastUsedAt: session.lastUsedAt,
+        closedAt: null,
+      })
+      .run();
+
     return session;
   }
 
   get(id: string): TerminalSession | undefined {
     const row = this.database.db.select().from(terminalSessions).where(eq(terminalSessions.id, id)).get();
+
     return row ? rowToTerminal(row) : undefined;
   }
 
   listForWorkspace(workspaceSessionId: string, activeOnly = false): TerminalSession[] {
     const rows = activeOnly
-      ? this.database.db.select().from(terminalSessions).where(and(eq(terminalSessions.workspaceSessionId, workspaceSessionId), eq(terminalSessions.status, "active"))).orderBy(desc(terminalSessions.lastUsedAt)).all()
-      : this.database.db.select().from(terminalSessions).where(eq(terminalSessions.workspaceSessionId, workspaceSessionId)).orderBy(desc(terminalSessions.lastUsedAt)).all();
+      ? this.database.db
+          .select()
+          .from(terminalSessions)
+          .where(
+            and(eq(terminalSessions.workspaceSessionId, workspaceSessionId), eq(terminalSessions.status, "active")),
+          )
+          .orderBy(desc(terminalSessions.lastUsedAt))
+          .all()
+      : this.database.db
+          .select()
+          .from(terminalSessions)
+          .where(eq(terminalSessions.workspaceSessionId, workspaceSessionId))
+          .orderBy(desc(terminalSessions.lastUsedAt))
+          .all();
+
     return rows.map(rowToTerminal);
   }
 
   listActive(): TerminalSession[] {
-    return this.database.db.select().from(terminalSessions).where(eq(terminalSessions.status, "active")).orderBy(desc(terminalSessions.lastUsedAt)).all().map(rowToTerminal);
+    return this.database.db
+      .select()
+      .from(terminalSessions)
+      .where(eq(terminalSessions.status, "active"))
+      .orderBy(desc(terminalSessions.lastUsedAt))
+      .all()
+      .map(rowToTerminal);
   }
 
   touch(id: string): void {
-    this.database.db.update(terminalSessions).set({ lastUsedAt: new Date().toISOString() }).where(eq(terminalSessions.id, id)).run();
+    this.database.db
+      .update(terminalSessions)
+      .set({ lastUsedAt: new Date().toISOString() })
+      .where(eq(terminalSessions.id, id))
+      .run();
   }
 
   resize(id: string, cols: number, rows: number): void {
-    this.database.db.update(terminalSessions).set({ cols, rows, lastUsedAt: new Date().toISOString() }).where(eq(terminalSessions.id, id)).run();
+    this.database.db
+      .update(terminalSessions)
+      .set({ cols, rows, lastUsedAt: new Date().toISOString() })
+      .where(eq(terminalSessions.id, id))
+      .run();
   }
 
   mark(id: string, status: TerminalStatus): void {
     const now = new Date().toISOString();
-    this.database.db.update(terminalSessions).set({ status, lastUsedAt: now, closedAt: status === "active" ? null : now }).where(eq(terminalSessions.id, id)).run();
+    this.database.db
+      .update(terminalSessions)
+      .set({ status, lastUsedAt: now, closedAt: status === "active" ? null : now })
+      .where(eq(terminalSessions.id, id))
+      .run();
   }
 
   delete(id: string): void {
@@ -84,6 +120,7 @@ export class TerminalStore {
     const result = this.database.sqlite
       .prepare("delete from terminal_sessions where status <> 'active' and last_used_at < ?")
       .run(cutoff);
+
     return Number(result.changes);
   }
 

@@ -92,7 +92,12 @@ const THREAD_REQUIRED_TOOLS = new Set([
   "t3_thread_transfer",
   "t3_worktree_list",
 ]);
-const CLIENT_REQUEST_ID_TOOLS = new Set(["t3_thread_launch", "t3_thread_send", "t3_thread_interrupt", "t3_thread_update"]);
+const CLIENT_REQUEST_ID_TOOLS = new Set([
+  "t3_thread_launch",
+  "t3_thread_send",
+  "t3_thread_interrupt",
+  "t3_thread_update",
+]);
 /** Read-only T3 tools: safe to retry once after the connection dropped mid-request. */
 const IDEMPOTENT_READ_TOOLS = new Set([
   "t3_project_list",
@@ -156,7 +161,7 @@ const SCHEDULE_DESCRIPTION =
   "Trigger: {type:'interval',everyMs} (everyMs at least 60000), {type:'fixed_time',timeOfDay:'HH:MM',weekdays?} (weekdays 0-6, 0 is Sunday; default every day), or {type:'once',runAt} (ISO-8601).";
 /** T3's own wording addresses the thread's agent ("this thread", "you will act on it yourself"). */
 const WATCH_UNTIL_DESCRIPTION =
-  "How long T3 keeps the watching thread working on the watch. Omit it to keep the current value; a new watch starts at \"checks\". \"checks\": until the PR's checks finish. \"merged\": until the PR merges or closes or the watch is removed. The watch wakes the thread's agent either way.";
+  'How long T3 keeps the watching thread working on the watch. Omit it to keep the current value; a new watch starts at "checks". "checks": until the PR\'s checks finish. "merged": until the PR merges or closes or the watch is removed. The watch wakes the thread\'s agent either way.';
 const ACTIVE_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 const OUTCOME_BY_STATUS: Record<string, "finished" | "failed" | "stopped"> = {
   completed: "finished",
@@ -165,7 +170,14 @@ const OUTCOME_BY_STATUS: Record<string, "finished" | "failed" | "stopped"> = {
   interrupted: "stopped",
   cancelled: "stopped",
 };
-const UNREACHABLE_ERROR_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "EHOSTUNREACH", "ENETUNREACH", "EADDRNOTAVAIL", "EAI_AGAIN"]);
+const UNREACHABLE_ERROR_CODES = new Set([
+  "ECONNREFUSED",
+  "ENOTFOUND",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "EADDRNOTAVAIL",
+  "EAI_AGAIN",
+]);
 
 interface ToolSpec {
   title: string;
@@ -217,7 +229,8 @@ const TOOL_SPECS: Record<string, ToolSpec> = {
   t3_thread_launch: {
     title: "Start a T3 thread",
     readOnly: false,
-    summary: "Start a new T3 Code thread in a project (`projectId`) or a new scratch folder (`scratch: true`), with the task in `message`.",
+    summary:
+      "Start a new T3 Code thread in a project (`projectId`) or a new scratch folder (`scratch: true`), with the task in `message`.",
     note: "The thread starts on this machine; a thread cannot be started on a linked machine from here.",
   },
   t3_thread_send: {
@@ -249,12 +262,14 @@ const TOOL_SPECS: Record<string, ToolSpec> = {
   t3_thread_update: {
     title: "Rename a T3 thread",
     readOnly: false,
-    summary: 'Rename a T3 Code thread (`action: "rename"` with `title`) or regenerate its title (`action: "regenerate_title"`).',
+    summary:
+      'Rename a T3 Code thread (`action: "rename"` with `title`) or regenerate its title (`action: "regenerate_title"`).',
   },
   orchestrator_capabilities: {
     title: "List T3 models",
     readOnly: true,
-    summary: "List the agent providers and models T3 Code can run, with each model's options. The list is short; `search` finds other models.",
+    summary:
+      "List the agent providers and models T3 Code can run, with each model's options. The list is short; `search` finds other models.",
     note: "Name models to the user by their `label`. A provider with `constraints` cannot run now; do not pick its models. Use a provider's `providerInstanceId` as `instanceId` and a model's `id` as `model` in t3_thread_launch or t3_thread_configure `modelSelection`.",
     ownDescription: true,
   },
@@ -315,13 +330,15 @@ const TOOL_SPECS: Record<string, ToolSpec> = {
   link_pull_requests: {
     title: "Link pull requests to a T3 thread",
     readOnly: false,
-    summary: "Link one or more pull requests to a T3 Code thread by URL (`urls`). URLs that are not pull requests come back in `invalidUrls`.",
+    summary:
+      "Link one or more pull requests to a T3 Code thread by URL (`urls`). URLs that are not pull requests come back in `invalidUrls`.",
     note: "`threadId` is required. T3 then shows each PR's state on the thread and settles the thread on merge. Returns `linked` and `alreadyLinked` (PR numbers by repository) and `linkedCount`. Linking wakes no one; use watch_pull_request to have the thread's agent react to PR activity.",
   },
   list_thread_pull_requests: {
     title: "List a T3 thread's pull requests",
     readOnly: true,
-    summary: "List the pull requests linked to a T3 Code thread, with each one's last known state and stack order (bottom to top).",
+    summary:
+      "List the pull requests linked to a T3 Code thread, with each one's last known state and stack order (bottom to top).",
     note: "`threadId` is required. Each entry has `url`, `repository`, `number`, `state` (`open`, `closed`, `merged`, or null before T3's first sync), `watching`, `title`, and its branches. `states` filters, and `nextCursor` pages (50 per page). States are T3's last sync, not a live read of the host.",
   },
   unlink_pull_requests: {
@@ -341,7 +358,8 @@ const TOOL_SPECS: Record<string, ToolSpec> = {
   t3_thread_configure: {
     title: "Read or set a T3 thread's model",
     readOnly: false,
-    summary: "Read a T3 Code thread's provider, model, and modes, or set its provider, model, and options with `modelSelection`.",
+    summary:
+      "Read a T3 Code thread's provider, model, and modes, or set its provider, model, and options with `modelSelection`.",
     note: "`threadId` is required. Without `modelSelection` it only reads and returns `{ threadId, modelSelection, runtimeMode, interactionMode }`. `modelSelection` is `{ instanceId, model, options? }`: a provider's `providerInstanceId` and a model's `id` from orchestrator_capabilities. T3 does not check the model id, so pass one that orchestrator_capabilities lists.",
   },
   t3_thread_transfer: {
@@ -360,7 +378,8 @@ const TOOL_SPECS: Record<string, ToolSpec> = {
   t3_project_read: {
     title: "Read a T3 project",
     readOnly: true,
-    summary: "Read one T3 Code project's full record: its folder, git repository, default model, saved scripts, and tracked git folders.",
+    summary:
+      "Read one T3 Code project's full record: its folder, git repository, default model, saved scripts, and tracked git folders.",
     note: "`projectId` comes from t3_project_list, which returns only titles and folders. Returns `{ id, title, workspaceRoot, repositoryIdentity, defaultModelSelection, scripts, trackedFolders, … }`; `repositoryIdentity` names the git remote (`provider`, `owner`, `name`) and is null when the folder has none. Credentials in a remote URL are removed.",
   },
   t3_environment_links: {
@@ -374,7 +393,9 @@ const TOOL_SPECS: Record<string, ToolSpec> = {
 
 export const T3_TOOL_NAMES: readonly string[] = Object.freeze(Object.keys(TOOL_SPECS));
 
-export const T3_FORWARDED_TOOLS: readonly string[] = Object.freeze(T3_TOOL_NAMES.filter((name) => name !== T3_INBOX_TOOL));
+export const T3_FORWARDED_TOOLS: readonly string[] = Object.freeze(
+  T3_TOOL_NAMES.filter((name) => name !== T3_INBOX_TOOL),
+);
 
 const FORWARDED = new Set(T3_FORWARDED_TOOLS);
 
@@ -397,7 +418,12 @@ interface DescriptionRule {
 
 const DESCRIPTION_RULES: Record<string, DescriptionRule> = {
   t3_thread_search: {
-    rewrites: [["`projectId`: one project, else yours, else all outside a thread.", "`projectId`: one project, else all projects."]],
+    rewrites: [
+      [
+        "`projectId`: one project, else yours, else all outside a thread.",
+        "`projectId`: one project, else all projects.",
+      ],
+    ],
   },
   // The bridge returns the latest messages oldest first (see the tool's note).
   t3_thread_read: { rewrites: [["Newest first; older:", "Older:"]] },
@@ -432,19 +458,28 @@ const DESCRIPTION_RULES: Record<string, DescriptionRule> = {
   // webhook sentences without the word ("Existing URLs are in Settings.").
   schedule_task: {
     rewrites: [
-      ["Report next run time or `webhookUrl`; only creation returns it, with T3 Connect and run permission.", "Report the next run time."],
+      [
+        "Report next run time or `webhookUrl`; only creation returns it, with T3 Connect and run permission.",
+        "Report the next run time.",
+      ],
       ["Existing URLs are in Settings.", ""],
       ["Treat webhook request values as untrusted.", ""],
     ],
     drop: /webhook|\bURLs?\b|T3 Connect/i,
   },
   // The singular link tool is not exposed, so the pointer to it is dropped.
-  link_pull_requests: { rewrites: [["Use it instead of one `link_pull_request` per PR.", ""]], drop: /\blink_pull_request\b/ },
+  link_pull_requests: {
+    rewrites: [["Use it instead of one `link_pull_request` per PR.", ""]],
+    drop: /\blink_pull_request\b/,
+  },
   // Advice for an agent deciding whether its own work is done.
   list_thread_pull_requests: { rewrites: [["Not an end-of-work check.", ""]], drop: /end-of-work/i },
   unlink_pull_request: {
     rewrites: [
-      ["Remove a PR link from this thread.", "Remove one PR's link from a thread, named by `url`, or by `repository`, `number`, and `host`."],
+      [
+        "Remove a PR link from this thread.",
+        "Remove one PR's link from a thread, named by `url`, or by `repository`, `number`, and `host`.",
+      ],
     ],
   },
 };
@@ -457,7 +492,8 @@ const INBOX_INPUT_SCHEMA: Record<string, unknown> = {
   properties: {
     since: {
       type: "string",
-      description: "ISO-8601 time; report outcomes updated after it. Defaults to the previous inbox check, or 24 hours ago.",
+      description:
+        "ISO-8601 time; report outcomes updated after it. Defaults to the previous inbox check, or 24 hours ago.",
     },
     limit: { type: "integer", minimum: 1, maximum: INBOX_MAX_LIMIT, description: "Maximum `new` items (default 8)." },
   },
@@ -545,6 +581,7 @@ class T3ConnectError extends Error {
 
 export function t3SessionLabel(stateDir: string): string {
   const digest = createHash("sha256").update(resolve(stateDir)).digest("hex");
+
   return `devspace-t3-bridge:${digest.slice(0, 10)}`;
 }
 
@@ -552,10 +589,12 @@ export function createT3CliRunner(cliPath: string, secretNames: string[]): T3Cli
   return {
     run(args: string[], signal?: AbortSignal): Promise<string> {
       const command = cliCommandName(args);
+
       return new Promise<string>((resolveRun, rejectRun) => {
         let settled = false;
         const finish = (error: Error | undefined, stdout?: string): void => {
           if (settled) return;
+
           settled = true;
           clearTimeout(timer);
           if (error) rejectRun(error);
@@ -576,8 +615,10 @@ export function createT3CliRunner(cliPath: string, secretNames: string[]): T3Cli
           if (size > CLI_MAX_STDOUT_BYTES) {
             overflow = true;
             child.kill("SIGKILL");
+
             return;
           }
+
           chunks.push(chunk);
         });
         // The launcher may print harmless Electron warnings; stderr is drained and never surfaced.
@@ -602,6 +643,7 @@ export function createT3CliRunner(cliPath: string, secretNames: string[]): T3Cli
 export function createT3OriginResolver(config: T3BridgeConfig): () => Promise<string> {
   return async () => {
     if (config.url) return httpOrigin(config.url);
+
     let parsed: unknown;
     try {
       parsed = JSON.parse(await readFile(config.runtimeFile, "utf8"));
@@ -610,6 +652,7 @@ export function createT3OriginResolver(config: T3BridgeConfig): () => Promise<st
     }
     const origin = isRecord(parsed) ? parsed.origin : undefined;
     if (typeof origin !== "string") throw new T3UnreachableError();
+
     return httpOrigin(origin);
   };
 }
@@ -617,11 +660,17 @@ export function createT3OriginResolver(config: T3BridgeConfig): () => Promise<st
 function httpOrigin(value: string): string {
   const url = URL.parse(value.trim());
   if (!url || (url.protocol !== "http:" && url.protocol !== "https:")) throw new T3UnreachableError();
+
   return url.origin;
 }
 
 function cliCommandName(args: string[]): string {
-  return args.slice(0, 3).filter((arg) => !arg.startsWith("-")).join(" ") || "command";
+  return (
+    args
+      .slice(0, 3)
+      .filter((arg) => !arg.startsWith("-"))
+      .join(" ") || "command"
+  );
 }
 
 /** Parses the CLI's JSON stdout, tolerating banner lines around it. Never echoes stdout. */
@@ -636,9 +685,11 @@ function parseCliJson(stdout: string, command: string): unknown {
   for (let start = 0; start < lines.length; start++) {
     const head = lines[start]!.trimStart();
     if (!head.startsWith("{") && !head.startsWith("[")) continue;
+
     for (let end = lines.length; end > start; end--) {
       const tail = lines[end - 1]!.trimEnd();
       if (!tail.endsWith("}") && !tail.endsWith("]")) continue;
+
       try {
         return JSON.parse(lines.slice(start, end).join("\n"));
       } catch {
@@ -670,13 +721,16 @@ export function createT3TokenProvider(options: {
     const listCommand = ["auth", "session", "list", "--json"];
     const sessions = parseCliJson(await runner.run(listCommand), cliCommandName(listCommand));
     if (!Array.isArray(sessions)) throw new Error("T3 CLI auth session list did not print a list.");
+
     let revoked = 0;
     for (const session of sessions) {
       if (!isRecord(session) || typeof session.sessionId !== "string") continue;
       if (!isRecord(session.client) || session.client.label !== label) continue;
+
       await runner.run(["auth", "session", "revoke", session.sessionId]);
       revoked += 1;
     }
+
     return revoked;
   };
 
@@ -688,7 +742,12 @@ export function createT3TokenProvider(options: {
       throw new T3UnreachableError();
     }
     // Reachability first, so a stopped T3 does not leave dangling pairing codes.
-    const metadata = await oauthRequest(fetchImpl, `${origin}/.well-known/oauth-protected-resource`, { method: "GET" }, "resource metadata");
+    const metadata = await oauthRequest(
+      fetchImpl,
+      `${origin}/.well-known/oauth-protected-resource`,
+      { method: "GET" },
+      "resource metadata",
+    );
     const resource = typeof metadata.resource === "string" && metadata.resource ? metadata.resource : `${origin}/mcp`;
 
     // The cached token's session carries this label, so after a revocation it must not be reused
@@ -762,6 +821,7 @@ export function createT3TokenProvider(options: {
     );
     const accessToken = typeof tokenResponse.access_token === "string" ? tokenResponse.access_token : "";
     if (!accessToken) throw new Error("T3 Code token exchange did not return an access token.");
+
     const lifetimeMs =
       typeof tokenResponse.expires_in === "number" && tokenResponse.expires_in > 0
         ? tokenResponse.expires_in * 1000
@@ -771,6 +831,7 @@ export function createT3TokenProvider(options: {
       expiresAt: now() + lifetimeMs,
       renewMarginMs: Math.min(TOKEN_RENEW_MARGIN_MS, lifetimeMs * TOKEN_RENEW_FRACTION),
     };
+
     return accessToken;
   };
 
@@ -778,18 +839,21 @@ export function createT3TokenProvider(options: {
     minting ??= mint().finally(() => {
       minting = undefined;
     });
+
     return minting;
   };
 
   return {
     async getToken(): Promise<string> {
       if (current && current.expiresAt - now() > current.renewMarginMs) return current.token;
+
       const previous = current;
       try {
         return await startMint();
       } catch (error) {
         // Renewal is early; a still-valid token keeps working when the renewal fails.
         if (previous && previous === current && previous.expiresAt > now()) return previous.token;
+
         throw error;
       }
     },
@@ -809,12 +873,14 @@ async function oauthRequest(fetchImpl: typeof fetch, url: string, init: RequestI
     response = await fetchImpl(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(OAUTH_TIMEOUT_MS) });
   } catch (error) {
     if (isUnreachableError(error)) throw new T3UnreachableError();
+
     throw new Error(`T3 Code ${step} request failed.`);
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
     throw new Error(`T3 Code ${step} failed with HTTP ${response.status}.`);
   }
+
   let body: unknown;
   try {
     body = await response.json();
@@ -822,6 +888,7 @@ async function oauthRequest(fetchImpl: typeof fetch, url: string, init: RequestI
     throw new Error(`T3 Code ${step} returned invalid JSON.`);
   }
   if (!isRecord(body)) throw new Error(`T3 Code ${step} returned an unexpected response.`);
+
   return body;
 }
 
@@ -897,10 +964,14 @@ export class T3Bridge {
       if (failedAt !== undefined && this.now() - failedAt < CATALOG_FALLBACK_MS) {
         void this.loadCatalog().catch(() => undefined);
       } else {
-        await withTimeout(this.loadCatalog().catch(() => undefined), this.catalogTimeoutMs);
+        await withTimeout(
+          this.loadCatalog().catch(() => undefined),
+          this.catalogTimeoutMs,
+        );
         if (!this.liveTools) this.catalogFailedAt = this.now();
       }
     }
+
     return T3_TOOL_NAMES.map((name) => this.definition(name));
   }
 
@@ -914,20 +985,26 @@ export class T3Bridge {
       if (name !== T3_INBOX_TOOL && !FORWARDED.has(name)) return errorResult(`${name} is not a DevSpace T3 tool.`);
       // The bridge acts on its own machine only. Dropping the field would run the call here while
       // the caller believes it ran on the machine it named.
-      if (input.environmentId !== undefined && input.environmentId !== null) return errorResult(T3_ENVIRONMENT_REJECTED_MESSAGE);
+      if (input.environmentId !== undefined && input.environmentId !== null)
+        return errorResult(T3_ENVIRONMENT_REJECTED_MESSAGE);
+
       return withLocalThreadHint(await this.route(name, input, signal));
     } catch (error) {
       if (error instanceof T3ToolError) return withLocalThreadHint(error.result);
       if (error instanceof T3CallError) return errorResult(error.message);
+
       this.log("warn", "t3_bridge_call_failed", { tool: name, error: error instanceof Error ? error.name : "unknown" });
+
       return errorResult(sentFailureMessage(name));
     }
   }
 
   private async route(name: string, input: Args, signal?: AbortSignal): Promise<CallToolResult> {
     if (name === T3_INBOX_TOOL) return await this.inbox(input, signal);
+
     const shaped = shapeArguments(name, input);
     if (typeof shaped === "string") return errorResult(shaped);
+
     switch (name) {
       case "t3_thread_read":
         return await this.readThread(shaped, signal);
@@ -944,6 +1021,7 @@ export class T3Bridge {
         // T3 also returns `notListed`, which tells an agent inside a thread to call a linking tool
         // that is not exposed here.
         const data = await this.invokeData(name, name, shaped, signal);
+
         return jsonResult({ environmentId: data.environmentId ?? null, links: records(data.links) });
       }
       case "t3_project_create":
@@ -953,17 +1031,22 @@ export class T3Bridge {
         const revision = this.projectTitleRevisions.get(String(shaped.projectId));
         const result = await this.invoke(name, name, shaped, signal);
         if (result.isError) return result;
+
         const project = resultRecord(result);
         // A read answers with the title it saw when it ran. If this project's title was cached
         // while the read was in flight (a rename finished first), the read's may be the older one.
         const stale = name === "t3_project_read" && revision !== this.projectTitleRevisions.get(String(project.id));
         if (!stale) this.rememberTitle(project);
         if (typeof project.id === "string") this.projectMisses.delete(project.id);
+
         return isRecord(project.repositoryIdentity) ? jsonResult(withoutRemoteCredentials(project)) : result;
       }
       case "watch_pull_request": {
         const refusal = await this.watchRefusal(shaped, signal);
-        return refusal === undefined ? withoutNext(await this.invoke(name, name, watchArguments(shaped), signal)) : errorResult(refusal);
+
+        return refusal === undefined
+          ? withoutNext(await this.invoke(name, name, watchArguments(shaped), signal))
+          : errorResult(refusal);
       }
       case "unwatch_pull_request":
       case "link_pull_requests":
@@ -999,12 +1082,16 @@ export class T3Bridge {
         );
         for (const tool of result.tools) {
           if (FORWARDED.has(tool.name)) {
-            tools.set(tool.name, { description: tool.description, inputSchema: tool.inputSchema as Record<string, unknown> });
+            tools.set(tool.name, {
+              description: tool.description,
+              inputSchema: tool.inputSchema as Record<string, unknown>,
+            });
           }
         }
         cursor = result.nextCursor;
         if (!cursor) break;
       }
+
       return tools;
     })
       .then((tools) => {
@@ -1014,6 +1101,7 @@ export class T3Bridge {
       .finally(() => {
         this.catalogLoad = undefined;
       });
+
     return this.catalogLoad;
   }
 
@@ -1040,6 +1128,7 @@ export class T3Bridge {
         live: this.liveTools !== undefined,
       };
     }
+
     const tool = this.liveTools?.get(name);
     if (!tool) {
       return {
@@ -1051,6 +1140,7 @@ export class T3Bridge {
         live: false,
       };
     }
+
     return {
       name,
       title: spec.title,
@@ -1074,8 +1164,10 @@ export class T3Bridge {
           created.connection = connection;
           if (this.slot !== created) {
             this.retire(connection);
+
             return;
           }
+
           // Refresh the catalog on every new session (single-flight with the first fetch).
           void this.loadCatalog().catch(() => undefined);
         },
@@ -1113,6 +1205,7 @@ export class T3Bridge {
       throw error;
     }
     this.log("debug", "t3_bridge_connected", { origin });
+
     return connection;
   }
 
@@ -1147,12 +1240,14 @@ export class T3Bridge {
     let retiredRetried = false;
     const retryCredential = async (rejectedToken: string): Promise<void> => {
       if (authRetried) throw new T3CallError(T3_CREDENTIAL_REJECTED_MESSAGE);
+
       authRetried = true;
       this.log("debug", "t3_bridge_retry", { tool: label, reason: "credential_rejected" });
       await this.renewTokenOrFail(rejectedToken);
     };
     for (;;) {
       if (signal?.aborted) throw new T3CallError(sentFailureMessage(label));
+
       let connection: T3Connection;
       try {
         connection = await this.acquire();
@@ -1161,6 +1256,7 @@ export class T3Bridge {
           await retryCredential(error.token);
           continue;
         }
+
         throw this.connectFailure(error);
       }
       if (connection.retired && !retiredRetried) {
@@ -1168,6 +1264,7 @@ export class T3Bridge {
         retiredRetried = true;
         continue;
       }
+
       connection.inFlight += 1;
       try {
         return await operation(connection.client);
@@ -1179,8 +1276,13 @@ export class T3Bridge {
           // T3 answered with a JSON-RPC error: the session is healthy and the call did not run.
           throw new T3CallError(`T3 Code could not run ${label}: ${error.message}`);
         }
+
         const status = httpStatus(error);
-        this.log("debug", "t3_bridge_request_failed", { tool: label, status: status ?? null, codes: errorCodes(error) });
+        this.log("debug", "t3_bridge_request_failed", {
+          tool: label,
+          status: status ?? null,
+          codes: errorCodes(error),
+        });
         this.retire(connection);
         if (status === 401) {
           await retryCredential(connection.token);
@@ -1197,6 +1299,7 @@ export class T3Bridge {
           this.log("debug", "t3_bridge_retry", { tool: label, reason: "connection_failed" });
           continue;
         }
+
         throw await this.sentFailure(label);
       } finally {
         connection.inFlight -= 1;
@@ -1210,7 +1313,9 @@ export class T3Bridge {
    * pooled sockets and streams mid-request), report it as unreachable instead.
    */
   private async sentFailure(label: string): Promise<T3CallError> {
-    return (await this.reachable()) ? new T3CallError(sentFailureMessage(label)) : new T3CallError(T3_UNREACHABLE_MESSAGE);
+    return (await this.reachable())
+      ? new T3CallError(sentFailureMessage(label))
+      : new T3CallError(T3_UNREACHABLE_MESSAGE);
   }
 
   /**
@@ -1231,6 +1336,7 @@ export class T3Bridge {
         signal: AbortSignal.timeout(REACHABILITY_TIMEOUT_MS),
       });
       await response.body?.cancel().catch(() => undefined);
+
       return true;
     } catch (error) {
       return !isUnreachableError(error);
@@ -1241,6 +1347,7 @@ export class T3Bridge {
     try {
       const current = await this.tokenProvider.getToken();
       if (current !== failedToken) return; // another caller already renewed it
+
       this.log("info", "t3_bridge_credential_refresh", {});
       await this.tokenProvider.refresh();
     } catch (error) {
@@ -1253,11 +1360,14 @@ export class T3Bridge {
     if (error instanceof T3ConnectError) {
       // Any failure while opening the session means the tool call was never sent.
       this.log("debug", "t3_bridge_unreachable", { status: httpStatus(error.reason) ?? null });
+
       return new T3CallError(T3_UNREACHABLE_MESSAGE);
     }
     if (isUnreachableError(error)) return new T3CallError(T3_UNREACHABLE_MESSAGE);
+
     const detail = error instanceof Error ? error.message : "unknown error";
     this.log("warn", "t3_bridge_credential_failed", { error: detail });
+
     return new T3CallError(`T3 Code credential setup failed: ${detail}`);
   }
 
@@ -1268,6 +1378,7 @@ export class T3Bridge {
    */
   private invoke(label: string, tool: string, args: Args, signal?: AbortSignal, read = false): Promise<CallToolResult> {
     const retryAfterSend = read || retrySafe(tool, args);
+
     return this.withConnection(label, retryAfterSend, signal, async (client) => {
       // The SDK never removes its abort listener from a request's signal, so each request gets its
       // own signal, linked to the caller's only while the request is in flight.
@@ -1289,6 +1400,7 @@ export class T3Bridge {
   private async invokeData(label: string, tool: string, args: Args, signal?: AbortSignal, read = false): Promise<Args> {
     const result = await this.invoke(label, tool, args, signal, read);
     if (result.isError) throw new T3ToolError(result);
+
     return resultRecord(result);
   }
 
@@ -1315,9 +1427,12 @@ export class T3Bridge {
       if (now - missedAt >= PROJECT_MISS_TTL_MS) this.projectMisses.delete(id);
     }
     const unknown = new Set(
-      projectIds.filter((id): id is string => typeof id === "string" && !this.projectTitles.has(id) && !this.projectMisses.has(id)),
+      projectIds.filter(
+        (id): id is string => typeof id === "string" && !this.projectTitles.has(id) && !this.projectMisses.has(id),
+      ),
     );
     if (unknown.size === 0) return;
+
     try {
       await this.loadProjects();
     } catch {
@@ -1337,6 +1452,7 @@ export class T3Bridge {
     })().finally(() => {
       this.projectLoad = undefined;
     });
+
     return this.projectLoad;
   }
 
@@ -1344,7 +1460,12 @@ export class T3Bridge {
   private async *projectPages(label: string, signal?: AbortSignal): AsyncGenerator<Args[]> {
     let cursor: unknown;
     for (let page = 0; page < PROJECT_MAX_PAGES; page++) {
-      const data = await this.invokeData(label, "t3_project_list", { limit: 100, ...(typeof cursor === "number" ? { cursor } : {}) }, signal);
+      const data = await this.invokeData(
+        label,
+        "t3_project_list",
+        { limit: 100, ...(typeof cursor === "number" ? { cursor } : {}) },
+        signal,
+      );
       yield records(data.projects);
       cursor = data.nextCursor;
       if (typeof cursor !== "number") return;
@@ -1355,14 +1476,20 @@ export class T3Bridge {
     if (name === "t3_project_list") {
       const rows = records(data.projects);
       for (const row of rows) this.rememberTitle(row);
+
       return {
-        projects: rows.map((row) => ({ projectId: row.id ?? row.projectId, title: row.title, workspaceRoot: row.workspaceRoot })),
+        projects: rows.map((row) => ({
+          projectId: row.id ?? row.projectId,
+          title: row.title,
+          workspaceRoot: row.workspaceRoot,
+        })),
         nextCursor: data.nextCursor ?? null,
       };
     }
     if (name === "t3_thread_list") {
       const rows = records(data.threads);
       await this.ensureProjectTitles(rows.map((row) => row.projectId));
+
       return {
         threads: rows.map((row) => ({
           threadId: row.threadId,
@@ -1377,8 +1504,10 @@ export class T3Bridge {
         total: data.total ?? rows.length,
       };
     }
+
     const rows = records(data.matches);
     await this.ensureProjectTitles(rows.map((row) => row.projectId));
+
     return {
       matches: rows.map((row) => ({
         threadId: row.threadId,
@@ -1404,20 +1533,29 @@ export class T3Bridge {
     const label = "watch_pull_request";
     let keys: string[];
     try {
-      const detail = await this.invokeData(label, "t3_thread_read", { threadId: args.threadId, limit: 1, maxCharsPerItem: 1 }, signal);
+      const detail = await this.invokeData(
+        label,
+        "t3_thread_read",
+        { threadId: args.threadId, limit: 1, maxCharsPerItem: 1 },
+        signal,
+      );
       const projectId = isRecord(detail.thread) ? detail.thread.projectId : undefined;
       keys = nonEmptyString(projectId) ? await this.repositoryKeys(label, projectId, signal) : [];
     } catch (error) {
       // These are reads that come before the watch: when one is lost, the watch has not run.
-      if (error instanceof T3CallError && error.message === sentFailureMessage(label)) throw new T3CallError(WATCH_NOT_SENT_MESSAGE);
+      if (error instanceof T3CallError && error.message === sentFailureMessage(label))
+        throw new T3CallError(WATCH_NOT_SENT_MESSAGE);
+
       throw error;
     }
     if (keys.length === 0) {
       return "watch_pull_request watches only pull requests of the thread's own repository, and this thread's project has no recognised git remote. Use link_pull_requests to track a pull request without a watch.";
     }
+
     const target = watchedRepository(args, keys[0]!);
     // Without a target T3 answers with its own message and watches nothing.
     if (target === null || (target !== undefined && keys.includes(target))) return undefined;
+
     return `watch_pull_request watches only pull requests of the thread's own repository (${keys.join(" or ")}), and this one is not in it. A watch lets anyone who can comment on the pull request start turns for the thread's agent. Use link_pull_requests to track it without a watch.`;
   }
 
@@ -1432,13 +1570,16 @@ export class T3Bridge {
       for await (const rows of this.projectPages(label, signal)) {
         const row = rows.find((project) => project.id === projectId);
         if (!row) continue;
+
         identity = row.repositoryIdentity;
         break;
       }
     }
     if (!isRecord(identity)) return [];
+
     const origin = isRecord(identity.origin) ? identity.origin.canonicalKey : undefined;
     const keys = [identity.canonicalKey, origin].filter(nonEmptyString).map((key) => key.toLowerCase());
+
     return [...new Set(keys.filter((key) => REPOSITORY_KEY.test(key)))];
   }
 
@@ -1460,14 +1601,21 @@ export class T3Bridge {
 
   private async readThread(args: Args, signal?: AbortSignal): Promise<CallToolResult> {
     if (!nonEmptyString(args.threadId)) return errorResult(missingThreadMessage());
+
     const limit = positiveInteger(args.limit) ?? READ_DEFAULT_LIMIT;
     const maxCharsPerItem = positiveInteger(args.maxCharsPerItem) ?? READ_DEFAULT_MAX_CHARS;
     if (args.afterPosition !== undefined || args.beforePosition !== undefined || args.itemId !== undefined) {
       // A positioned read is T3's own page: `beforePosition` returns the items just before it.
-      const data = await this.invokeData("t3_thread_read", "t3_thread_read", { ...args, limit, maxCharsPerItem }, signal);
+      const data = await this.invokeData(
+        "t3_thread_read",
+        "t3_thread_read",
+        { ...args, limit, maxCharsPerItem },
+        signal,
+      );
       const thread = isRecord(data.thread) ? data.thread : {};
       await this.ensureProjectTitles([thread.projectId]);
       const earlierPosition = typeof data.earlierPosition === "number" ? data.earlierPosition : null;
+
       return jsonResult({
         thread: this.compactThread(thread),
         items: records(data.items).map(compactItem),
@@ -1477,10 +1625,17 @@ export class T3Bridge {
         hasMore: data.hasMore === true,
       });
     }
-    const tail = await this.tailRead("t3_thread_read", args.threadId, { limit, maxCharsPerItem, view: args.view ?? "messages" }, signal);
+
+    const tail = await this.tailRead(
+      "t3_thread_read",
+      args.threadId,
+      { limit, maxCharsPerItem, view: args.view ?? "messages" },
+      signal,
+    );
     await this.ensureProjectTitles([tail.thread.projectId]);
     // Like T3's `earlierPosition`: the first returned item's position while earlier items exist.
     const firstPosition = tail.items[0]?.position;
+
     return jsonResult({
       thread: this.compactThread(tail.thread),
       items: tail.items.map(compactItem),
@@ -1513,8 +1668,10 @@ export class T3Bridge {
         // Older items exist in this view when the scan found more than it kept, or T3 reports items
         // before the first one found. A window with nothing in view cannot tell, so it says yes.
         const olderAvailable = total > options.limit || earlierInView || (afterPosition !== undefined && total === 0);
+
         return { thread, items, olderAvailable };
       }
+
       window *= 4;
     }
   }
@@ -1554,8 +1711,10 @@ export class T3Bridge {
       const next = data.nextPosition;
       if (data.hasMore !== true || pageItems.length === 0 || typeof next !== "number") break;
       if (cursor !== undefined && next <= cursor) break;
+
       cursor = next;
     }
+
     return { items, total, earlierInView };
   }
 
@@ -1573,16 +1732,24 @@ export class T3Bridge {
     let since: number;
     if (explicit) {
       const parsed = typeof args.since === "string" ? Date.parse(args.since) : Number.NaN;
-      if (Number.isNaN(parsed)) return errorResult("since must be an ISO-8601 timestamp, for example 2026-11-09T17:00:00Z.");
+      if (Number.isNaN(parsed))
+        return errorResult("since must be an ISO-8601 timestamp, for example 2026-11-09T17:00:00Z.");
+
       since = parsed;
     } else {
       since = this.inboxCursor ?? checkedAt - DAY_MS;
     }
     let limit = INBOX_DEFAULT_LIMIT;
     if (args.limit !== undefined && args.limit !== null) {
-      if (typeof args.limit !== "number" || !Number.isInteger(args.limit) || args.limit < 1 || args.limit > INBOX_MAX_LIMIT) {
+      if (
+        typeof args.limit !== "number" ||
+        !Number.isInteger(args.limit) ||
+        args.limit < 1 ||
+        args.limit > INBOX_MAX_LIMIT
+      ) {
         return errorResult(`limit must be an integer from 1 to ${INBOX_MAX_LIMIT}.`);
       }
+
       limit = args.limit;
     }
 
@@ -1602,7 +1769,9 @@ export class T3Bridge {
     const inspected = active.slice(0, INBOX_MAX_INSPECTED);
     let uninspected = active.length - inspected.length;
     let running = 0;
-    const attention = await mapWithConcurrency(inspected, INBOX_CONCURRENCY, (row) => this.pendingAttention(row, signal));
+    const attention = await mapWithConcurrency(inspected, INBOX_CONCURRENCY, (row) =>
+      this.pendingAttention(row, signal),
+    );
     const needsYou: Array<Record<string, unknown>> = [];
     inspected.forEach((row, index) => {
       const pending = attention[index];
@@ -1617,7 +1786,9 @@ export class T3Bridge {
     const outcomes = rows.flatMap((row) => {
       const outcome = OUTCOME_BY_STATUS[String(row.status)];
       if (!outcome) return [];
+
       const updatedMs = typeof row.updatedAt === "string" ? Date.parse(row.updatedAt) : Number.NaN;
+
       return [{ row, outcome, updatedMs, key: `${String(row.threadId)} ${String(row.updatedAt)}` }];
     });
     const fresh = outcomes
@@ -1644,15 +1815,18 @@ export class T3Bridge {
       for (const entry of shown) this.inboxReported.add(entry.key);
       for (const key of this.inboxReported) {
         if (this.inboxReported.size <= INBOX_MAX_REPORTED) break;
+
         this.inboxReported.delete(key);
       }
     }
+
     return jsonResult({
       needsYou,
       needsYouIncomplete,
       ...(needsYouIncomplete ? { uninspected } : {}),
       new: shown.map((entry) => {
         const preview = previewByEntry.get(entry);
+
         return {
           ...summary(entry.row),
           outcome: entry.outcome,
@@ -1688,13 +1862,16 @@ export class T3Bridge {
       for (const row of records(data.threads)) {
         // Offset paging can repeat a row that moved up between pages.
         if (seen.has(row.threadId)) continue;
+
         seen.add(row.threadId);
         rows.push(row);
       }
       const next = data.nextCursor;
       if (typeof next !== "number" || (cursor !== undefined && next <= cursor)) return { rows, truncated: false };
+
       cursor = next;
     }
+
     return { rows, truncated: true };
   }
 
@@ -1705,28 +1882,50 @@ export class T3Bridge {
   private async pendingAttention(row: Args, signal?: AbortSignal): Promise<Record<string, unknown> | undefined | null> {
     const threadId = row.threadId;
     if (!nonEmptyString(threadId)) return null;
+
     let pendingCount: unknown;
     try {
-      const detail = await this.invokeData(T3_INBOX_TOOL, "t3_thread_read", { threadId, limit: 1, maxCharsPerItem: 1 }, signal);
+      const detail = await this.invokeData(
+        T3_INBOX_TOOL,
+        "t3_thread_read",
+        { threadId, limit: 1, maxCharsPerItem: 1 },
+        signal,
+      );
       pendingCount = isRecord(detail.thread) ? detail.thread.pendingRequestCount : undefined;
     } catch (error) {
       if (error instanceof T3ToolError) return null;
+
       throw error;
     }
     if (typeof pendingCount !== "number" || pendingCount <= 0) return undefined;
+
     let requestId: string | undefined;
     try {
-      const listed = await this.invokeData(T3_INBOX_TOOL, "t3_pending_request", { action: "list", threadId }, signal, true);
+      const listed = await this.invokeData(
+        T3_INBOX_TOOL,
+        "t3_pending_request",
+        { action: "list", threadId },
+        signal,
+        true,
+      );
       requestId = Array.isArray(listed.requestIds) ? listed.requestIds.find(nonEmptyString) : undefined;
     } catch (error) {
       if (!(error instanceof T3ToolError)) throw error;
     }
     // t3_pending_request lists questions only; anything else pending is an approval for the T3 app.
     if (!requestId) return { kind: "approval" };
+
     try {
-      const request = await this.invokeData(T3_INBOX_TOOL, "t3_pending_request", { action: "read", threadId, requestId }, signal, true);
+      const request = await this.invokeData(
+        T3_INBOX_TOOL,
+        "t3_pending_request",
+        { action: "read", threadId, requestId },
+        signal,
+        true,
+      );
       const question = records(request.questions)[0];
       if (!question) return { kind: "question", requestId };
+
       return {
         kind: "question",
         requestId,
@@ -1738,12 +1937,14 @@ export class T3Bridge {
       };
     } catch (error) {
       if (error instanceof T3ToolError) return { kind: "question", requestId };
+
       throw error;
     }
   }
 
   private async preview(row: Args, signal?: AbortSignal): Promise<string | undefined> {
     if (!nonEmptyString(row.threadId)) return undefined;
+
     try {
       const tail = await this.tailRead(
         T3_INBOX_TOOL,
@@ -1751,10 +1952,14 @@ export class T3Bridge {
         { limit: 4, maxCharsPerItem: INBOX_PREVIEW_CHARS, view: "messages" },
         signal,
       );
-      const last = [...tail.items].reverse().find((item) => item.type === "assistant_message" && typeof item.text === "string");
+      const last = [...tail.items]
+        .reverse()
+        .find((item) => item.type === "assistant_message" && typeof item.text === "string");
+
       return last ? (last.text as string).slice(0, INBOX_PREVIEW_CHARS) : undefined;
     } catch (error) {
       if (error instanceof T3ToolError) return undefined;
+
       throw error;
     }
   }
@@ -1774,6 +1979,7 @@ const sharedBridges = new Map<string, T3Bridge>();
 export function sharedT3Bridge(config: ServerConfig): T3Bridge | undefined {
   const t3 = config.t3;
   if (!t3?.enabled) return undefined;
+
   const key = JSON.stringify([t3.cliPath, t3.runtimeFile, t3.url ?? null, resolve(config.stateDir)]);
   let bridge = sharedBridges.get(key);
   if (!bridge) {
@@ -1785,6 +1991,7 @@ export function sharedT3Bridge(config: ServerConfig): T3Bridge | undefined {
     });
     sharedBridges.set(key, bridge);
   }
+
   return bridge;
 }
 
@@ -1793,7 +2000,11 @@ export async function closeSharedT3Bridges(): Promise<void> {
   await Promise.all([...sharedBridges.values()].map((bridge) => bridge.close().catch(() => undefined)));
 }
 
-export async function registerT3Tools(server: McpServer, bridge: T3Bridge, annotationProfile: AnnotationProfile): Promise<void> {
+export async function registerT3Tools(
+  server: McpServer,
+  bridge: T3Bridge,
+  annotationProfile: AnnotationProfile,
+): Promise<void> {
   const definitions = await bridge.toolDefinitions();
   for (const definition of definitions) {
     server.registerTool(
@@ -1814,7 +2025,9 @@ export async function registerT3Tools(server: McpServer, bridge: T3Bridge, annot
       async (input, ctx) => {
         const result = await bridge.call(definition.name, isRecord(input) ? input : {}, ctx.mcpReq.signal);
         if (result.content.length > 0) return result;
+
         const text = result.structuredContent !== undefined ? JSON.stringify(result.structuredContent) : "";
+
         return { ...result, content: [{ type: "text", text }] };
       },
     );
@@ -1834,6 +2047,7 @@ function inputSchemaToZod(schema: Record<string, unknown>): z.ZodTypeAny {
 function toZod(schema: unknown): z.ZodTypeAny {
   if (schema === false) return z.never();
   if (!isRecord(schema)) return z.unknown();
+
   // JSON Schema keywords combine with AND: the schema's own type, then each composite.
   const parts: z.ZodTypeAny[] = [];
   const base = baseToZod(schema);
@@ -1843,7 +2057,11 @@ function toZod(schema: unknown): z.ZodTypeAny {
     if (Array.isArray(options) && options.length > 0) parts.push(unionOf(options.map(toZod)));
   }
   if (Array.isArray(schema.allOf)) parts.push(...schema.allOf.map(toZod));
-  const combined = parts.reduce<z.ZodTypeAny | undefined>((all, part) => (all ? z.intersection(all, part) : part), undefined);
+  const combined = parts.reduce<z.ZodTypeAny | undefined>(
+    (all, part) => (all ? z.intersection(all, part) : part),
+    undefined,
+  );
+
   return described(combined ?? z.unknown(), schema);
 }
 
@@ -1855,14 +2073,18 @@ function baseToZod(schema: Record<string, unknown>): z.ZodTypeAny | undefined {
     if (values.length > 0 && values.every((value): value is string => typeof value === "string")) {
       return z.enum(values as [string, ...string[]]);
     }
+
     return unionOf(values.map(literalOf));
   }
   if (Array.isArray(schema.type)) {
-    return unionOf(schema.type.filter((type): type is string => typeof type === "string").map((type) => typedToZod(schema, type)));
+    return unionOf(
+      schema.type.filter((type): type is string => typeof type === "string").map((type) => typedToZod(schema, type)),
+    );
   }
   if (typeof schema.type === "string") return typedToZod(schema, schema.type);
   if (isRecord(schema.properties) || schema.additionalProperties !== undefined) return objectToZod(schema);
   if (schema.items !== undefined) return typedToZod(schema, "array");
+
   return undefined;
 }
 
@@ -1883,6 +2105,7 @@ function typedToZod(schema: Record<string, unknown>, type: string): z.ZodTypeAny
           // an unsupported pattern is not enforced here; T3 validates it
         }
       }
+
       return text;
     }
     case "number":
@@ -1892,12 +2115,14 @@ function typedToZod(schema: Record<string, unknown>, type: string): z.ZodTypeAny
       if (typeof schema.maximum === "number") number = number.max(schema.maximum);
       if (typeof schema.exclusiveMinimum === "number") number = number.gt(schema.exclusiveMinimum);
       if (typeof schema.exclusiveMaximum === "number") number = number.lt(schema.exclusiveMaximum);
+
       return number;
     }
     case "array": {
       let array = z.array(toZod(schema.items ?? {}));
       if (typeof schema.minItems === "number") array = array.min(schema.minItems);
       if (typeof schema.maxItems === "number") array = array.max(schema.maxItems);
+
       return array;
     }
     case "object":
@@ -1909,7 +2134,9 @@ function typedToZod(schema: Record<string, unknown>, type: string): z.ZodTypeAny
 
 function objectToZod(schema: Record<string, unknown>): z.ZodTypeAny {
   const properties = isRecord(schema.properties) ? schema.properties : {};
-  const required = new Set(Array.isArray(schema.required) ? schema.required.filter((key) => typeof key === "string") : []);
+  const required = new Set(
+    Array.isArray(schema.required) ? schema.required.filter((key) => typeof key === "string") : [],
+  );
   const shape: Record<string, z.ZodTypeAny> = {};
   for (const [key, property] of Object.entries(properties)) {
     const field = toZod(property);
@@ -1918,6 +2145,7 @@ function objectToZod(schema: Record<string, unknown>): z.ZodTypeAny {
   const extra = schema.additionalProperties;
   if (extra === false) return z.object(shape);
   if (isRecord(extra)) return z.object(shape).catchall(toZod(extra));
+
   return z.looseObject(shape);
 }
 
@@ -1925,14 +2153,17 @@ function literalOf(value: unknown): z.ZodTypeAny {
   if (value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
     return z.literal(value);
   }
+
   // Object and array constants match by JSON equality.
   const expected = JSON.stringify(value);
+
   return z.unknown().refine((input) => JSON.stringify(input) === expected);
 }
 
 function unionOf(options: z.ZodTypeAny[]): z.ZodTypeAny {
   if (options.length === 0) return z.never();
   if (options.length === 1) return options[0]!;
+
   return z.union(options as [z.ZodTypeAny, z.ZodTypeAny, ...z.ZodTypeAny[]]);
 }
 
@@ -1949,6 +2180,7 @@ function shapeArguments(name: string, input: Args): Args | string {
   // `T3Bridge.call` rejects a call that names an environment; this drops an explicit null.
   delete args.environmentId;
   if (THREAD_REQUIRED_TOOLS.has(name) && !nonEmptyString(args.threadId)) return missingThreadMessage();
+
   switch (name) {
     case "t3_thread_launch":
       // T3 sets both itself: `delegatedFrom` for a linked machine's delegated task, `workflowRun`
@@ -1978,7 +2210,8 @@ function shapeArguments(name: string, input: Args): Args | string {
       // It takes no arguments.
       return {};
     case "t3_thread_wait": {
-      const requested = typeof args.timeoutMs === "number" && Number.isFinite(args.timeoutMs) ? args.timeoutMs : WAIT_DEFAULT_MS;
+      const requested =
+        typeof args.timeoutMs === "number" && Number.isFinite(args.timeoutMs) ? args.timeoutMs : WAIT_DEFAULT_MS;
       args.timeoutMs = Math.max(0, Math.min(requested, WAIT_MAX_MS));
       break;
     }
@@ -1986,15 +2219,19 @@ function shapeArguments(name: string, input: Args): Args | string {
       const picked = pick(args, PROJECT_CREATE_FIELDS);
       // T3 makes the folder of a project started from its title, and refuses any other field there.
       if (picked.workspaceRoot === undefined) return pick(picked, ["title"]);
+
       const root = absolutePath(picked.workspaceRoot, "workspaceRoot");
       if (root.error) return root.error;
+
       picked.workspaceRoot = root.path;
       picked.createWorkspaceRootIfMissing ??= true;
+
       return picked;
     }
     case "t3_project_clone": {
       const destination = absolutePath(args.destinationPath, "destinationPath");
       if (destination.error) return destination.error;
+
       args.destinationPath = destination.path;
       break;
     }
@@ -2003,8 +2240,11 @@ function shapeArguments(name: string, input: Args): Args | string {
     case "schedule_task": {
       const schedule = args.schedule;
       if (schedule !== undefined) {
-        if (!isRecord(schedule)) return 'schedule must be an object, such as { type: "once", runAt: "2026-12-01T09:00:00Z" }.';
-        if (schedule.type === "webhook") return "Webhook triggers are not available through DevSpace; set them up in the T3 Code app.";
+        if (!isRecord(schedule))
+          return 'schedule must be an object, such as { type: "once", runAt: "2026-12-01T09:00:00Z" }.';
+        if (schedule.type === "webhook")
+          return "Webhook triggers are not available through DevSpace; set them up in the T3 Code app.";
+
         args.schedule = omit(schedule, WEBHOOK_SCHEDULE_FIELDS);
       }
       delete args.bindToCurrentThread;
@@ -2018,18 +2258,21 @@ function shapeArguments(name: string, input: Args): Args | string {
     }
   }
   if (CLIENT_REQUEST_ID_TOOLS.has(name) && !nonEmptyString(args.clientRequestId)) args.clientRequestId = randomUUID();
+
   return args;
 }
 
 function pick(args: Args, fields: readonly string[]): Args {
   const picked: Args = {};
   for (const key of fields) if (args[key] !== undefined) picked[key] = args[key];
+
   return picked;
 }
 
 function omit(record: Args, fields: readonly string[]): Args {
   const copy = { ...record };
   for (const key of fields) delete copy[key];
+
   return copy;
 }
 
@@ -2039,38 +2282,50 @@ function omit(record: Args, fields: readonly string[]): Args {
  */
 function retrySafe(tool: string, args: Args): boolean {
   if (IDEMPOTENT_READ_TOOLS.has(tool)) return true;
-  if ((CLIENT_REQUEST_ID_TOOLS.has(tool) || tool === "schedule_task") && nonEmptyString(args.clientRequestId)) return true;
+  if ((CLIENT_REQUEST_ID_TOOLS.has(tool) || tool === "schedule_task") && nonEmptyString(args.clientRequestId))
+    return true;
   // A context-transfer listing is a read; `fork` and `merge_back` are not repeatable.
   if (tool === "t3_thread_transfer") return args.action === "status";
+
   // These set fields to given values, so repeating them changes nothing.
   return REPEATABLE_WRITE_TOOLS.has(tool) || (tool === "schedule_task" && nonEmptyString(args.scheduledTaskId));
 }
 
 /** An absolute path, with a leading `~` expanded to this user's home folder (T3 runs as the same user). */
-function absolutePath(value: unknown, field: string): { path: string; error?: undefined } | { path?: undefined; error: string } {
+function absolutePath(
+  value: unknown,
+  field: string,
+): { path: string; error?: undefined } | { path?: undefined; error: string } {
   if (!nonEmptyString(value)) return { error: `${field} is required and must be an absolute path.` };
+
   const text = value.trim();
   if (text === "~") return { path: homedir() };
   if (text.startsWith("~/")) return { path: join(homedir(), text.slice(2)) };
   if (isAbsolute(text)) return { path: text };
+
   return { error: `${field} must be an absolute path (or start with ~/), not "${text}".` };
 }
 
 /** Providers and their models, with availability constraints, without the in-thread delegation details. */
 function compactCapabilities(data: Args): Args {
-  const nonEmpty = (value: unknown): unknown[] | undefined => (Array.isArray(value) && value.length > 0 ? value : undefined);
+  const nonEmpty = (value: unknown): unknown[] | undefined =>
+    Array.isArray(value) && value.length > 0 ? value : undefined;
   const providers = records(data.providers).map((provider) =>
     definedOnly({
       providerInstanceId: provider.providerInstanceId,
       displayName: provider.displayName,
       models: records(provider.models).map((model) => {
-        const options = records(model.options).map((option) => definedOnly({ id: option.id, values: option.values, default: option.default }));
+        const options = records(model.options).map((option) =>
+          definedOnly({ id: option.id, values: option.values, default: option.default }),
+        );
+
         return definedOnly({ id: model.id, label: model.label, options: nonEmpty(options) });
       }),
       // Why a provider cannot run now, such as "Provider instance is disabled."
       constraints: nonEmpty(provider.constraints),
     }),
   );
+
   return { providers };
 }
 
@@ -2082,13 +2337,17 @@ function definedOnly(value: Args): Args {
 /** T3's failure with its advice to pass `environmentId` replaced by what an outside caller can do. */
 function withLocalThreadHint(result: CallToolResult): CallToolResult {
   if (!result.isError) return result;
+
   let changed = false;
   const content = result.content.map((block) => {
     if (block.type !== "text") return block;
+
     const text = block.text.replace(T3_OTHER_ENVIRONMENT_HINT, LOCAL_THREAD_HINT);
     changed ||= text !== block.text;
+
     return { ...block, text };
   });
+
   return changed ? { ...result, content } : result;
 }
 
@@ -2105,15 +2364,20 @@ function watchedRepository(args: Args, defaultKey: string): string | null | unde
     // query, fragment, encoded separator, or dot segment, and nothing after the pull-request path.
     if (!url || url.protocol !== "https:" || /%2f|%5c|\\/i.test(raw)) return undefined;
     if (raw.toLowerCase() !== `https://${url.host}${url.pathname}`.toLowerCase()) return undefined;
+
     const segments = url.pathname.split("/");
     // The first split that leaves a pull-request path, so GitLab's `/-/merge_requests/1` is taken whole.
     for (let split = 2; split < segments.length; split++) {
-      if (PULL_REQUEST_PATH.test(`/${segments.slice(split).join("/")}`)) return `${url.host}${segments.slice(0, split).join("/")}`.toLowerCase();
+      if (PULL_REQUEST_PATH.test(`/${segments.slice(split).join("/")}`))
+        return `${url.host}${segments.slice(0, split).join("/")}`.toLowerCase();
     }
+
     return undefined;
   }
   if (!nonEmptyString(args.repository) || args.number === undefined) return null;
+
   const host = nonEmptyString(args.host) ? args.host.trim() : defaultKey.slice(0, defaultKey.indexOf("/"));
+
   return `${host}/${args.repository.trim()}`.toLowerCase();
 }
 
@@ -2122,7 +2386,10 @@ function watchedRepository(args: Args, defaultKey: string): string | null | unde
  * `until`.
  */
 function watchArguments(args: Args): Args {
-  return pick(args, nonEmptyString(args.url) ? ["threadId", "url", "until"] : ["threadId", "repository", "number", "host", "until"]);
+  return pick(
+    args,
+    nonEmptyString(args.url) ? ["threadId", "url", "until"] : ["threadId", "repository", "number", "host", "until"],
+  );
 }
 
 /**
@@ -2133,11 +2400,14 @@ function watchArguments(args: Args): Args {
 function withoutRemoteCredentials(project: Args): Args {
   const scrub = (value: unknown, key?: string): unknown => {
     // T3's key for a remote it cannot parse is the remote URL itself.
-    if (typeof value === "string") return key === "remoteUrl" || key === "canonicalKey" ? urlWithoutCredentials(value) : value;
+    if (typeof value === "string")
+      return key === "remoteUrl" || key === "canonicalKey" ? urlWithoutCredentials(value) : value;
     if (Array.isArray(value)) return value.map((entry) => scrub(entry));
     if (!isRecord(value)) return value;
+
     return Object.fromEntries(Object.entries(value).map(([field, entry]) => [field, scrub(entry, field)]));
   };
+
   return { ...project, repositoryIdentity: scrub(project.repositoryIdentity) };
 }
 
@@ -2147,11 +2417,14 @@ function urlWithoutCredentials(value: string): string {
   // `@` of the authority. An scp-like `git@host:path` has no scheme and carries no secret.
   if (!url) return value.replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, "$1");
   if (!url.username && !url.password) return value;
+
   const web = url.protocol === "http:" || url.protocol === "https:";
   if (!web && !url.password) return value;
+
   // Over HTTP a token is often given as the user name; elsewhere only the password is a secret.
   if (web) url.username = "";
   url.password = "";
+
   return url.href;
 }
 
@@ -2162,14 +2435,17 @@ function urlWithoutCredentials(value: string): string {
  */
 function withoutNext(result: CallToolResult): CallToolResult {
   const data = result.isError ? {} : resultRecord(result);
+
   return "next" in data ? jsonResult(omit(data, ["next"])) : result;
 }
 
 /** Removes the webhook URL (it carries its access token) and signing details from scheduled-task results. */
 function withoutWebhookSecrets(result: CallToolResult): CallToolResult {
   if (result.isError) return result;
+
   const data = resultRecord(result);
   const scrub = (task: Args): Args => omit(task, WEBHOOK_RESULT_FIELDS);
+
   return jsonResult(Array.isArray(data.tasks) ? { ...data, tasks: records(data.tasks).map(scrub) } : scrub(data));
 }
 
@@ -2214,7 +2490,12 @@ function trimSchema(name: string, schema: Record<string, unknown>): Record<strin
   }
   if (name === "t3_thread_launch" || name === "t3_thread_configure") {
     const selection = properties.modelSelection;
-    if (isRecord(selection) && isRecord(selection.properties) && isRecord(selection.properties.options) && selection.properties.options.type === "object") {
+    if (
+      isRecord(selection) &&
+      isRecord(selection.properties) &&
+      isRecord(selection.properties.options) &&
+      selection.properties.options.type === "object"
+    ) {
       // T3 advertises a map but also accepts the array it returns from launch and configure.
       selection.properties.options = {
         anyOf: [
@@ -2242,12 +2523,15 @@ function trimSchema(name: string, schema: Record<string, unknown>): Record<strin
   trimmed.properties = properties;
   if (required.length > 0) trimmed.required = required;
   else delete trimmed.required;
+
   return trimmed;
 }
 
 function describeTool(name: string, liveDescription: string | undefined): string {
   const spec = TOOL_SPECS[name]!;
-  const body = liveDescription && !spec.ownDescription ? rewriteT3Description(name, liveDescription).text : spec.summary;
+  const body =
+    liveDescription && !spec.ownDescription ? rewriteT3Description(name, liveDescription).text : spec.summary;
+
   return `${spec.note ? `${body} ${spec.note}` : body}\n${T3_GUIDANCE}`;
 }
 
@@ -2265,7 +2549,10 @@ export function rewriteT3Description(name: string, description: string): { text:
   }
   const kept = text
     .split(/(?<=[.!?])\s+/)
-    .filter((sentence) => sentence.trim() !== "" && !DESCRIPTION_DROP.test(sentence) && rule?.drop?.test(sentence) !== true);
+    .filter(
+      (sentence) => sentence.trim() !== "" && !DESCRIPTION_DROP.test(sentence) && rule?.drop?.test(sentence) !== true,
+    );
+
   return { text: kept.join(" ").trim(), unmatched };
 }
 
@@ -2309,8 +2596,10 @@ function errorResult(text: string): CallToolResult {
 
 function resultRecord(result: CallToolResult): Args {
   if (isRecord(result.structuredContent)) return result.structuredContent;
+
   for (const block of result.content ?? []) {
     if (block.type !== "text") continue;
+
     try {
       const parsed: unknown = JSON.parse(block.text);
       if (isRecord(parsed)) return parsed;
@@ -2318,6 +2607,7 @@ function resultRecord(result: CallToolResult): Args {
       // not JSON
     }
   }
+
   return {};
 }
 
@@ -2336,6 +2626,7 @@ function nonEmptyString(value: unknown): value is string {
 /** Newest `updatedAt` first; rows without a parsable time keep their order. */
 function byUpdatedDesc(a: Args, b: Args): number {
   const time = (row: Args): number => (typeof row.updatedAt === "string" ? Date.parse(row.updatedAt) : Number.NaN);
+
   return time(b) - time(a) || 0;
 }
 
@@ -2345,17 +2636,20 @@ function positiveInteger(value: unknown): number | undefined {
 
 function httpStatus(error: unknown): number | undefined {
   if (error instanceof SdkHttpError && typeof error.status === "number" && error.status > 0) return error.status;
+
   return undefined;
 }
 
 function errorCodes(error: unknown, depth = 0): string[] {
   if (!error || typeof error !== "object" || depth > 6) return [];
+
   const codes: string[] = [];
   const code = (error as { code?: unknown }).code;
   if (typeof code === "string") codes.push(code);
   codes.push(...errorCodes((error as { cause?: unknown }).cause, depth + 1));
   const nested = (error as { errors?: unknown }).errors;
   if (Array.isArray(nested)) for (const inner of nested) codes.push(...errorCodes(inner, depth + 1));
+
   return codes;
 }
 
@@ -2382,5 +2676,6 @@ async function mapWithConcurrency<T, R>(items: T[], concurrency: number, task: (
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => worker()));
+
   return results;
 }

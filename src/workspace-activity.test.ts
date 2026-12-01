@@ -45,9 +45,23 @@ test("workspace-activity detail handles error results", () => {
 test("workspace-activity detail handles all tool names", () => {
   const result = { isError: false, content: [{ type: "text", text: "ok" }], structuredContent: {}, details: undefined };
   const names: ToolName[] = [
-    "open_workspace", "workspace_status", "close_workspace", "read_file", "multi_read",
-    "write_file", "edit_file", "grep_files", "find_files", "list_directory", "run_shell",
-    "terminal_start", "terminal_read", "terminal_write", "terminal_resize", "terminal_status", "terminal_close",
+    "open_workspace",
+    "workspace_status",
+    "close_workspace",
+    "read_file",
+    "multi_read",
+    "write_file",
+    "edit_file",
+    "grep_files",
+    "find_files",
+    "list_directory",
+    "run_shell",
+    "terminal_start",
+    "terminal_read",
+    "terminal_write",
+    "terminal_resize",
+    "terminal_status",
+    "terminal_close",
     "show_changes",
   ];
   for (const name of names) {

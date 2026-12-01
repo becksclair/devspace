@@ -56,7 +56,10 @@ export function createNodeServer(config: NodeRoleConfig, executor: NodeExecutor,
   const app = express();
   const maxBodyBytes = options.maxBodyBytes ?? 1024 * 1024;
   const resultRetentionMs = Math.max(1, options.resultRetentionMs ?? DEFAULT_RESULT_RETENTION_MS);
-  const operationRetentionMs = Math.max(resultRetentionMs, options.operationRetentionMs ?? DEFAULT_OPERATION_RETENTION_MS);
+  const operationRetentionMs = Math.max(
+    resultRetentionMs,
+    options.operationRetentionMs ?? DEFAULT_OPERATION_RETENTION_MS,
+  );
   const maxRunningOperations = positiveInteger(options.maxRunningOperations, DEFAULT_MAX_RUNNING_OPERATIONS);
   const maxCompletedOutcomes = positiveInteger(options.maxCompletedOutcomes, DEFAULT_MAX_COMPLETED_OUTCOMES);
   const metadata = options.metadata ?? { ...getBuildMetadata("node"), toolContractHash: TOOL_CONTRACT_HASH };
@@ -76,26 +79,33 @@ export function createNodeServer(config: NodeRoleConfig, executor: NodeExecutor,
     if (!expected || !constantTimeEqual(provided, expected)) {
       return res.status(401).json({ error: { code: "unauthorized", message: "Unauthorized" } });
     }
+
     next();
   });
 
-  app.get("/internal/v1/hello", (_req, res) => res.json({
-    protocolMajor: metadata.protocolMajor,
-    machineId: config.machineId,
-    packageVersion: metadata.packageVersion,
-    sourceCommit: metadata.sourceCommit,
-    toolContractHash: metadata.toolContractHash,
-    resumableCalls: true,
-    nodeInstanceId,
-  }));
+  app.get("/internal/v1/hello", (_req, res) =>
+    res.json({
+      protocolMajor: metadata.protocolMajor,
+      machineId: config.machineId,
+      packageVersion: metadata.packageVersion,
+      sourceCommit: metadata.sourceCommit,
+      toolContractHash: metadata.toolContractHash,
+      resumableCalls: true,
+      nodeInstanceId,
+    }),
+  );
 
   app.post("/internal/v1/call", async (req: Request, res: Response) => {
     const body = req.body as Record<string, unknown>;
     const requestId = typeof body?.requestId === "string" ? body.requestId : "";
-    const fail = (status: number, code: string, message: string) => sendOutcome(res, jsonOutcome(status, {
-      ok: false,
-      error: { code, message: message.slice(0, 1024) },
-    }));
+    const fail = (status: number, code: string, message: string) =>
+      sendOutcome(
+        res,
+        jsonOutcome(status, {
+          ok: false,
+          error: { code, message: message.slice(0, 1024) },
+        }),
+      );
 
     if (!body || body.protocolMajor !== metadata.protocolMajor || body.toolContractHash !== metadata.toolContractHash) {
       return fail(400, "protocol_mismatch", "Protocol or tool contract mismatch");
@@ -124,16 +134,24 @@ export function createNodeServer(config: NodeRoleConfig, executor: NodeExecutor,
       req.once("aborted", abort);
       res.once("close", abortOnResponseClose);
       try {
-        sendOutcome(res, await executeCall(executor, body.tool, args, requestId, controller.signal, config.machineId, maxBodyBytes));
+        sendOutcome(
+          res,
+          await executeCall(executor, body.tool, args, requestId, controller.signal, config.machineId, maxBodyBytes),
+        );
       } finally {
         req.off("aborted", abort);
         res.off("close", abortOnResponseClose);
       }
+
       return;
     }
 
     if (body.nodeInstanceId !== nodeInstanceId) {
-      return fail(409, "operation_epoch_mismatch", "Remote node instance changed while the operation result was uncertain");
+      return fail(
+        409,
+        "operation_epoch_mismatch",
+        "Remote node instance changed while the operation result was uncertain",
+      );
     }
 
     pruneOperations(operations, resultRetentionMs, operationRetentionMs, maxCompletedOutcomes);
@@ -143,12 +161,18 @@ export function createNodeServer(config: NodeRoleConfig, executor: NodeExecutor,
       return fail(409, "request_id_conflict", "requestId is already bound to different tool arguments");
     }
     if (operation?.state === "expired") {
-      return fail(410, "operation_result_expired", "Remote operation already ran but its replayable result has expired");
+      return fail(
+        410,
+        "operation_result_expired",
+        "Remote operation already ran but its replayable result has expired",
+      );
     }
+
     if (!operation) {
       if (countRunningOperations(operations) >= maxRunningOperations) {
         return fail(503, "operation_capacity", "Remote operation capacity is temporarily exhausted");
       }
+
       const controller = new AbortController();
       const running: RunningOperation = {
         state: "running",
@@ -156,36 +180,50 @@ export function createNodeServer(config: NodeRoleConfig, executor: NodeExecutor,
         controller,
         promise: Promise.resolve({ status: 500, body: "" }),
       };
-      running.promise = executeCall(executor, body.tool, args, requestId, controller.signal, config.machineId, maxBodyBytes)
-        .then((outcome) => {
-          if (operations.get(requestId) === running) {
-            operations.set(requestId, {
-              state: "completed",
-              fingerprint,
-              outcome,
-              completedAt: Date.now(),
-            });
-          }
-          return outcome;
-        });
+      running.promise = executeCall(
+        executor,
+        body.tool,
+        args,
+        requestId,
+        controller.signal,
+        config.machineId,
+        maxBodyBytes,
+      ).then((outcome) => {
+        if (operations.get(requestId) === running) {
+          operations.set(requestId, {
+            state: "completed",
+            fingerprint,
+            outcome,
+            completedAt: Date.now(),
+          });
+        }
+
+        return outcome;
+      });
       operation = running;
       operations.set(requestId, operation);
     }
 
     if (operation.state === "completed") {
       sendOutcome(res, operation.outcome);
+
       return;
     }
+
     sendOutcome(res, await operation.promise);
   });
 
   app.post("/internal/v1/cancel", (req: Request, res: Response) => {
     const body = req.body as Record<string, unknown>;
     const requestId = typeof body?.requestId === "string" ? body.requestId : "";
-    const fail = (status: number, code: string, message: string) => sendOutcome(res, jsonOutcome(status, {
-      ok: false,
-      error: { code, message: message.slice(0, 1024) },
-    }));
+    const fail = (status: number, code: string, message: string) =>
+      sendOutcome(
+        res,
+        jsonOutcome(status, {
+          ok: false,
+          error: { code, message: message.slice(0, 1024) },
+        }),
+      );
 
     if (!body || body.protocolMajor !== metadata.protocolMajor || body.toolContractHash !== metadata.toolContractHash) {
       return fail(400, "protocol_mismatch", "Protocol or tool contract mismatch");
@@ -193,7 +231,11 @@ export function createNodeServer(config: NodeRoleConfig, executor: NodeExecutor,
     if (body.machineId !== config.machineId) return fail(409, "identity_mismatch", "Machine identity mismatch");
     if (!requestId || requestId.length > 128) return fail(400, "invalid_request", "Invalid cancel envelope");
     if (body.nodeInstanceId !== nodeInstanceId) {
-      return fail(409, "operation_epoch_mismatch", "Remote node instance changed before cancellation could be confirmed");
+      return fail(
+        409,
+        "operation_epoch_mismatch",
+        "Remote node instance changed before cancellation could be confirmed",
+      );
     }
 
     pruneOperations(operations, resultRetentionMs, operationRetentionMs, maxCompletedOutcomes);
@@ -201,8 +243,10 @@ export function createNodeServer(config: NodeRoleConfig, executor: NodeExecutor,
     if (!operation) return fail(404, "unknown_operation", "Unknown remote operation");
     if (operation.state === "running") {
       operation.controller.abort(new Error("Remote operation cancelled"));
+
       return res.json({ ok: true, state: "cancelling" });
     }
+
     return res.json({ ok: true, state: "completed" });
   });
 
@@ -228,6 +272,7 @@ async function executeCall(
         error: { code: "response_too_large", message: "Executor response exceeds the configured limit" },
       });
     }
+
     return { status: 200, body };
   } catch (error) {
     return jsonOutcome(500, {
@@ -258,9 +303,14 @@ function pruneOperations(
       operations.delete(requestId);
       continue;
     }
+
     if (operation.state === "completed") {
       if (now - operation.completedAt >= resultRetentionMs) {
-        operations.set(requestId, { state: "expired", fingerprint: operation.fingerprint, completedAt: operation.completedAt });
+        operations.set(requestId, {
+          state: "expired",
+          fingerprint: operation.fingerprint,
+          completedAt: operation.completedAt,
+        });
       } else {
         completed.push({ requestId, completedAt: operation.completedAt });
       }
@@ -268,11 +318,16 @@ function pruneOperations(
   }
 
   if (completed.length <= maxCompletedOutcomes) return;
+
   completed.sort((left, right) => left.completedAt - right.completedAt);
   for (const entry of completed.slice(0, completed.length - maxCompletedOutcomes)) {
     const operation = operations.get(entry.requestId);
     if (operation?.state === "completed") {
-      operations.set(entry.requestId, { state: "expired", fingerprint: operation.fingerprint, completedAt: operation.completedAt });
+      operations.set(entry.requestId, {
+        state: "expired",
+        fingerprint: operation.fingerprint,
+        completedAt: operation.completedAt,
+      });
     }
   }
 }
@@ -280,6 +335,7 @@ function pruneOperations(
 function countRunningOperations(operations: Map<string, NodeOperation>): number {
   let count = 0;
   for (const operation of operations.values()) if (operation.state === "running") count += 1;
+
   return count;
 }
 
@@ -293,10 +349,16 @@ function jsonOutcome(status: number, envelope: NodeEnvelope): NodeCallOutcome {
 
 function sendOutcome(res: Response, outcome: NodeCallOutcome): void {
   if (res.headersSent || res.writableEnded || res.destroyed) return;
+
   res.status(outcome.status).type("application/json").send(outcome.body);
 }
 
-export async function startNodeServer(config: NodeRoleConfig, executor: NodeExecutor, options?: NodeServerOptions): Promise<import("node:http").Server> {
+export async function startNodeServer(
+  config: NodeRoleConfig,
+  executor: NodeExecutor,
+  options?: NodeServerOptions,
+): Promise<import("node:http").Server> {
   const { app } = createNodeServer(config, executor, options);
+
   return app.listen(config.port, config.host);
 }

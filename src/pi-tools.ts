@@ -49,6 +49,7 @@ function toMcpContent(result: AgentToolResult<unknown>): McpContent[] {
 
 function formatToolError(error: unknown): McpContent[] {
   const message = error instanceof Error ? error.message : String(error);
+
   return [{ type: "text", text: message }];
 }
 
@@ -64,6 +65,7 @@ async function runTool<TInput, TDetails = unknown>(
     // Pi 1.x reports a failed tool (for example a non-zero shell exit) as a
     // result flagged isError instead of throwing. Keep the thrown-error shape.
     if (result.isError) return { content: toMcpContent(result), isError: true };
+
     return {
       content: toMcpContent(result),
       details: result.details,
@@ -73,64 +75,146 @@ async function runTool<TInput, TDetails = unknown>(
   }
 }
 
-export async function readFileTool(input: ReadToolInput, context: ToolContext, signal?: AbortSignal, requestId = "devspace"): Promise<ToolResponse> {
+export async function readFileTool(
+  input: ReadToolInput,
+  context: ToolContext,
+  signal?: AbortSignal,
+  requestId = "devspace",
+): Promise<ToolResponse> {
   const path = input.path;
   const tool = createReadTool(context.cwd);
 
-  return runTool((params, requestId, signal) => tool.execute(requestId, params, signal), {
-    path,
-    offset: input.offset,
-    limit: input.limit,
-  }, context, signal, requestId);
+  return runTool(
+    (params, requestId, signal) => tool.execute(requestId, params, signal),
+    {
+      path,
+      offset: input.offset,
+      limit: input.limit,
+    },
+    context,
+    signal,
+    requestId,
+  );
 }
 
-export async function writeFileTool(input: WriteToolInput, context: ToolContext, signal?: AbortSignal, requestId = "devspace"): Promise<ToolResponse> {
+export async function writeFileTool(
+  input: WriteToolInput,
+  context: ToolContext,
+  signal?: AbortSignal,
+  requestId = "devspace",
+): Promise<ToolResponse> {
   const path = input.path;
   const tool = createWriteTool(context.cwd);
 
-  return runTool((params, requestId, signal) => tool.execute(requestId, params, signal), {
-    path,
-    content: input.content,
-  }, context, signal, requestId);
+  return runTool(
+    (params, requestId, signal) => tool.execute(requestId, params, signal),
+    {
+      path,
+      content: input.content,
+    },
+    context,
+    signal,
+    requestId,
+  );
 }
 
-export async function editFileTool(input: EditToolInput, context: ToolContext, signal?: AbortSignal, requestId = "devspace"): Promise<ToolResponse<EditToolDetails>> {
+export async function editFileTool(
+  input: EditToolInput,
+  context: ToolContext,
+  signal?: AbortSignal,
+  requestId = "devspace",
+): Promise<ToolResponse<EditToolDetails>> {
   const path = input.path;
   const tool = createEditTool(context.cwd);
 
-  return runTool((params, requestId, signal) => tool.execute(requestId, params, signal), {
-    path,
-    edits: input.edits,
-  }, context, signal, requestId);
+  return runTool(
+    (params, requestId, signal) => tool.execute(requestId, params, signal),
+    {
+      path,
+      edits: input.edits,
+    },
+    context,
+    signal,
+    requestId,
+  );
 }
 
-export async function grepFilesTool(input: GrepToolInput, context: ToolContext, signal?: AbortSignal, requestId = "devspace"): Promise<ToolResponse> {
+export async function grepFilesTool(
+  input: GrepToolInput,
+  context: ToolContext,
+  signal?: AbortSignal,
+  requestId = "devspace",
+): Promise<ToolResponse> {
   const tool = createGrepTool(context.cwd);
 
-  return runTool((params, requestId, signal) => tool.execute(requestId, params, signal), input, context, signal, requestId);
+  return runTool(
+    (params, requestId, signal) => tool.execute(requestId, params, signal),
+    input,
+    context,
+    signal,
+    requestId,
+  );
 }
 
-export async function findFilesTool(input: FindToolInput, context: ToolContext, signal?: AbortSignal, requestId = "devspace"): Promise<ToolResponse> {
+export async function findFilesTool(
+  input: FindToolInput,
+  context: ToolContext,
+  signal?: AbortSignal,
+  requestId = "devspace",
+): Promise<ToolResponse> {
   const tool = createFindTool(context.cwd);
 
-  return runTool((params, requestId, signal) => tool.execute(requestId, params, signal), input, context, signal, requestId);
+  return runTool(
+    (params, requestId, signal) => tool.execute(requestId, params, signal),
+    input,
+    context,
+    signal,
+    requestId,
+  );
 }
 
-export async function listDirectoryTool(input: LsToolInput, context: ToolContext, signal?: AbortSignal, requestId = "devspace"): Promise<ToolResponse> {
+export async function listDirectoryTool(
+  input: LsToolInput,
+  context: ToolContext,
+  signal?: AbortSignal,
+  requestId = "devspace",
+): Promise<ToolResponse> {
   const tool = createLsTool(context.cwd);
 
-  return runTool((params, requestId, signal) => tool.execute(requestId, params, signal), input, context, signal, requestId);
+  return runTool(
+    (params, requestId, signal) => tool.execute(requestId, params, signal),
+    input,
+    context,
+    signal,
+    requestId,
+  );
 }
 
-export async function runShellTool(input: BashToolInput, context: ToolContext, signal?: AbortSignal, requestId = "devspace"): Promise<ToolResponse> {
-  const tool = createBashTool(context.cwd, context.shellRuntime ? {
-    shellPath: context.shellRuntime.shellPath,
-    spawnHook: createDevspaceShellSpawnHook(context.shellRuntime),
-  } : undefined);
+export async function runShellTool(
+  input: BashToolInput,
+  context: ToolContext,
+  signal?: AbortSignal,
+  requestId = "devspace",
+): Promise<ToolResponse> {
+  const tool = createBashTool(
+    context.cwd,
+    context.shellRuntime
+      ? {
+          shellPath: context.shellRuntime.shellPath,
+          spawnHook: createDevspaceShellSpawnHook(context.shellRuntime),
+        }
+      : undefined,
+  );
   const timeout = input.timeout === undefined ? 30 : Math.min(input.timeout, 300);
 
-  return runTool((params, requestId, signal) => tool.execute(requestId, params, signal), {
-    command: input.command,
-    timeout,
-  }, context, signal, requestId);
+  return runTool(
+    (params, requestId, signal) => tool.execute(requestId, params, signal),
+    {
+      command: input.command,
+      timeout,
+    },
+    context,
+    signal,
+    requestId,
+  );
 }

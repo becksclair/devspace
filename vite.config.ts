@@ -6,9 +6,7 @@ const JAVASCRIPT_CHUNK_BUDGET_BYTES = 500 * 1024;
 const INITIAL_JAVASCRIPT_BUDGET_BYTES = 500 * 1024;
 
 function isIndivisibleLazyShikiChunk(moduleIds: string[]): boolean {
-  return moduleIds.length > 0 && moduleIds.every(
-    (id) => id.includes("/node_modules/@shikijs/langs/dist/"),
-  );
+  return moduleIds.length > 0 && moduleIds.every((id) => id.includes("/node_modules/@shikijs/langs/dist/"));
 }
 
 const WASM_HIGHLIGHTER_STUB_PREFIX = "\0devspace-wasm-highlighter-stub:";
@@ -37,6 +35,7 @@ function excludeWasmHighlighters(): Plugin {
     ].join("\n"),
     "shiki/wasm": `export default function loadWasm() { throw new Error(${JSON.stringify(WASM_HIGHLIGHTER_UNAVAILABLE)}); }`,
   };
+
   return {
     name: "devspace-exclude-wasm-highlighters",
     enforce: "pre",
@@ -45,6 +44,7 @@ function excludeWasmHighlighters(): Plugin {
     },
     load(id) {
       if (!id.startsWith(WASM_HIGHLIGHTER_STUB_PREFIX)) return undefined;
+
       return stubs[id.slice(WASM_HIGHLIGHTER_STUB_PREFIX.length)];
     },
   };
@@ -59,10 +59,7 @@ function enforceJavaScriptBudgets(): Plugin {
         if (output.type !== "chunk") continue;
 
         const chunkBytes = Buffer.byteLength(output.code);
-        if (
-          chunkBytes > JAVASCRIPT_CHUNK_BUDGET_BYTES &&
-          !isIndivisibleLazyShikiChunk(output.moduleIds)
-        ) {
+        if (chunkBytes > JAVASCRIPT_CHUNK_BUDGET_BYTES && !isIndivisibleLazyShikiChunk(output.moduleIds)) {
           this.error(
             `JavaScript chunk ${output.fileName} is ${Math.ceil(chunkBytes / 1024)} kB; ` +
               `the budget is ${JAVASCRIPT_CHUNK_BUDGET_BYTES / 1024} kB.`,
@@ -75,6 +72,7 @@ function enforceJavaScriptBudgets(): Plugin {
         const visit = (fileName: string): void => {
           const output = bundle[fileName];
           if (!output || output.type !== "chunk" || initialChunks.has(fileName)) return;
+
           initialChunks.add(fileName);
           output.imports.forEach(visit);
         };
@@ -82,9 +80,8 @@ function enforceJavaScriptBudgets(): Plugin {
 
         const initialBytes = Array.from(initialChunks).reduce((total, fileName) => {
           const output = bundle[fileName];
-          return output?.type === "chunk"
-            ? total + Buffer.byteLength(output.code)
-            : total;
+
+          return output?.type === "chunk" ? total + Buffer.byteLength(output.code) : total;
         }, 0);
 
         if (initialBytes > INITIAL_JAVASCRIPT_BUDGET_BYTES) {

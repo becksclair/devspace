@@ -18,8 +18,10 @@ export function allowAnyOrigin(): RequestHandler {
     res.setHeader("Access-Control-Allow-Origin", "*");
     if (req.method.toUpperCase() !== "OPTIONS") {
       next();
+
       return;
     }
+
     res.setHeader("Access-Control-Allow-Methods", PREFLIGHT_ALLOWED_METHODS);
     res.vary("Access-Control-Request-Headers");
     const requestedHeaders = req.headers["access-control-request-headers"];
@@ -35,9 +37,14 @@ export function allowedMethods(allowed: string[]): RequestHandler {
   return (req, res, next) => {
     if (allowed.includes(req.method)) {
       next();
+
       return;
     }
-    const error = new OAuthHttpError(OAuthErrorCode.MethodNotAllowed, `The method ${req.method} is not allowed for this endpoint`);
+
+    const error = new OAuthHttpError(
+      OAuthErrorCode.MethodNotAllowed,
+      `The method ${req.method} is not allowed for this endpoint`,
+    );
     res.status(405).set("Allow", allowed.join(", ")).json(error.toResponseObject());
   };
 }

@@ -42,6 +42,7 @@ function registerHandlers(app: App, dispatch: (action: WidgetAction) => void): v
   // synchronously runs the poller's cleanup, which cancels an in-flight poll before the response.
   app.onteardown = () => {
     flushSync(() => dispatch({ type: "teardown" }));
+
     return {};
   };
 }

@@ -40,6 +40,7 @@ try {
   });
   assert.equal(created.managedDevice, "42");
   assert.equal(store.getSession("managed")?.managedInode, "99");
+
   store.close();
 } finally {
   await rm(stateDir, { recursive: true, force: true });

@@ -54,7 +54,7 @@ const STYLE_VARIABLES: Record<Theme, Record<string, string>> = {
     "--color-border-primary": "#d6d6d0",
     "--color-border-secondary": "#e4e4df",
     "--font-sans": '"Harness Sans", system-ui, -apple-system, "Segoe UI", sans-serif',
-    "--font-mono": 'ui-monospace, SFMono-Regular, Menlo, monospace',
+    "--font-mono": "ui-monospace, SFMono-Regular, Menlo, monospace",
     "--border-radius-md": "6px",
     "--border-radius-lg": "8px",
   },
@@ -72,18 +72,20 @@ const STYLE_VARIABLES: Record<Theme, Record<string, string>> = {
     "--color-border-primary": "#3a3a36",
     "--color-border-secondary": "#2f2f2b",
     "--font-sans": '"Harness Sans", system-ui, -apple-system, "Segoe UI", sans-serif',
-    "--font-mono": 'ui-monospace, SFMono-Regular, Menlo, monospace',
+    "--font-mono": "ui-monospace, SFMono-Regular, Menlo, monospace",
     "--border-radius-md": "6px",
     "--border-radius-lg": "8px",
   },
 };
 
 // Local fonts only: a host font from the network would need the widget CSP to allow it.
-const HOST_FONTS = '@font-face { font-family: "Harness Sans"; src: local("Helvetica Neue"), local("Helvetica"), local("Arial"); }';
+const HOST_FONTS =
+  '@font-face { font-family: "Harness Sans"; src: local("Helvetica Neue"), local("Helvetica"), local("Arial"); }';
 
 function byId<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
   if (!element) throw new Error(`missing #${id}`);
+
   return element as T;
 }
 
@@ -128,6 +130,7 @@ const activityWaiters: Array<() => void> = [];
 function setHarnessState(next: "loading" | "ready" | "error", message?: string): void {
   // A widget failure is sticky: a later "ready" does not hide it.
   if (next === "ready" && widgetFailures > 0) return;
+
   document.documentElement.dataset.harnessState = next;
   ui.status.textContent = next;
   if (next === "error") {
@@ -189,9 +192,12 @@ function log(direction: string, summary: string, payload?: unknown): void {
 
 function describeMessage(message: unknown): string {
   if (!message || typeof message !== "object") return String(message);
+
   const record = message as { id?: unknown; method?: unknown; error?: { message?: unknown } };
-  if (typeof record.method === "string") return record.id === undefined ? record.method : `${record.method} #${String(record.id)}`;
+  if (typeof record.method === "string")
+    return record.id === undefined ? record.method : `${record.method} #${String(record.id)}`;
   if (record.error) return `error #${String(record.id)}: ${String(record.error.message)}`;
+
   return `response #${String(record.id)}`;
 }
 
@@ -237,7 +243,9 @@ async function waitForSettle(): Promise<void> {
 async function waitForActivity(target: number): Promise<void> {
   const deadline = Date.now() + ACTIVITY_TIMEOUT_MS;
   while (activityTotal < target) {
-    if (Date.now() > deadline) throw new ScenarioError(`activity feed did not reach ${target} operations (last poll saw ${activityTotal})`);
+    if (Date.now() > deadline)
+      throw new ScenarioError(`activity feed did not reach ${target} operations (last poll saw ${activityTotal})`);
+
     await new Promise<void>((resolve) => {
       activityWaiters.push(resolve);
       setTimeout(resolve, 1000);
@@ -289,9 +297,13 @@ function renderIndex(catalog: ToolCatalog, info: HarnessInfo): void {
   ui.index.replaceChildren(table);
 }
 
-async function readWidgetResource(transport: ReturnType<typeof createProxyTransport>, uri: string): Promise<{ html: string; csp: unknown; permissions: unknown }> {
+async function readWidgetResource(
+  transport: ReturnType<typeof createProxyTransport>,
+  uri: string,
+): Promise<{ html: string; csp: unknown; permissions: unknown }> {
   const outcome = await transport.rpc("resources/read", { uri });
   if ("error" in outcome) throw new ScenarioError(`resources/read ${uri} failed: ${outcome.error.message}`);
+
   const contents = (outcome.result.contents as Array<Record<string, unknown>> | undefined) ?? [];
   const content = contents.find((entry) => entry.uri === uri) ?? contents[0];
   if (!content) throw new ScenarioError(`resources/read ${uri} returned no contents`);
@@ -299,13 +311,16 @@ async function readWidgetResource(transport: ReturnType<typeof createProxyTransp
     throw new ScenarioError(`widget resource has MIME type ${String(content.mimeType)}, expected ${MCP_APP_MIME_TYPE}`);
   }
   if (typeof content.text !== "string") throw new ScenarioError("widget resource has no text HTML");
+
   const ui = (content._meta as { ui?: { csp?: unknown; permissions?: unknown } } | undefined)?.ui;
+
   return { html: content.text, csp: ui?.csp, permissions: ui?.permissions };
 }
 
 async function teardownWidget(reason: string): Promise<void> {
   const current = bridge;
   if (!current) return;
+
   ui.teardown.disabled = true;
   ui.resend.disabled = true;
   log("host → app", `ui/resource-teardown (${reason})`);
@@ -378,10 +393,14 @@ async function mountWidget(options: {
     const tool = options.catalog.byName(params.name);
     if (!tool) throw new Error(`unknown tool ${params.name}`);
     if (!toolVisibility(tool).includes("app")) {
-      throw new Error(`tool ${params.name} is not visible to apps (visibility ${JSON.stringify(toolVisibility(tool))})`);
+      throw new Error(
+        `tool ${params.name} is not visible to apps (visibility ${JSON.stringify(toolVisibility(tool))})`,
+      );
     }
+
     const outcome = await options.transport.rpc("tools/call", { name: params.name, arguments: params.arguments ?? {} });
     if ("error" in outcome) throw new Error(outcome.error.message);
+
     if (params.name === "workspace_activity") {
       const total = (outcome.result.structuredContent as { totalOperations?: unknown } | undefined)?.totalOperations;
       if (typeof total === "number") {
@@ -389,15 +408,18 @@ async function mountWidget(options: {
         activityWaiters.splice(0).forEach((resolve) => resolve());
       }
     }
+
     return outcome.result as BridgeToolResult;
   };
   created.onreadresource = async (params) => {
     const outcome = await options.transport.rpc("resources/read", { uri: params.uri });
     if ("error" in outcome) throw new Error(outcome.error.message);
+
     return outcome.result as BridgeResourceResult;
   };
   created.onopenlink = async ({ url }) => {
     window.open(url, "_blank", "noopener,noreferrer");
+
     return {};
   };
   created.onmessage = async () => ({});
@@ -408,7 +430,10 @@ async function mountWidget(options: {
   };
   created.onloggingmessage = ({ logger, level, data }) => {
     if (logger !== "widget-host/sandbox") return;
-    const detail = data as { kind?: string; policy?: string; directive?: string; blockedURI?: string; message?: string } | undefined;
+
+    const detail = data as
+      | { kind?: string; policy?: string; directive?: string; blockedURI?: string; message?: string }
+      | undefined;
     if (detail?.kind === "csp-applied" && typeof detail.policy === "string") {
       ui.cspPolicy.textContent = detail.policy.split("; ").join(";\n");
     } else if (detail?.kind === "csp-violation") {
@@ -429,6 +454,7 @@ async function mountWidget(options: {
   const send = transport.send.bind(transport);
   transport.send = (message, sendOptions) => {
     log("host → app", describeMessage(message), message);
+
     return send(message, sendOptions);
   };
   await created.connect(transport);
@@ -446,18 +472,26 @@ async function mountWidget(options: {
     }),
   ]);
   ui.teardown.disabled = false;
+
   return created;
 }
 
-async function runScenario(scenario: Scenario, info: HarnessInfo, catalog: ToolCatalog, transport: ReturnType<typeof createProxyTransport>): Promise<void> {
+async function runScenario(
+  scenario: Scenario,
+  info: HarnessInfo,
+  catalog: ToolCatalog,
+  transport: ReturnType<typeof createProxyTransport>,
+): Promise<void> {
   const reason = scenarioUnavailableReason(scenario, catalog, { requireWidget: true });
-  if (reason) throw new ScenarioError(`scenario ${scenario.id} is unavailable with --widgets ${info.widgets}: ${reason}`);
+  if (reason)
+    throw new ScenarioError(`scenario ${scenario.id} is unavailable with --widgets ${info.widgets}: ${reason}`);
 
   const ctx = createScenarioContext(transport, catalog, (message) => log("scenario", message));
   const prepared = await scenario.prepare(ctx);
   const displayTool = catalog.definition(prepared.display.tool);
   const uri = toolResourceUri(displayTool);
   if (!displayTool || !uri) throw new ScenarioError(`display tool ${prepared.display.tool} has no widget`);
+
   const resource = await readWidgetResource(transport, uri);
 
   const connected = await mountWidget({ transport, catalog, info, displayTool, resource });
@@ -473,6 +507,7 @@ async function runScenario(scenario: Scenario, info: HarnessInfo, catalog: ToolC
   // mismatched result fails the scenario.
   const after = await prepared.afterResult?.(result);
   if (failure) throw new ScenarioError(`scenario ${scenario.id}: ${failure}`);
+
   if (after && typeof after.activityOperations === "number") await waitForActivity(after.activityOperations);
   await waitForSettle();
 }
@@ -525,6 +560,7 @@ async function main(): Promise<void> {
 
   const infoResponse = await fetch("/api/info");
   if (!infoResponse.ok) throw new Error(`/api/info failed with HTTP ${infoResponse.status}`);
+
   const info = (await infoResponse.json()) as HarnessInfo;
   ui.mode.textContent = `widgets ${info.widgets} · ${info.role} · ${info.toolNaming} names · CSP ${state.csp === "wasm" ? "spec + 'wasm-unsafe-eval'" : "spec"} · DevSpace ${info.devspaceOrigin}`;
   const transport = createProxyTransport("/api");
@@ -534,10 +570,13 @@ async function main(): Promise<void> {
   if (state.scenarioId === "index") {
     renderIndex(catalog, info);
     setHarnessState("ready");
+
     return;
   }
+
   const scenario = findScenario(state.scenarioId);
   if (!scenario) throw new ScenarioError(`unknown scenario "${state.scenarioId}"; open ?scenario=index for the list`);
+
   ui.index.hidden = true;
   await runScenario(scenario, info, catalog, transport);
   setHarnessState("ready");

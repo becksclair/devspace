@@ -40,7 +40,8 @@ export function workspaceActivityLabel(tool: ToolName, args: Record<string, unkn
       return truncate(path ?? tool, MAX_LABEL_LENGTH);
     case "grep_files": {
       const pattern = stringArg(args.pattern);
-      return truncate(pattern ? `${pattern}${path ? ` · ${path}` : ""}` : path ?? tool, MAX_LABEL_LENGTH);
+
+      return truncate(pattern ? `${pattern}${path ? ` · ${path}` : ""}` : (path ?? tool), MAX_LABEL_LENGTH);
     }
     case "find_files":
       return truncate(stringArg(args.pattern) ?? path ?? tool, MAX_LABEL_LENGTH);
@@ -77,6 +78,7 @@ export function workspaceActivityDetail(tool: ToolName, result: ToolResponse): s
     case "edit_file":
     case "write_file": {
       const stats = diffStats(result.details);
+
       return stats ? `+${stats.additions} −${stats.removals}` : "applied";
     }
     case "show_changes": {
@@ -84,6 +86,7 @@ export function workspaceActivityDetail(tool: ToolName, result: ToolResponse): s
       const files = finiteNumber(summary.files) ?? (Array.isArray(structured.files) ? structured.files.length : 0);
       const additions = finiteNumber(summary.additions) ?? 0;
       const removals = finiteNumber(summary.removals) ?? 0;
+
       return `${files} ${files === 1 ? "file" : "files"} · +${additions} −${removals}`;
     }
     case "terminal_start":
@@ -98,6 +101,7 @@ export function workspaceActivityDetail(tool: ToolName, result: ToolResponse): s
           ? structured.terminals[0]
           : undefined;
       const status = terminal && typeof terminal.status === "string" ? terminal.status : undefined;
+
       return status ?? lineDetail(result);
     }
     case "close_workspace": {
@@ -105,8 +109,10 @@ export function workspaceActivityDetail(tool: ToolName, result: ToolResponse): s
       if (workspace?.closed === true) return "closed";
       if (workspace?.closed === false) {
         const reason = typeof workspace.reason === "string" ? workspace.reason.trim() : "";
+
         return reason ? truncate(`remains open · ${reason}`, MAX_LABEL_LENGTH) : "remains open";
       }
+
       return "completed";
     }
     case "workspace_status":
@@ -131,18 +137,22 @@ function lineDetail(result: ToolResponse): string {
     .map((item) => item.text)
     .join("\n");
   const lines = text.length === 0 ? 0 : text.split("\n").length;
+
   return `${lines} ${lines === 1 ? "line" : "lines"}`;
 }
 
 function diffStats(details: unknown): { additions: number; removals: number } | undefined {
   if (!isRecord(details) || typeof details.diff !== "string" || !details.diff) return undefined;
+
   let additions = 0;
   let removals = 0;
   for (const line of details.diff.split("\n")) {
     if (line.startsWith("+++") || line.startsWith("---")) continue;
+
     if (line.startsWith("+")) additions += 1;
     else if (line.startsWith("-")) removals += 1;
   }
+
   return { additions, removals };
 }
 
@@ -156,6 +166,7 @@ function finiteNumber(value: unknown): number | undefined {
 
 function truncate(value: string, limit: number): string {
   const compact = value.replace(/\s+/g, " ").trim();
+
   return compact.length <= limit ? compact : `${compact.slice(0, Math.max(0, limit - 1))}…`;
 }
 

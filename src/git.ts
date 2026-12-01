@@ -59,5 +59,6 @@ export async function getGitEligibility(cwd: string): Promise<GitEligibility> {
 
 export function safeWorkspaceRefSegment(workspaceId: string): string {
   const safe = workspaceId.replace(/[^A-Za-z0-9._-]/g, "-");
+
   return safe.length > 0 ? safe : createHash("sha256").update(workspaceId).digest("hex").slice(0, 16);
 }

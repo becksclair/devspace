@@ -49,7 +49,10 @@ try {
       restartedManager.reviewChanges({ workspaceId: "ws_review", root, markReviewed: false }),
       restartedManager.reviewChanges({ workspaceId: "ws_review", root, markReviewed: false }),
     ]);
-    assert.deepEqual(concurrent.map((result) => result.summary.files), [0, 0]);
+    assert.deepEqual(
+      concurrent.map((result) => result.summary.files),
+      [0, 0],
+    );
 
     const afterReviewed = await restartedManager.reviewChanges({ workspaceId: "ws_review", root });
     assert.equal(afterReviewed.summary.files, 0);
@@ -60,7 +63,10 @@ try {
     await writeFile(join(root, "append.txt"), "x\n");
     await writeFile(join(root, "remove-me.txt"), "gone\n");
     const seeded = await restartedManager.reviewChanges({ workspaceId: "ws_review", root });
-    assert.deepEqual(seeded.files.map((file) => file.type), ["new", "new", "new", "new"]);
+    assert.deepEqual(
+      seeded.files.map((file) => file.type),
+      ["new", "new", "new", "new"],
+    );
 
     await renameFile(join(root, "rename-me.txt"), join(root, "renamed.txt"));
     await writeFile(join(root, "renamed.txt"), "a\nb\nc\nd\ne\nf\ng\n");
@@ -71,16 +77,29 @@ try {
     const mixed = await restartedManager.reviewChanges({ workspaceId: "ws_review", root });
     const byPath = new Map(mixed.files.map((file) => [file.path, file]));
     assert.equal(mixed.files.length, 5);
-    assert.deepEqual(byPath.get("renamed.txt"), { path: "renamed.txt", previousPath: "rename-me.txt", type: "rename-changed", additions: 1, removals: 0 });
+    assert.deepEqual(byPath.get("renamed.txt"), {
+      path: "renamed.txt",
+      previousPath: "rename-me.txt",
+      type: "rename-changed",
+      additions: 1,
+      removals: 0,
+    });
     assert.deepEqual(byPath.get("shrink.txt"), { path: "shrink.txt", type: "change", additions: 0, removals: 2 });
     assert.deepEqual(byPath.get("append.txt"), { path: "append.txt", type: "change", additions: 1, removals: 0 });
-    assert.deepEqual(byPath.get("remove-me.txt"), { path: "remove-me.txt", type: "deleted", additions: 0, removals: 1 });
+    assert.deepEqual(byPath.get("remove-me.txt"), {
+      path: "remove-me.txt",
+      type: "deleted",
+      additions: 0,
+      removals: 1,
+    });
     assert.deepEqual(byPath.get("added.txt"), { path: "added.txt", type: "new", additions: 1, removals: 0 });
     assert.equal(mixed.result, "Changed 5 files (+3 -3).");
 
     await renameFile(join(root, "added.txt"), join(root, "moved.txt"));
     const pureRename = await restartedManager.reviewChanges({ workspaceId: "ws_review", root });
-    assert.deepEqual(pureRename.files, [{ path: "moved.txt", previousPath: "added.txt", type: "rename-pure", additions: 0, removals: 0 }]);
+    assert.deepEqual(pureRename.files, [
+      { path: "moved.txt", previousPath: "added.txt", type: "rename-pure", additions: 0, removals: 0 },
+    ]);
 
     // Changed binaries have no line counts, and reordered content can still score 100.
     const binary = Buffer.from(Array.from({ length: 4096 }, (_value, index) => (index * 7 + (index >> 6)) % 256));
@@ -118,8 +137,10 @@ try {
     ]);
 
     await assert.rejects(() => access(join(root, ".git", "refs", "devspace")));
+
     const shadowPath = restartedManager.status({ workspaceId: "ws_review" }).shadowGitDir!;
     assert.equal((await stat(shadowPath)).isDirectory(), true);
+
     await restartedManager.removeWorkspace({ workspaceId: "ws_review" });
     await assert.rejects(() => access(shadowPath));
   } finally {

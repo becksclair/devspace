@@ -43,7 +43,10 @@ if (placeholderUi) {
   await mkdir(join(uiDir, ".vite"), { recursive: true });
   await mkdir(join(uiDir, "assets"), { recursive: true });
   await writeFile(join(uiDir, "assets", "workspace-app-placeholder.js"), "export {};\n");
-  await writeFile(manifestPath, JSON.stringify({ "workspace-app.html": { file: "assets/workspace-app-placeholder.js" } }));
+  await writeFile(
+    manifestPath,
+    JSON.stringify({ "workspace-app.html": { file: "assets/workspace-app-placeholder.js" } }),
+  );
 }
 
 // A stdio MCP server standing in for sky-cua: one tool with full upstream hints, one read-only,
@@ -52,7 +55,9 @@ const fakeSkyRoot = await mkdtemp(join(tmpdir(), "devspace-fake-sky-cua-"));
 const fakeSkyBin = join(fakeSkyRoot, "bin", "sky-cua-client");
 const FAKE_SKY_TOOLS = ["phone_pointer", "status", "browser_navigate", "observe"];
 await mkdir(join(fakeSkyRoot, "bin"));
-await writeFile(fakeSkyBin, `#!/usr/bin/env node
+await writeFile(
+  fakeSkyBin,
+  `#!/usr/bin/env node
 const tools = [
   { name: "phone_pointer", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } },
   { name: "status", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
@@ -77,22 +82,36 @@ process.stdin.on("data", (chunk) => {
       : { jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "not found" } }) + "\\n");
   }
 });
-`);
+`,
+);
 await chmod(fakeSkyBin, 0o755);
 
 class MemoryStore implements GatewayWorkspaceStore {
   readonly rows = new Map<string, PublicWorkspaceBinding>();
-  save(binding: PublicWorkspaceBinding): void { this.rows.set(binding.publicWorkspaceId, binding); }
-  get(id: string): PublicWorkspaceBinding | undefined { return this.rows.get(id); }
-  findByExecutor(): PublicWorkspaceBinding | undefined { return undefined; }
+  save(binding: PublicWorkspaceBinding): void {
+    this.rows.set(binding.publicWorkspaceId, binding);
+  }
+  get(id: string): PublicWorkspaceBinding | undefined {
+    return this.rows.get(id);
+  }
+  findByExecutor(): PublicWorkspaceBinding | undefined {
+    return undefined;
+  }
   touch(): void {}
-  delete(id: string): void { this.rows.delete(id); }
+  delete(id: string): void {
+    this.rows.delete(id);
+  }
   deleteByExecutor(): void {}
   ping(): void {}
   close(): void {}
 }
 
-function configFor(stateDir: string, widgets: WidgetMode, annotationProfile: AnnotationProfile, minimalTools: boolean): ServerConfig {
+function configFor(
+  stateDir: string,
+  widgets: WidgetMode,
+  annotationProfile: AnnotationProfile,
+  minimalTools: boolean,
+): ServerConfig {
   return {
     host: "127.0.0.1",
     port: 7676,
@@ -134,13 +153,29 @@ function configFor(stateDir: string, widgets: WidgetMode, annotationProfile: Ann
       isolatedIdleTtlSeconds: 604800,
     },
     sessions: { idleTtlSeconds: 1800, sweepIntervalSeconds: 60 },
-    logging: { level: "silent", format: "json", requests: false, assets: false, toolCalls: false, shellCommands: false, trustProxy: false },
+    logging: {
+      level: "silent",
+      format: "json",
+      requests: false,
+      assets: false,
+      toolCalls: false,
+      shellCommands: false,
+      trustProxy: false,
+    },
     skyCua: { projectRoot: fakeSkyRoot, binPath: fakeSkyBin },
-    t3: { enabled: true, cliPath: join(fakeSkyRoot, "no-t3-cli"), runtimeFile: join(fakeSkyRoot, "no-t3-runtime.json") },
+    t3: {
+      enabled: true,
+      cliPath: join(fakeSkyRoot, "no-t3-cli"),
+      runtimeFile: join(fakeSkyRoot, "no-t3-runtime.json"),
+    },
   };
 }
 
-async function post(endpoint: string, body: unknown, sessionId?: string): Promise<{ sessionId?: string; result?: unknown; error?: unknown }> {
+async function post(
+  endpoint: string,
+  body: unknown,
+  sessionId?: string,
+): Promise<{ sessionId?: string; result?: unknown; error?: unknown }> {
   const response = await fetch(endpoint, {
     method: "POST",
     headers: {
@@ -152,13 +187,28 @@ async function post(endpoint: string, body: unknown, sessionId?: string): Promis
     body: JSON.stringify(body),
   });
   assert.ok(response.ok, `${JSON.stringify(body)} answered HTTP ${response.status}`);
+
   const text = await response.text();
-  const data = text.split("\n").filter((line) => line.startsWith("data: ")).map((line) => line.slice(6)).join("");
+  const data = text
+    .split("\n")
+    .filter((line) => line.startsWith("data: "))
+    .map((line) => line.slice(6))
+    .join("");
   const message = data ? (JSON.parse(data) as { result?: unknown; error?: unknown }) : undefined;
-  return { sessionId: response.headers.get("mcp-session-id") ?? undefined, result: message?.result, error: message?.error };
+
+  return {
+    sessionId: response.headers.get("mcp-session-id") ?? undefined,
+    result: message?.result,
+    error: message?.error,
+  };
 }
 
-async function listTools(widgets: WidgetMode, profile: AnnotationProfile, minimalTools: boolean, gateway: boolean): Promise<WireTool[]> {
+async function listTools(
+  widgets: WidgetMode,
+  profile: AnnotationProfile,
+  minimalTools: boolean,
+  gateway: boolean,
+): Promise<WireTool[]> {
   const stateDir = await mkdtemp(join(tmpdir(), "devspace-tool-metadata-"));
   const store = new SqliteOAuthStateStore(stateDir);
   store.saveToken({
@@ -176,11 +226,21 @@ async function listTools(widgets: WidgetMode, profile: AnnotationProfile, minima
     label: "tool-metadata-test",
     secretNames: [],
     catalogTimeoutMs: 50,
-    resolveOrigin: async () => { throw new Error("T3 is offline in this test"); },
+    resolveOrigin: async () => {
+      throw new Error("T3 is offline in this test");
+    },
   });
-  const target: ExecutionTarget = { async execute() { return { content: [{ type: "text", text: "unused" }] }; } };
+  const target: ExecutionTarget = {
+    async execute() {
+      return { content: [{ type: "text", text: "unused" }] };
+    },
+  };
   const gatewayRouter = gateway
-    ? new GatewayExecutionRouter([{ id: "local", displayName: "Local", aliases: [], canonical: true }], new Map([["local", target]]), new MemoryStore())
+    ? new GatewayExecutionRouter(
+        [{ id: "local", displayName: "Local", aliases: [], canonical: true }],
+        new Map([["local", target]]),
+        new MemoryStore(),
+      )
     : undefined;
   const running = createServer(config, gateway ? { t3Bridge, gatewayRouter, role: "gateway" } : { t3Bridge });
   const httpServer = running.app.listen(0, "127.0.0.1");
@@ -197,9 +257,15 @@ async function listTools(widgets: WidgetMode, profile: AnnotationProfile, minima
       params: { protocolVersion, capabilities: {}, clientInfo: { name: "tool-metadata-test", version: "1.0.0" } },
     });
     assert.ok(initialized.sessionId, "initialize assigns a session");
+
     await post(endpoint, { jsonrpc: "2.0", method: "notifications/initialized" }, initialized.sessionId);
-    const listed = await post(endpoint, { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }, initialized.sessionId);
+    const listed = await post(
+      endpoint,
+      { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
+      initialized.sessionId,
+    );
     assert.equal(listed.error, undefined, "tools/list succeeds");
+
     return (listed.result as { tools: WireTool[] }).tools;
   } finally {
     await new Promise<void>((resolve) => {
@@ -230,14 +296,23 @@ try {
           assert.ok(names.has(name), `${label}: bridged tool ${name} is listed`);
         }
         if (gateway) assert.ok(names.has("show_changes"), `${label}: show_changes is listed`);
-        if (widgets === "workspace") assert.ok(names.has("workspace_activity"), `${label}: workspace_activity is listed`);
+        if (widgets === "workspace")
+          assert.ok(names.has("workspace_activity"), `${label}: workspace_activity is listed`);
 
         for (const tool of tools) {
           for (const hint of HINTS) {
-            assert.equal(typeof tool.annotations?.[hint], "boolean", `${label}: ${tool.name} states ${hint} explicitly`);
+            assert.equal(
+              typeof tool.annotations?.[hint],
+              "boolean",
+              `${label}: ${tool.name} states ${hint} explicitly`,
+            );
           }
           if (tool.annotations?.readOnlyHint === true) {
-            assert.equal(tool.annotations.destructiveHint, false, `${label}: read-only ${tool.name} is not destructive`);
+            assert.equal(
+              tool.annotations.destructiveHint,
+              false,
+              `${label}: read-only ${tool.name} is not destructive`,
+            );
           }
           assert.deepEqual(
             tool._meta?.securitySchemes,
@@ -254,7 +329,10 @@ try {
   if (placeholderUi) {
     if (createdDist) await rm(join(uiDir, ".."), { recursive: true, force: true });
     else if (createdUi) await rm(uiDir, { recursive: true, force: true });
-    else await Promise.all([manifestPath, join(uiDir, "assets", "workspace-app-placeholder.js")].map((path) => rm(path, { force: true })));
+    else
+      await Promise.all(
+        [manifestPath, join(uiDir, "assets", "workspace-app-placeholder.js")].map((path) => rm(path, { force: true })),
+      );
   }
 }
 

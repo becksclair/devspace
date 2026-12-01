@@ -43,16 +43,25 @@ export async function probeWorkspaceCapabilities(input: {
   shellRuntime: ShellRuntime;
 }): Promise<WorkspaceCapabilities> {
   const mountReadOnly = await isReadOnlyMount(input.canonicalRoot);
-  const writable = input.policyAccess === "read-write" && !mountReadOnly && await probeDirectoryWrite(input.canonicalRoot);
+  const writable =
+    input.policyAccess === "read-write" && !mountReadOnly && (await probeDirectoryWrite(input.canonicalRoot));
   const fileAccess: RootAccess = writable ? "read-write" : "read-only";
   const runtime = await probeRuntime(input.logicalRoot, input.shellRuntime);
-  const git = await probeGit(input.logicalRoot, input.worktreeRoot, input.policyAccess === "read-write" && !mountReadOnly);
+  const git = await probeGit(
+    input.logicalRoot,
+    input.worktreeRoot,
+    input.policyAccess === "read-write" && !mountReadOnly,
+  );
   const warnings: string[] = [];
 
   if (fileAccess === "read-only") {
-    warnings.push("Checkout is read-only. Reopen with mode=\"isolated\" when writable isolated workspaces are available.");
+    warnings.push(
+      'Checkout is read-only. Reopen with mode="isolated" when writable isolated workspaces are available.',
+    );
   } else if (git && !git.gitMetadataWritable) {
-    warnings.push("Checkout files are writable but Git metadata is read-only. A managed worktree cannot be created from this source.");
+    warnings.push(
+      "Checkout files are writable but Git metadata is read-only. A managed worktree cannot be created from this source.",
+    );
   }
   if (runtime.privilegeEscalation === "available") {
     warnings.push("Shell execution is root-capable through the host sudo policy.");
@@ -69,7 +78,10 @@ export async function probeWorkspaceCapabilities(input: {
   };
 }
 
-async function probeRuntime(logicalRoot: string, shellRuntime: ShellRuntime): Promise<WorkspaceCapabilities["runtime"]> {
+async function probeRuntime(
+  logicalRoot: string,
+  shellRuntime: ShellRuntime,
+): Promise<WorkspaceCapabilities["runtime"]> {
   const command = [
     "printf 'tmux=%s\\n' \"$(command -v tmux 2>/dev/null || true)\"",
     "printf 'opencode=%s\\n' \"$(command -v opencode 2>/dev/null || true)\"",
@@ -79,10 +91,17 @@ async function probeRuntime(logicalRoot: string, shellRuntime: ShellRuntime): Pr
 
   try {
     const { stdout } = await runConfiguredShell(shellRuntime, command, logicalRoot, 5_000);
-    const values = Object.fromEntries(stdout.split(/\r?\n/).filter(Boolean).map((line) => {
-      const separator = line.indexOf("=");
-      return separator === -1 ? [line, ""] : [line.slice(0, separator), line.slice(separator + 1)];
-    }));
+    const values = Object.fromEntries(
+      stdout
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map((line) => {
+          const separator = line.indexOf("=");
+
+          return separator === -1 ? [line, ""] : [line.slice(0, separator), line.slice(separator + 1)];
+        }),
+    );
+
     return {
       shellPath: shellRuntime.shellPath,
       shellMode: shellRuntime.mode,
@@ -104,7 +123,11 @@ async function probeRuntime(logicalRoot: string, shellRuntime: ShellRuntime): Pr
   }
 }
 
-async function probeGit(cwd: string, worktreeRoot: string, allowWriteProbe: boolean): Promise<WorkspaceCapabilities["git"] | undefined> {
+async function probeGit(
+  cwd: string,
+  worktreeRoot: string,
+  allowWriteProbe: boolean,
+): Promise<WorkspaceCapabilities["git"] | undefined> {
   try {
     const repositoryRoot = (await git(cwd, ["rev-parse", "--show-toplevel"])).trim();
     const commonRaw = (await git(cwd, ["rev-parse", "--git-common-dir"])).trim();
@@ -112,8 +135,9 @@ async function probeGit(cwd: string, worktreeRoot: string, allowWriteProbe: bool
     const head = (await git(cwd, ["rev-parse", "HEAD"])).trim();
     const branchRaw = (await git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => "")).trim();
     const dirty = (await git(cwd, ["status", "--porcelain=v1"])).trim().length > 0;
-    const gitMetadataWritable = allowWriteProbe && await probeDirectoryWrite(commonDirectory);
+    const gitMetadataWritable = allowWriteProbe && (await probeDirectoryWrite(commonDirectory));
     const cloneAvailable = await probeCloneRoot(worktreeRoot);
+
     return {
       repositoryRoot,
       commonDirectory,
@@ -137,6 +161,7 @@ async function git(cwd: string, args: string[]): Promise<string> {
     maxBuffer: 2 * 1024 * 1024,
     env: gitChildEnvironment(),
   });
+
   return stdout;
 }
 
@@ -145,10 +170,12 @@ async function probeCloneRoot(path: string): Promise<boolean> {
   while (true) {
     try {
       if ((await stat(parent)).isDirectory()) break;
+
       return false;
     } catch {
       const next = dirname(parent);
       if (next === parent) return false;
+
       parent = next;
     }
   }
@@ -156,6 +183,7 @@ async function probeCloneRoot(path: string): Promise<boolean> {
   let probe: string | undefined;
   try {
     probe = await mkdtemp(join(parent, ".devspace-clone-probe-"));
+
     return true;
   } catch {
     return false;
@@ -171,32 +199,40 @@ async function probeDirectoryWrite(directory: string): Promise<boolean> {
     const handle = await open(path, "wx", 0o600);
     await handle.close();
     await rm(path, { force: true });
+
     return true;
   } catch {
     await rm(path, { force: true }).catch(() => undefined);
+
     return false;
   }
 }
 
 async function isReadOnlyMount(path: string): Promise<boolean> {
   if (process.platform !== "linux") return false;
+
   try {
     const mountInfo = await readFile("/proc/self/mountinfo", "utf8");
     const canonical = await realpath(path);
     let best: { mountPoint: string; readOnly: boolean } | undefined;
     for (const line of mountInfo.split("\n")) {
       if (!line) continue;
+
       const separator = line.indexOf(" - ");
       if (separator === -1) continue;
+
       const fields = line.slice(0, separator).split(" ");
       if (fields.length < 6) continue;
+
       const mountPoint = decodeMountInfo(fields[4] ?? "");
       if (!isPathInsideRoot(canonical, mountPoint)) continue;
+
       const options = new Set((fields[5] ?? "").split(","));
       if (!best || mountPoint.length > best.mountPoint.length) {
         best = { mountPoint, readOnly: options.has("ro") };
       }
     }
+
     return best?.readOnly ?? false;
   } catch {
     return false;

@@ -74,13 +74,21 @@ async function assertLimited(
 ): Promise<void> {
   assert.equal(result.status, 429, `${label}: status`);
   assert.equal(result.headers.get("content-type"), "application/json; charset=utf-8", `${label}: content-type`);
+
   const retryAfter = Number(result.headers.get("retry-after"));
-  assert.ok(Number.isInteger(retryAfter) && retryAfter > 0 && retryAfter <= windowSeconds, `${label}: Retry-After ${retryAfter}`);
+  assert.ok(
+    Number.isInteger(retryAfter) && retryAfter > 0 && retryAfter <= windowSeconds,
+    `${label}: Retry-After ${retryAfter}`,
+  );
   assert.equal(result.headers.get("ratelimit-policy"), `${limit};w=${windowSeconds}`, `${label}: RateLimit-Policy`);
   assert.equal(result.headers.get("ratelimit-limit"), String(limit), `${label}: RateLimit-Limit`);
   assert.equal(result.headers.get("ratelimit-remaining"), "0", `${label}: RateLimit-Remaining`);
   assert.equal(result.headers.get("access-control-allow-origin"), cors ? "*" : null, `${label}: CORS`);
-  assert.deepEqual(await result.json(), { error: "too_many_requests", error_description: description }, `${label}: body`);
+  assert.deepEqual(
+    await result.json(),
+    { error: "too_many_requests", error_description: description },
+    `${label}: body`,
+  );
 }
 
 const { app } = createServer(config);
@@ -101,7 +109,14 @@ try {
     assert.notEqual((await authorize("203.0.113.1")).status, 429, `request ${i + 1} from client A must not be limited`);
   }
   const limited = await authorize("203.0.113.1");
-  await assertLimited(limited, 10, 60, "You have exceeded the rate limit for authorization requests", false, "11th request to /authorize from client A");
+  await assertLimited(
+    limited,
+    10,
+    60,
+    "You have exceeded the rate limit for authorization requests",
+    false,
+    "11th request to /authorize from client A",
+  );
   assert.notEqual((await authorize("203.0.113.2")).status, 429, "client B has its own bucket");
   assert.equal(
     (await authorize("198.51.100.9, 203.0.113.1")).status,
@@ -119,11 +134,32 @@ try {
   const send = (path: string, xff: string, init: RequestInit = {}) =>
     fetch(`${baseUrl}${path}`, { ...init, headers: { ...init.headers, "x-forwarded-for": xff }, redirect: "manual" });
   const preflight = (path: string, xff: string) =>
-    send(path, xff, { method: "OPTIONS", headers: { origin: "https://client.example", "access-control-request-method": "POST" } });
+    send(path, xff, {
+      method: "OPTIONS",
+      headers: { origin: "https://client.example", "access-control-request-method": "POST" },
+    });
   for (const endpoint of [
-    { path: "/token", limit: 30, windowSeconds: 60, description: "You have exceeded the rate limit for token requests", xff: "203.0.113.11" },
-    { path: "/register", limit: 20, windowSeconds: 3600, description: "You have exceeded the rate limit for client registration requests", xff: "203.0.113.12" },
-    { path: "/revoke", limit: 50, windowSeconds: 900, description: "You have exceeded the rate limit for token revocation requests", xff: "203.0.113.13" },
+    {
+      path: "/token",
+      limit: 30,
+      windowSeconds: 60,
+      description: "You have exceeded the rate limit for token requests",
+      xff: "203.0.113.11",
+    },
+    {
+      path: "/register",
+      limit: 20,
+      windowSeconds: 3600,
+      description: "You have exceeded the rate limit for client registration requests",
+      xff: "203.0.113.12",
+    },
+    {
+      path: "/revoke",
+      limit: 50,
+      windowSeconds: 900,
+      description: "You have exceeded the rate limit for token revocation requests",
+      xff: "203.0.113.13",
+    },
   ]) {
     for (let i = 0; i < 3; i++) {
       const answered = await preflight(endpoint.path, endpoint.xff);
@@ -134,18 +170,55 @@ try {
       // Alternate a wrong method with an empty POST: both are counted.
       const result = await send(endpoint.path, endpoint.xff, i % 2 === 0 ? { method: "GET" } : { method: "POST" });
       assert.notEqual(result.status, 429, `${endpoint.path} request ${i + 1} must not be limited`);
-      assert.equal(result.headers.get("ratelimit-remaining"), String(endpoint.limit - i - 1), `${endpoint.path} request ${i + 1}: RateLimit-Remaining`);
+      assert.equal(
+        result.headers.get("ratelimit-remaining"),
+        String(endpoint.limit - i - 1),
+        `${endpoint.path} request ${i + 1}: RateLimit-Remaining`,
+      );
     }
-    await assertLimited(await send(endpoint.path, endpoint.xff, { method: "POST" }), endpoint.limit, endpoint.windowSeconds, endpoint.description, true, `${endpoint.path} over the limit`);
-    await assertLimited(await send(endpoint.path, endpoint.xff, { method: "GET" }), endpoint.limit, endpoint.windowSeconds, endpoint.description, true, `${endpoint.path} wrong method over the limit`);
-    assert.equal((await preflight(endpoint.path, endpoint.xff)).status, 204, `${endpoint.path} preflight over the limit is still answered`);
-    assert.notEqual((await send(endpoint.path, "203.0.113.99", { method: "POST" })).status, 429, `${endpoint.path}: another client has its own bucket`);
+    await assertLimited(
+      await send(endpoint.path, endpoint.xff, { method: "POST" }),
+      endpoint.limit,
+      endpoint.windowSeconds,
+      endpoint.description,
+      true,
+      `${endpoint.path} over the limit`,
+    );
+    await assertLimited(
+      await send(endpoint.path, endpoint.xff, { method: "GET" }),
+      endpoint.limit,
+      endpoint.windowSeconds,
+      endpoint.description,
+      true,
+      `${endpoint.path} wrong method over the limit`,
+    );
+    assert.equal(
+      (await preflight(endpoint.path, endpoint.xff)).status,
+      204,
+      `${endpoint.path} preflight over the limit is still answered`,
+    );
+    assert.notEqual(
+      (await send(endpoint.path, "203.0.113.99", { method: "POST" })).status,
+      429,
+      `${endpoint.path}: another client has its own bucket`,
+    );
   }
   // /authorize has no CORS handling, so OPTIONS is a wrong method there and is counted.
   for (let i = 0; i < 10; i++) {
-    assert.notEqual((await send("/authorize", "203.0.113.14", { method: i % 2 === 0 ? "OPTIONS" : "PUT" })).status, 429, `/authorize wrong method ${i + 1}`);
+    assert.notEqual(
+      (await send("/authorize", "203.0.113.14", { method: i % 2 === 0 ? "OPTIONS" : "PUT" })).status,
+      429,
+      `/authorize wrong method ${i + 1}`,
+    );
   }
-  await assertLimited(await send("/authorize", "203.0.113.14", { method: "OPTIONS" }), 10, 60, "You have exceeded the rate limit for authorization requests", false, "/authorize wrong methods over the limit");
+  await assertLimited(
+    await send("/authorize", "203.0.113.14", { method: "OPTIONS" }),
+    10,
+    60,
+    "You have exceeded the rate limit for authorization requests",
+    false,
+    "/authorize wrong methods over the limit",
+  );
 
   // Failed owner approvals are capped process-wide, so rotating X-Forwarded-For
   // (a fresh per-IP bucket for every request) cannot extend password guessing.
@@ -155,9 +228,11 @@ try {
     body: JSON.stringify({ redirect_uris: ["http://localhost:9999/callback"], client_name: "rate-limit-test" }),
   });
   assert.equal(registration.status, 201);
+
   const { client_id: clientId } = (await registration.json()) as { client_id: string };
   const approve = (ownerToken: string, xff: string) => {
     const csrf = "a".repeat(64);
+
     return fetch(`${baseUrl}/authorize`, {
       method: "POST",
       redirect: "manual",
@@ -181,11 +256,24 @@ try {
   };
 
   assert.equal((await approve(config.oauth.ownerToken, "192.0.2.200")).status, 302, "correct token is approved");
+
   for (let i = 0; i < 20; i++) {
-    assert.equal((await approve("wrong-owner-token", `192.0.2.${i + 1}`)).status, 401, `failure ${i + 1} is rejected normally`);
+    assert.equal(
+      (await approve("wrong-owner-token", `192.0.2.${i + 1}`)).status,
+      401,
+      `failure ${i + 1} is rejected normally`,
+    );
   }
-  assert.equal((await approve("wrong-owner-token", "192.0.2.100")).status, 429, "21st failure from a fresh IP is capped");
-  assert.equal((await approve(config.oauth.ownerToken, "192.0.2.101")).status, 429, "cap holds for every IP during the window");
+  assert.equal(
+    (await approve("wrong-owner-token", "192.0.2.100")).status,
+    429,
+    "21st failure from a fresh IP is capped",
+  );
+  assert.equal(
+    (await approve(config.oauth.ownerToken, "192.0.2.101")).status,
+    429,
+    "cap holds for every IP during the window",
+  );
 } finally {
   await new Promise<void>((resolve) => httpServer.close(() => resolve()));
   await rm(stateDir, { recursive: true, force: true });

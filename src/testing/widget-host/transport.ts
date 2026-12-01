@@ -16,12 +16,15 @@ export function createProxyTransport(apiBase: string): HarnessTransport {
     if (!response.ok) {
       throw new Error(`harness /api/${path} failed with HTTP ${response.status}: ${String(json.error ?? "")}`);
     }
+
     return json;
   }
+
   return {
     rpc: (method, params = {}) => post("mcp", { method, params }) as Promise<RpcOutcome>,
     async createFixture() {
       const { path } = (await post("fixture", {})) as { path: string };
+
       return path;
     },
   };

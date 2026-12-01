@@ -26,20 +26,25 @@ try {
   let terminalCalls = 0;
   let workspaceCalls = 0;
   let release!: () => void;
-  const gate = new Promise<void>((resolve) => { release = resolve; });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   executor.terminals.maintenance = async () => {
     terminalCalls += 1;
     await gate;
+
     return { dead: 0, expired: 0, orphaned: 0, pruned: 0, activeWorkspaceIds: [] };
   };
   executor.workspaces.maintenance = async () => {
     workspaceCalls += 1;
+
     return { prunedWorkspaceIds: [], removedPaths: [], retainedDirty: [], retainedUnsafe: [] };
   };
 
   const first = executor.runMaintenance(1000);
   const second = executor.runMaintenance(2000);
   assert.equal(first, second);
+
   executor.close();
   release();
   await first;

@@ -45,31 +45,49 @@ export const REVIEW_COLLAPSED_FILES = 3;
 
 export function toolTitle(tool: ToolName): string {
   switch (tool) {
-    case "open_workspace": return "Workspace";
-    case "workspace_status": return "Workspace Status";
-    case "close_workspace": return "Close Workspace";
+    case "open_workspace":
+      return "Workspace";
+    case "workspace_status":
+      return "Workspace Status";
+    case "close_workspace":
+      return "Close Workspace";
     case "read_file":
-    case "read": return "Read";
-    case "multi_read": return "Read Files";
+    case "read":
+      return "Read";
+    case "multi_read":
+      return "Read Files";
     case "write_file":
-    case "write": return "Write";
+    case "write":
+      return "Write";
     case "edit_file":
-    case "edit": return "Edit";
+    case "edit":
+      return "Edit";
     case "grep_files":
-    case "grep": return "Grep";
+    case "grep":
+      return "Grep";
     case "find_files":
-    case "glob": return "Glob";
+    case "glob":
+      return "Glob";
     case "list_directory":
-    case "ls": return "List";
+    case "ls":
+      return "List";
     case "run_shell":
-    case "bash": return "Bash";
-    case "terminal_start": return "Start Terminal";
-    case "terminal_read": return "Read Terminal";
-    case "terminal_write": return "Write Terminal";
-    case "terminal_resize": return "Resize Terminal";
-    case "terminal_status": return "Terminal Status";
-    case "terminal_close": return "Close Terminal";
-    case "show_changes": return "Changes";
+    case "bash":
+      return "Bash";
+    case "terminal_start":
+      return "Start Terminal";
+    case "terminal_read":
+      return "Read Terminal";
+    case "terminal_write":
+      return "Write Terminal";
+    case "terminal_resize":
+      return "Resize Terminal";
+    case "terminal_status":
+      return "Terminal Status";
+    case "terminal_close":
+      return "Close Terminal";
+    case "show_changes":
+      return "Changes";
   }
 }
 
@@ -128,6 +146,7 @@ function getToolLabel(card: ToolResultCard): string {
   if (card.tool === "close_workspace") return card.root ?? "workspace session";
   if (isTerminalTool(card.tool)) {
     const terminal = card.terminal ?? card.terminals?.[0];
+
     return String(terminal?.commandSummary ?? terminal?.terminalId ?? card.tool);
   }
   if (isShellTool(card.tool)) {
@@ -135,7 +154,9 @@ function getToolLabel(card: ToolResultCard): string {
   }
   if (isReviewTool(card.tool)) {
     if (card.isError) return "Review failed";
+
     const count = Number(card.summary?.files ?? card.files?.length ?? 0);
+
     return count === 0 ? "No changes since last review" : `${count} changed ${count === 1 ? "file" : "files"}`;
   }
   if (card.path) return card.path;
@@ -152,12 +173,14 @@ export function summaryBadge(card: ToolResultCard): SummaryBadge {
 
   if (card.isError) {
     const exitCode = exitCodeFromText(payloadText(card.payload));
+
     return { kind: "error", text: exitCode === undefined ? "error" : `exit ${exitCode}` };
   }
 
   if (isReviewTool(card.tool)) {
     // A clean review has no files and no counts to show.
     if (Number(summary.files ?? card.files?.length ?? 0) === 0) return { kind: "none" };
+
     return {
       kind: "stats",
       label: "Review diff statistics",
@@ -171,9 +194,11 @@ export function summaryBadge(card: ToolResultCard): SummaryBadge {
     // there is one, and show no badge rather than a made-up +0 -0 when there is not.
     const additions = summaryNumber(summary, "additions");
     const removals = summaryNumber(summary, "removals");
-    const counts = additions !== undefined && removals !== undefined
-      ? { additions, removals }
-      : patchLineCounts(card.payload?.patch);
+    const counts =
+      additions !== undefined && removals !== undefined
+        ? { additions, removals }
+        : patchLineCounts(card.payload?.patch);
+
     return counts ? { kind: "stats", label: "Diff statistics", ...counts } : { kind: "none" };
   }
 
@@ -187,6 +212,7 @@ export function summaryBadge(card: ToolResultCard): SummaryBadge {
 
   if (isTerminalTool(card.tool)) {
     const terminal = card.terminal ?? card.terminals?.[0];
+
     return { kind: "text", text: String(terminal?.status ?? "terminal") };
   }
 
@@ -199,6 +225,7 @@ export function summaryBadge(card: ToolResultCard): SummaryBadge {
 
 function lineCount(lines: unknown): string {
   const count = lines ?? 0;
+
   return `${String(count)} ${count === 1 ? "line" : "lines"}`;
 }
 
@@ -208,6 +235,7 @@ function lineCount(lines: unknown): string {
  */
 export function patchLineCounts(patch: string | undefined): { additions: number; removals: number } | undefined {
   if (!patch) return undefined;
+
   let additions = 0;
   let removals = 0;
   let oldLeft = 0;
@@ -222,6 +250,7 @@ export function patchLineCounts(patch: string | undefined): { additions: number;
       continue;
     }
     if (oldLeft <= 0 && newLeft <= 0) continue;
+
     if (line.startsWith("+")) {
       additions += 1;
       newLeft -= 1;
@@ -233,22 +262,22 @@ export function patchLineCounts(patch: string | undefined): { additions: number;
       newLeft -= 1;
     }
   }
+
   return sawHunk ? { additions, removals } : undefined;
 }
 
 /** The exit code of a failed shell command, from the message DevSpace appends to its output. */
 export function exitCodeFromText(text: string): number | undefined {
   const match = /Command exited with code (\d+)\s*$/.exec(text);
+
   return match ? Number(match[1]) : undefined;
 }
 
 /** How many review files the header lists and how many hide behind "Show N more files". */
-export function reviewFileCounts(
-  card: ToolResultCard,
-  filesExpanded: boolean,
-): { visible: number; hidden: number } {
+export function reviewFileCounts(card: ToolResultCard, filesExpanded: boolean): { visible: number; hidden: number } {
   const total = card.files?.length ?? 0;
   const visible = filesExpanded ? total : Math.min(total, REVIEW_COLLAPSED_FILES);
+
   return { visible, hidden: Math.max(0, total - visible) };
 }
 
@@ -256,23 +285,42 @@ export function workspacePayloadText(card: ToolResultCard): string {
   const agentsFiles = card.agentsFiles ?? [];
   const availableAgentsFiles = card.availableAgentsFiles ?? [];
   const skills = card.skills ?? [];
-  const capabilities = card.capabilities as {
-    fileAccess?: string;
-    mountReadOnly?: boolean;
-    warnings?: string[];
-    git?: { branch?: string; head?: string; dirty?: boolean; strategy?: string };
-    runtime?: { shellPath?: string; shellMode?: string; tmux?: boolean; opencode?: string; userSystemd?: boolean; privilegeEscalation?: string };
-  } | undefined;
-  const worktree = card.worktree as { strategy?: string; sourceCanonicalRoot?: string; baseSha?: string; dirtySource?: boolean } | undefined;
+  const capabilities = card.capabilities as
+    | {
+        fileAccess?: string;
+        mountReadOnly?: boolean;
+        warnings?: string[];
+        git?: { branch?: string; head?: string; dirty?: boolean; strategy?: string };
+        runtime?: {
+          shellPath?: string;
+          shellMode?: string;
+          tmux?: boolean;
+          opencode?: string;
+          userSystemd?: boolean;
+          privilegeEscalation?: string;
+        };
+      }
+    | undefined;
+  const worktree = card.worktree as
+    | { strategy?: string; sourceCanonicalRoot?: string; baseSha?: string; dirtySource?: boolean }
+    | undefined;
   const lines = [
     ...(capabilities?.warnings ?? []).map((warning) => `Warning: ${warning}`),
     card.workspaceId ? `Workspace: ${card.workspaceId}` : undefined,
     card.root ? `Root: ${card.root}` : undefined,
     card.canonicalRoot ? `Canonical root: ${card.canonicalRoot}` : undefined,
-    capabilities?.fileAccess ? `Access: ${capabilities.fileAccess}${capabilities.mountReadOnly ? " (read-only mount)" : ""}` : undefined,
-    capabilities?.git ? `Git: ${capabilities.git.branch ?? "detached"} ${capabilities.git.head ?? ""}${capabilities.git.dirty ? " dirty" : " clean"}` : undefined,
-    worktree?.strategy ? `Managed strategy: ${worktree.strategy}; source=${worktree.sourceCanonicalRoot ?? "unknown"}; base=${worktree.baseSha ?? "unknown"}${worktree.dirtySource ? "; source dirty" : ""}` : undefined,
-    capabilities?.runtime ? `Runtime: ${capabilities.runtime.shellPath ?? "shell"} (${capabilities.runtime.shellMode ?? "service"}), tmux ${capabilities.runtime.tmux ? "available" : "unavailable"}, user-systemd ${capabilities.runtime.userSystemd ? "available" : "unavailable"}, privilege ${capabilities.runtime.privilegeEscalation ?? "unknown"}` : undefined,
+    capabilities?.fileAccess
+      ? `Access: ${capabilities.fileAccess}${capabilities.mountReadOnly ? " (read-only mount)" : ""}`
+      : undefined,
+    capabilities?.git
+      ? `Git: ${capabilities.git.branch ?? "detached"} ${capabilities.git.head ?? ""}${capabilities.git.dirty ? " dirty" : " clean"}`
+      : undefined,
+    worktree?.strategy
+      ? `Managed strategy: ${worktree.strategy}; source=${worktree.sourceCanonicalRoot ?? "unknown"}; base=${worktree.baseSha ?? "unknown"}${worktree.dirtySource ? "; source dirty" : ""}`
+      : undefined,
+    capabilities?.runtime
+      ? `Runtime: ${capabilities.runtime.shellPath ?? "shell"} (${capabilities.runtime.shellMode ?? "service"}), tmux ${capabilities.runtime.tmux ? "available" : "unavailable"}, user-systemd ${capabilities.runtime.userSystemd ? "available" : "unavailable"}, privilege ${capabilities.runtime.privilegeEscalation ?? "unknown"}`
+      : undefined,
     // workspace_status results carry neither list: for that tool, say "none" only when the
     // result has the list and it is empty.
     card.tool === "workspace_status" && card.skills === undefined
@@ -300,10 +348,12 @@ export function terminalPayloadText(card: ToolResultCard): string {
     const status = String(terminal.status ?? "unknown");
     const geometry = `${String(terminal.cols ?? "?")}x${String(terminal.rows ?? "?")}`;
     const persistence = terminal.persistentAcrossDevspaceRestart ? "restart-persistent" : "service-lifetime";
+
     return `${id} ${status} ${geometry} ${persistence}\n${String(terminal.commandSummary ?? "")}`.trim();
   });
   if (card.terminalOutput) lines.push(`\n${card.terminalOutput}`);
   if (card.truncated) lines.push("\n[Terminal output truncated]");
+
   return lines.join("\n\n");
 }
 
@@ -312,6 +362,7 @@ function formatAgentsFiles(agentsFiles: NonNullable<ToolResultCard["agentsFiles"
     .map((file) => {
       const path = file.path ?? "AGENTS.md";
       const content = file.content?.trim();
+
       return content ? `${path}\n\n${content}` : `${path}\n\nNo content loaded.`;
     })
     .join("\n\n");
@@ -321,5 +372,6 @@ export function formatDuration(durationMs: number | undefined): string | undefin
   if (durationMs === undefined) return undefined;
   if (durationMs < 1_000) return `${durationMs}ms`;
   if (durationMs < 10_000) return `${(durationMs / 1_000).toFixed(1)}s`;
+
   return `${Math.round(durationMs / 1_000)}s`;
 }

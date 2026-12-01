@@ -46,11 +46,20 @@ try {
     const workspaceId = String(opened.structuredContent?.workspaceId);
     assert.ok(workspaceId);
 
-    const read = await executor.execute("read_file", { workspaceId, path: "external/config.txt" }, { requestId: "read" });
-    assert.match(read.content.map((entry) => entry.type === "text" ? entry.text : "").join("\n"), /external-value/);
+    const read = await executor.execute(
+      "read_file",
+      { workspaceId, path: "external/config.txt" },
+      { requestId: "read" },
+    );
+    assert.match(read.content.map((entry) => (entry.type === "text" ? entry.text : "")).join("\n"), /external-value/);
 
     await assert.rejects(
-      () => executor.execute("write_file", { workspaceId, path: "external/new.txt", content: "forbidden\n" }, { requestId: "write-ro" }),
+      () =>
+        executor.execute(
+          "write_file",
+          { workspaceId, path: "external/new.txt", content: "forbidden\n" },
+          { requestId: "write-ro" },
+        ),
       /outside permitted write roots/,
     );
     await assert.rejects(
@@ -58,27 +67,41 @@ try {
       /outside permitted read roots/,
     );
 
-    await executor.execute("write_file", { workspaceId, path: "created.txt", content: "created\n" }, { requestId: "write" });
+    await executor.execute(
+      "write_file",
+      { workspaceId, path: "created.txt", content: "created\n" },
+      { requestId: "write" },
+    );
     assert.equal(await readFile(join(project, "created.txt"), "utf8"), "created\n");
 
     await symlink(join(undeclared, "planted.txt"), join(project, "planted"));
     await assert.rejects(
-      () => executor.execute("write_file", { workspaceId, path: "planted", content: "x\n" }, { requestId: "write-dangling" }),
+      () =>
+        executor.execute(
+          "write_file",
+          { workspaceId, path: "planted", content: "x\n" },
+          { requestId: "write-dangling" },
+        ),
       /outside permitted write roots/,
     );
     assert.equal(existsSync(join(undeclared, "planted.txt")), false);
 
     const shell = await executor.execute(
       "run_shell",
-      { workspaceId, command: "printf 'oauth=%s dev=%s' \"${DEVSPACE_OAUTH_OWNER_TOKEN-unset}\" \"${USER_DEVELOPMENT_VALUE-unset}\"" },
+      {
+        workspaceId,
+        command: 'printf \'oauth=%s dev=%s\' "${DEVSPACE_OAUTH_OWNER_TOKEN-unset}" "${USER_DEVELOPMENT_VALUE-unset}"',
+      },
       { requestId: "shell" },
     );
-    const shellText = shell.content.map((entry) => entry.type === "text" ? entry.text : "").join("\n");
+    const shellText = shell.content.map((entry) => (entry.type === "text" ? entry.text : "")).join("\n");
     assert.match(shellText, /oauth=unset dev=visible/);
 
     const warnings: string[] = [];
     const originalWarn = console.warn;
-    console.warn = (...values: unknown[]) => { warnings.push(values.map(String).join(" ")); };
+    console.warn = (...values: unknown[]) => {
+      warnings.push(values.map(String).join(" "));
+    };
     try {
       const failedShell = await executor.execute(
         "run_shell",
@@ -89,8 +112,14 @@ try {
     } finally {
       console.warn = originalWarn;
     }
-    assert.equal(warnings.some((line) => line.includes("super-secret-output")), false);
-    assert.equal(warnings.some((line) => line.includes("execution failed")), true);
+    assert.equal(
+      warnings.some((line) => line.includes("super-secret-output")),
+      false,
+    );
+    assert.equal(
+      warnings.some((line) => line.includes("execution failed")),
+      true,
+    );
 
     const status = await executor.execute("workspace_status", { workspaceId }, { requestId: "status" });
     assert.equal(status.structuredContent?.canonicalRoot, project);

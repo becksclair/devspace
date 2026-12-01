@@ -42,10 +42,12 @@ function scheduleRestart(delayMs = restartDelayMs) {
 
 function restart() {
   if (shuttingDown) return;
+
   clearTimeout(restartTimer);
 
   if (!child) {
     start();
+
     return;
   }
 
@@ -66,11 +68,13 @@ function watchDirectory(root) {
 
   function addDirectory(dir) {
     if (seen.has(dir)) return;
+
     seen.add(dir);
 
     const watcher = watch(dir, (event, filename) => {
       if (!filename) {
         scheduleRestart();
+
         return;
       }
 
@@ -95,6 +99,7 @@ function watchDirectory(root) {
   }
 
   addDirectory(root);
+
   return watchers;
 }
 

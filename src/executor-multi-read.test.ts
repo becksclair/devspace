@@ -46,6 +46,7 @@ try {
     );
 
     assert.equal(result.isError, false, "partial success should not be isError");
+
     const structured = result.structuredContent as { results: Array<Record<string, unknown>>; totalBytes: number };
     assert.ok(structured);
     assert.equal(structured.results.length, 3);
@@ -137,6 +138,7 @@ try {
     const preciseUtf8Content = "é".repeat(127999) + "a" + "é";
     // Verify byte length
     assert.equal(Buffer.byteLength(preciseUtf8Content, "utf8"), 256_001);
+
     await writeFile(join(project, "utf8-precise.txt"), preciseUtf8Content);
     const preciseRes = await executor.execute(
       "multi_read",
@@ -162,7 +164,12 @@ try {
     await writeFile(join(project, "large2.txt"), "x\n".repeat(150 * 1024));
     const slicedRes = await executor.execute(
       "multi_read",
-      { workspaceId, reads: [{ path: "large2.txt", offset: 1, limit: 10 }], maxBytesPerFile: 256_000, maxTotalBytes: 1_000_000 },
+      {
+        workspaceId,
+        reads: [{ path: "large2.txt", offset: 1, limit: 10 }],
+        maxBytesPerFile: 256_000,
+        maxTotalBytes: 1_000_000,
+      },
       { requestId: "sliced", signal: AbortSignal.timeout(5000) },
     );
     const sliced = (slicedRes.structuredContent as { results: Array<Record<string, unknown>> }).results[0] as {
@@ -207,7 +214,10 @@ try {
     assert.equal(midSliced.truncated, true, "Pi's 2000-line cap on a sliced read must be reported as truncated");
 
     // 7. Binary files are rejected explicitly
-    await writeFile(join(project, "img.png"), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]));
+    await writeFile(
+      join(project, "img.png"),
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]),
+    );
     const binRes = await executor.execute(
       "multi_read",
       { workspaceId, reads: [{ path: "img.png" }] },
@@ -230,6 +240,7 @@ try {
     );
     const bigResults = resultsOf(bigRes);
     assert.equal(bigResults.length, 5);
+
     for (const r of bigResults) assert.equal(r.status, "ok", `sliced read should succeed: ${JSON.stringify(r.error)}`);
 
     // 9. Missing paths do not reserve the full per-file limit in the pre-flight budget
@@ -244,7 +255,11 @@ try {
     );
     const missingResults = resultsOf(missingRes);
     const lastResult = missingResults[missingResults.length - 1] as ReadResult;
-    assert.equal(lastResult.status, "ok", `read after missing paths should succeed: ${JSON.stringify(lastResult.error)}`);
+    assert.equal(
+      lastResult.status,
+      "ok",
+      `read after missing paths should succeed: ${JSON.stringify(lastResult.error)}`,
+    );
 
     console.log("all executor-multi-read checks passed");
   } finally {

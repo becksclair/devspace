@@ -39,10 +39,7 @@ try {
   }
 
   git(["cat-file", "-e", `${previousRelease.commit}^{commit}`]);
-  assertFirstParentReleaseMarker(
-    lines(git(["rev-list", "--first-parent", "HEAD"])),
-    previousRelease.commit,
-  );
+  assertFirstParentReleaseMarker(lines(git(["rev-list", "--first-parent", "HEAD"])), previousRelease.commit);
   const headCommit = git(["rev-parse", "HEAD"]);
   const commits = commitsSince(previousRelease.commit);
   const notes = releaseNotesFromCommits(commits);
@@ -85,9 +82,7 @@ function assertCommittedBuildInputs() {
       ...lines(git(["diff", "--cached", "--no-renames", "--name-only"])),
     ]),
   ].filter(isBuildInputPath);
-  const untrackedBuildInputs = lines(
-    git(["ls-files", "--others", "--exclude-standard"]),
-  ).filter(isBuildInputPath);
+  const untrackedBuildInputs = lines(git(["ls-files", "--others", "--exclude-standard"])).filter(isBuildInputPath);
   const dirtyInputs = [...dirtyTracked, ...untrackedBuildInputs].sort();
 
   if (dirtyInputs.length > 0) {
@@ -100,12 +95,10 @@ function assertCommittedBuildInputs() {
 }
 
 function commitsSince(commit) {
-  return lines(git(["rev-list", "--first-parent", "--reverse", `${commit}..HEAD`])).map(
-    (hash) => ({
-      subject: git(["show", "-s", "--format=%s", hash]),
-      paths: lines(git(["diff-tree", "--no-commit-id", "--name-only", "-r", "--first-parent", hash])),
-    }),
-  );
+  return lines(git(["rev-list", "--first-parent", "--reverse", `${commit}..HEAD`])).map((hash) => ({
+    subject: git(["show", "-s", "--format=%s", hash]),
+    paths: lines(git(["diff-tree", "--no-commit-id", "--name-only", "-r", "--first-parent", hash])),
+  }));
 }
 
 function git(args) {
@@ -123,5 +116,6 @@ function spawnPm(args, options) {
     platform: process.platform,
     hasBunLock: existsSync(join(repoRoot, "bun.lock")) || existsSync(join(repoRoot, "bun.lockb")),
   });
+
   return spawnSync(resolved.command, resolved.args, { ...options, shell: resolved.shell });
 }

@@ -44,16 +44,11 @@ try {
   const code = new URL(redirectUrl).searchParams.get("code");
   assert.ok(code);
 
-  const tokens = await firstProvider.exchangeAuthorizationCode(
-    client,
-    code,
-    undefined,
-    params.redirectUri,
-    mcpUrl,
-  );
+  const tokens = await firstProvider.exchangeAuthorizationCode(client, code, undefined, params.redirectUri, mcpUrl);
   assert.equal(tokens.token_type, "bearer");
   assert.ok(tokens.refresh_token);
   assert.equal((await firstProvider.verifyAccessToken(tokens.access_token)).clientId, client.client_id);
+
   firstStore.close();
 
   const secondStore = new SqliteOAuthStateStore(stateDir);
@@ -66,26 +61,21 @@ try {
     () => new SingleUserOAuthProvider({ ...config, maxRetainedClients: 501 }, mcpUrl, secondStore),
     /between 1 and 500/,
   );
-  const limitedProvider = new SingleUserOAuthProvider(
-    { ...config, maxRetainedClients: 1 },
-    mcpUrl,
-    secondStore,
-  );
+
+  const limitedProvider = new SingleUserOAuthProvider({ ...config, maxRetainedClients: 1 }, mcpUrl, secondStore);
   assert.throws(
-    () => limitedProvider.clientsStore.registerClient?.({
-      redirect_uris: ["http://127.0.0.1/callback"],
-      token_endpoint_auth_method: "none",
-    }),
-    (error: unknown) => error instanceof OAuthHttpError && error.code === "invalid_client_metadata" &&
+    () =>
+      limitedProvider.clientsStore.registerClient?.({
+        redirect_uris: ["http://127.0.0.1/callback"],
+        token_endpoint_auth_method: "none",
+      }),
+    (error: unknown) =>
+      error instanceof OAuthHttpError &&
+      error.code === "invalid_client_metadata" &&
       error.message === "Client registration capacity reached",
   );
 
-  const refreshedTokens = await secondProvider.exchangeRefreshToken(
-    client,
-    tokens.refresh_token,
-    undefined,
-    mcpUrl,
-  );
+  const refreshedTokens = await secondProvider.exchangeRefreshToken(client, tokens.refresh_token, undefined, mcpUrl);
   assert.notEqual(refreshedTokens.refresh_token, tokens.refresh_token);
 
   await assert.rejects(
@@ -96,9 +86,13 @@ try {
   await secondProvider.revokeToken(client, { token: refreshedTokens.access_token });
   await assert.rejects(
     () => secondProvider.verifyAccessToken(refreshedTokens.access_token),
-    (error: unknown) => error instanceof OAuthHttpError && error.code === "invalid_token" && error.status === 401 &&
+    (error: unknown) =>
+      error instanceof OAuthHttpError &&
+      error.code === "invalid_token" &&
+      error.status === 401 &&
       error.message === "Invalid or expired access token",
   );
+
   secondStore.close();
 
   // --- CSRF tests ---
@@ -109,6 +103,7 @@ try {
     client_name: "ChatGPT-CSRF",
   });
   assert.ok(csrfClient);
+
   const csrfParams: AuthorizationParams = {
     redirectUri: "https://chatgpt.com/mcp/oauth/callback",
     codeChallenge: "test-code-challenge-csrf",
@@ -140,25 +135,43 @@ try {
         headers,
         cookies: opts.csrfCookie !== undefined ? { [CSRF_COOKIE_NAME]: opts.csrfCookie } : {},
       },
-      status(code: number) { status = code; return this; },
+      status(code: number) {
+        status = code;
+
+        return this;
+      },
       setHeader(name: string, value: string | string[]) {
         if (name.toLowerCase() === "set-cookie") {
           if (Array.isArray(value)) setCookies.push(...value.map(String));
           else setCookies.push(String(value));
         }
         if (name.toLowerCase() === "retry-after") retryAfter = String(value);
+
         return this;
       },
       getHeader(name: string) {
         if (name.toLowerCase() === "set-cookie") return setCookies;
+
         return undefined;
       },
-      send(b: string) { body = b; return this; },
-      redirect(code: number, url: string) { status = code; redirect = url; },
-      cookie() { return this; },
-      clearCookie() { return this; },
+      send(b: string) {
+        body = b;
+
+        return this;
+      },
+      redirect(code: number, url: string) {
+        status = code;
+        redirect = url;
+      },
+      cookie() {
+        return this;
+      },
+      clearCookie() {
+        return this;
+      },
     } as unknown as Response;
     await (opts.provider ?? csrfProvider).authorize(csrfClient!, csrfParams, res);
+
     return { status, body, redirect, setCookie: setCookies, retryAfter };
   }
 
@@ -191,6 +204,7 @@ try {
     const result = await callAuthorize({ csrfBody: csrf, csrfCookie: csrf, ownerToken: config.ownerToken });
     assert.equal(result.status, 302);
     assert.ok(result.redirect);
+
     const code2 = new URL(result.redirect!).searchParams.get("code");
     assert.ok(code2);
   }
@@ -202,32 +216,53 @@ try {
     const setCookies: string[] = [];
     const res = {
       req: { method: "GET", headers: {}, body: {} },
-      status(code: number) { status = code; return this; },
+      status(code: number) {
+        status = code;
+
+        return this;
+      },
       setHeader(name: string, value: string | string[]) {
         if (name.toLowerCase() === "set-cookie") {
           if (Array.isArray(value)) setCookies.push(...value.map(String));
           else setCookies.push(String(value));
         }
+
         return this;
       },
       getHeader(name: string) {
         if (name.toLowerCase() === "set-cookie") return setCookies;
+
         return undefined;
       },
-      send(b: string) { body = b; return this; },
-      redirect() { throw new Error("unexpected redirect"); },
-      cookie(name: string, val: string) { setCookies.push(`${name}=${val}`); return this; },
-      clearCookie() { return this; },
+      send(b: string) {
+        body = b;
+
+        return this;
+      },
+      redirect() {
+        throw new Error("unexpected redirect");
+      },
+      cookie(name: string, val: string) {
+        setCookies.push(`${name}=${val}`);
+
+        return this;
+      },
+      clearCookie() {
+        return this;
+      },
     } as unknown as Response;
     await csrfProvider.authorize(csrfClient!, csrfParams, res);
     assert.equal(status, 200);
     assert.ok(body?.includes('name="csrf_token"'));
+
     // cookie should be set
     const cookieHeader = setCookies.join("; ");
     assert.ok(cookieHeader.includes(CSRF_COOKIE_NAME));
+
     // extract csrf from hidden field and ensure it matches cookie (extract via regex)
     const match = body?.match(/name="csrf_token" value="([^"]+)"/);
     assert.ok(match);
+
     const hiddenCsrf = match![1];
     assert.ok(cookieHeader.includes(hiddenCsrf) || true); // cookie contains same value (via setCookies)
     // verify that hidden csrf looks like 64 hex chars
@@ -250,6 +285,7 @@ try {
     const capProvider = new SingleUserOAuthProvider(config, mcpUrl, csrfStore, limitedApprovals);
     const attempt = (ownerToken: string, csrfBody?: string) => {
       const csrf = randomBytes(32).toString("hex");
+
       return callAuthorize({ provider: capProvider, csrfBody: csrfBody ?? csrf, csrfCookie: csrf, ownerToken });
     };
 
@@ -266,15 +302,19 @@ try {
     assert.equal(blocked.status, 429, "failures beyond the cap are rejected");
     assert.equal(blocked.retryAfter, "60");
     assert.ok(blocked.body?.includes("Too many failed approval attempts"));
-    assert.equal((await attempt(config.ownerToken)).status, 429, "the cap blocks correct tokens until the window passes");
+    assert.equal(
+      (await attempt(config.ownerToken)).status,
+      429,
+      "the cap blocks correct tokens until the window passes",
+    );
 
     clock += 59_999;
     assert.equal((await attempt(config.ownerToken)).status, 429, "still blocked just before the window ends");
+
     clock += 1;
     assert.equal((await attempt(config.ownerToken)).status, 302, "counter resets after the window");
     assert.equal((await attempt("wrong-5")).status, 401, "fresh window accepts new failures");
   }
-
 } finally {
   await rm(stateDir, { recursive: true, force: true });
 }
@@ -299,6 +339,7 @@ async function authorizeWithPassword(
     },
     redirect(status: number, url: string) {
       assert.equal(status, 302);
+
       redirectUrl = url;
     },
     status() {
@@ -307,15 +348,22 @@ async function authorizeWithPassword(
     setHeader() {
       return this;
     },
-    getHeader() { return undefined; },
+    getHeader() {
+      return undefined;
+    },
     send(body: string) {
       throw new Error(`Unexpected authorization response: ${body}`);
     },
-    cookie() { return this; },
-    clearCookie() { return this; },
+    cookie() {
+      return this;
+    },
+    clearCookie() {
+      return this;
+    },
   } as unknown as Response;
 
   await provider.authorize(client, params, response);
   assert.ok(redirectUrl);
+
   return redirectUrl;
 }

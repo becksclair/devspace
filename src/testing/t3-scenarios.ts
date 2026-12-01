@@ -88,54 +88,229 @@ type T3ToolName =
   | "t3_environment_links";
 
 // DevSpace's shaped results (plan 015, "Result shaping", "Reading", "t3_inbox").
-interface ProjectRow { projectId: string; title: string; workspaceRoot: string }
-interface ProjectListResult { projects: ProjectRow[]; nextCursor?: number | null }
-interface ThreadRow { threadId: string; project?: string; title: string; status: string; settled: boolean; updatedAt: string; link: string }
-interface ThreadListResult { threads: ThreadRow[]; nextCursor?: number | null; total?: number }
-interface SearchMatch { threadId: string; project?: string; title: string; source?: string; link: string }
-interface SearchResult { matches: SearchMatch[] }
+interface ProjectRow {
+  projectId: string;
+  title: string;
+  workspaceRoot: string;
+}
+interface ProjectListResult {
+  projects: ProjectRow[];
+  nextCursor?: number | null;
+}
+interface ThreadRow {
+  threadId: string;
+  project?: string;
+  title: string;
+  status: string;
+  settled: boolean;
+  updatedAt: string;
+  link: string;
+}
+interface ThreadListResult {
+  threads: ThreadRow[];
+  nextCursor?: number | null;
+  total?: number;
+}
+interface SearchMatch {
+  threadId: string;
+  project?: string;
+  title: string;
+  source?: string;
+  link: string;
+}
+interface SearchResult {
+  matches: SearchMatch[];
+}
 interface ThreadSummary {
-  threadId: string; project?: string; title: string; status: string; runtimeMode: string;
-  pendingRequestCount: number; settled: boolean; archived: boolean; link: string;
+  threadId: string;
+  project?: string;
+  title: string;
+  status: string;
+  runtimeMode: string;
+  pendingRequestCount: number;
+  settled: boolean;
+  archived: boolean;
+  link: string;
 }
-interface ThreadItem { position: number; itemId: string; type: string; createdBy?: string; text?: string | null; updatedAt?: string }
-interface ThreadReadResult { thread: ThreadSummary; items: ThreadItem[]; olderAvailable?: boolean }
-interface LaunchResult { threadId: string; link: string; projectId?: string; runId?: string; status?: string }
-interface WaitResult { threadId: string; runId?: string | null; status: string; timedOut: boolean; output?: unknown }
-interface SendResult { threadId: string; runId?: string; status?: string; delivery: string }
-interface InterruptResult { threadId: string; runId?: string | null; status: string }
+interface ThreadItem {
+  position: number;
+  itemId: string;
+  type: string;
+  createdBy?: string;
+  text?: string | null;
+  updatedAt?: string;
+}
+interface ThreadReadResult {
+  thread: ThreadSummary;
+  items: ThreadItem[];
+  olderAvailable?: boolean;
+}
+interface LaunchResult {
+  threadId: string;
+  link: string;
+  projectId?: string;
+  runId?: string;
+  status?: string;
+}
+interface WaitResult {
+  threadId: string;
+  runId?: string | null;
+  status: string;
+  timedOut: boolean;
+  output?: unknown;
+}
+interface SendResult {
+  threadId: string;
+  runId?: string;
+  status?: string;
+  delivery: string;
+}
+interface InterruptResult {
+  threadId: string;
+  runId?: string | null;
+  status: string;
+}
 interface InboxNeedsYou {
-  threadId: string; project?: string; title: string; link: string; kind: string;
-  requestId?: string; questionId?: string; question?: string; options?: string[]; updatedAt: string;
+  threadId: string;
+  project?: string;
+  title: string;
+  link: string;
+  kind: string;
+  requestId?: string;
+  questionId?: string;
+  question?: string;
+  options?: string[];
+  updatedAt: string;
 }
-interface InboxNew { threadId: string; project?: string; title: string; link: string; outcome: string; updatedAt: string; preview?: string }
+interface InboxNew {
+  threadId: string;
+  project?: string;
+  title: string;
+  link: string;
+  outcome: string;
+  updatedAt: string;
+  preview?: string;
+}
 interface InboxResult {
-  needsYou: InboxNeedsYou[]; needsYouIncomplete: boolean; uninspected?: number; new: InboxNew[]; omitted: number;
-  counts: { running: number; unsettledBacklog: number }; since: string; checkedAt: string;
+  needsYou: InboxNeedsYou[];
+  needsYouIncomplete: boolean;
+  uninspected?: number;
+  new: InboxNew[];
+  omitted: number;
+  counts: { running: number; unsettledBacklog: number };
+  since: string;
+  checkedAt: string;
 }
-interface PendingQuestion { id: string; header?: string; question: string; options: Array<{ label: string; description?: string }>; multiSelect?: boolean }
-interface PendingRequestRead { requestId: string; questions: PendingQuestion[] }
-interface QueueItem { queuedRunId: string; text: string; truncated?: boolean }
-interface QueueListResult { items: QueueItem[]; nextCursor?: number | null }
+interface PendingQuestion {
+  id: string;
+  header?: string;
+  question: string;
+  options: Array<{ label: string; description?: string }>;
+  multiSelect?: boolean;
+}
+interface PendingRequestRead {
+  requestId: string;
+  questions: PendingQuestion[];
+}
+interface QueueItem {
+  queuedRunId: string;
+  text: string;
+  truncated?: boolean;
+}
+interface QueueListResult {
+  items: QueueItem[];
+  nextCursor?: number | null;
+}
 
-interface ThreadUpdateResult { threadId: string; action: string; title: string; titleRegeneration?: unknown }
-interface CapabilitiesResult { providers: Array<{ providerInstanceId: string; displayName?: string; models: Array<{ id: string }> }> }
-interface ProjectRecord { id: string; title: string; workspaceRoot: string; defaultModelSelection?: { instanceId?: string; model?: string } | null }
-interface CloneResult { cwd: string; remoteUrl?: string }
-interface ScheduledTask { scheduledTaskId: string; title?: string; enabled?: boolean; projectId?: string; boundThreadId?: string | null }
-interface ScheduledTaskList { tasks: ScheduledTask[] }
-interface RunNowResult { taskId: string; threadId: string | null; link?: string }
-interface ThreadConfiguration { threadId: string; modelSelection: { instanceId?: string; model?: string }; runtimeMode: string; interactionMode: string }
-interface TransferResult { sequence: number; targetThreadId: string }
-interface TransferStatus { transfers: Array<{ id: string; sourceThreadId: string; targetThreadId: string; status: string }> }
-interface LinkResult { linked: Array<{ repository: string; numbers: number[] }>; alreadyLinked: unknown[]; linkedCount: number; invalidUrls?: string[] }
-interface PullRequestEntry { url: string; repository: string; number: number; state: string | null; watching: boolean }
-interface PullRequestList { pullRequests: PullRequestEntry[]; nextCursor: string | null }
-interface WatchResult { url: string; number: number; watching: boolean; wasWatching: boolean }
-interface UnlinkResult { unlinked: Array<{ state: string; numbers: number[] }>; unlinkedCount: number; remaining: number }
-interface UnlinkOneResult { repository: string; number: number; wasLinked: boolean }
-interface WorktreeList { refs: Array<{ name: string }>; isRepo: boolean; totalCount: number }
-interface EnvironmentLinks { environmentId: string; links: Array<{ environmentId: string; label: string; status: string }> }
+interface ThreadUpdateResult {
+  threadId: string;
+  action: string;
+  title: string;
+  titleRegeneration?: unknown;
+}
+interface CapabilitiesResult {
+  providers: Array<{ providerInstanceId: string; displayName?: string; models: Array<{ id: string }> }>;
+}
+interface ProjectRecord {
+  id: string;
+  title: string;
+  workspaceRoot: string;
+  defaultModelSelection?: { instanceId?: string; model?: string } | null;
+}
+interface CloneResult {
+  cwd: string;
+  remoteUrl?: string;
+}
+interface ScheduledTask {
+  scheduledTaskId: string;
+  title?: string;
+  enabled?: boolean;
+  projectId?: string;
+  boundThreadId?: string | null;
+}
+interface ScheduledTaskList {
+  tasks: ScheduledTask[];
+}
+interface RunNowResult {
+  taskId: string;
+  threadId: string | null;
+  link?: string;
+}
+interface ThreadConfiguration {
+  threadId: string;
+  modelSelection: { instanceId?: string; model?: string };
+  runtimeMode: string;
+  interactionMode: string;
+}
+interface TransferResult {
+  sequence: number;
+  targetThreadId: string;
+}
+interface TransferStatus {
+  transfers: Array<{ id: string; sourceThreadId: string; targetThreadId: string; status: string }>;
+}
+interface LinkResult {
+  linked: Array<{ repository: string; numbers: number[] }>;
+  alreadyLinked: unknown[];
+  linkedCount: number;
+  invalidUrls?: string[];
+}
+interface PullRequestEntry {
+  url: string;
+  repository: string;
+  number: number;
+  state: string | null;
+  watching: boolean;
+}
+interface PullRequestList {
+  pullRequests: PullRequestEntry[];
+  nextCursor: string | null;
+}
+interface WatchResult {
+  url: string;
+  number: number;
+  watching: boolean;
+  wasWatching: boolean;
+}
+interface UnlinkResult {
+  unlinked: Array<{ state: string; numbers: number[] }>;
+  unlinkedCount: number;
+  remaining: number;
+}
+interface UnlinkOneResult {
+  repository: string;
+  number: number;
+  wasLinked: boolean;
+}
+interface WorktreeList {
+  refs: Array<{ name: string }>;
+  isRepo: boolean;
+  totalCount: number;
+}
+interface EnvironmentLinks {
+  environmentId: string;
+  links: Array<{ environmentId: string; label: string; status: string }>;
+}
 
 interface ScenarioRun {
   ctx: ScenarioContext;
@@ -185,18 +360,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function firstText(content: unknown): string | undefined {
   if (!Array.isArray(content)) return undefined;
+
   for (const block of content) {
     if (isRecord(block) && block.type === "text" && typeof block.text === "string") return block.text;
   }
+
   return undefined;
 }
 
 async function callTool<T>(ctx: ScenarioContext, name: T3ToolName, args: Record<string, unknown>): Promise<T> {
-  const result: Record<string, unknown> = await ctx.client.callTool({ name, arguments: args }, { timeout: REQUEST_TIMEOUT_MS });
+  const result: Record<string, unknown> = await ctx.client.callTool(
+    { name, arguments: args },
+    { timeout: REQUEST_TIMEOUT_MS },
+  );
   const text = firstText(result.content);
   if (result.isError === true) throw new Error(`${name} failed: ${text ?? "(no error text)"}`);
   if (isRecord(result.structuredContent)) return result.structuredContent as T;
   if (text === undefined) throw new Error(`${name} returned neither structured content nor text`);
+
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -204,13 +385,18 @@ async function callTool<T>(ctx: ScenarioContext, name: T3ToolName, args: Record<
     throw new Error(`${name} returned non-JSON text: ${text.slice(0, 200)}`);
   }
   if (!isRecord(parsed)) throw new Error(`${name} returned JSON that is not an object`);
+
   return parsed as T;
 }
 
 /** Calls a tool that must fail and returns its error text. */
 async function callToolError(ctx: ScenarioContext, name: T3ToolName, args: Record<string, unknown>): Promise<string> {
-  const result: Record<string, unknown> = await ctx.client.callTool({ name, arguments: args }, { timeout: REQUEST_TIMEOUT_MS });
+  const result: Record<string, unknown> = await ctx.client.callTool(
+    { name, arguments: args },
+    { timeout: REQUEST_TIMEOUT_MS },
+  );
   assert.equal(result.isError, true, `${name} ${JSON.stringify(Object.keys(args))} must be refused`);
+
   return firstText(result.content) ?? "";
 }
 
@@ -229,22 +415,34 @@ function sinceJustBefore(): string {
   return new Date(Date.now() - SINCE_MARGIN_MS).toISOString();
 }
 
-async function pollUntil<T>(run: ScenarioRun, label: string | (() => string), probe: () => Promise<T | undefined>): Promise<T> {
+async function pollUntil<T>(
+  run: ScenarioRun,
+  label: string | (() => string),
+  probe: () => Promise<T | undefined>,
+): Promise<T> {
   const interval = run.ctx.kind === "fake" ? FAKE_POLL_MS : REAL_POLL_MS;
   for (;;) {
     const value = await probe();
     if (value !== undefined) return value;
     if (Date.now() + interval > run.deadline) {
-      throw new Error(`${run.id} timed out after ${run.ctx.timeoutMs} ms waiting for ${typeof label === "string" ? label : label()}`);
+      throw new Error(
+        `${run.id} timed out after ${run.ctx.timeoutMs} ms waiting for ${typeof label === "string" ? label : label()}`,
+      );
     }
+
     await delay(interval);
   }
 }
 
 async function readThread(ctx: ScenarioContext, threadId: string, limit?: number): Promise<ThreadReadResult> {
-  const result = await callTool<ThreadReadResult>(ctx, "t3_thread_read", limit === undefined ? { threadId } : { threadId, limit });
+  const result = await callTool<ThreadReadResult>(
+    ctx,
+    "t3_thread_read",
+    limit === undefined ? { threadId } : { threadId, limit },
+  );
   assert.ok(isRecord(result.thread), "t3_thread_read must return a thread summary");
   assert.ok(Array.isArray(result.items), "t3_thread_read must return an items array");
+
   return result;
 }
 
@@ -253,6 +451,7 @@ async function readInbox(ctx: ScenarioContext, args: { since?: string; limit?: n
   assert.ok(Array.isArray(result.needsYou), "t3_inbox must return a needsYou array");
   assert.ok(Array.isArray(result.new), "t3_inbox must return a new array");
   assert.ok(isRecord(result.counts), "t3_inbox must return counts");
+
   return result;
 }
 
@@ -281,8 +480,10 @@ async function launch(
     ...extra,
   });
   assert.equal(typeof result.threadId, "string", "t3_thread_launch must return a threadId");
+
   run.launched.push(result.threadId);
   assert.equal(typeof result.link, "string", "t3_thread_launch must return a link");
+
   return result;
 }
 
@@ -294,37 +495,56 @@ async function waitForRun(run: ScenarioRun, threadId: string, untilOutput = fals
       const awaited = untilOutput ? "to finish and submit its output" : "to finish";
       throw new Error(`${run.id} timed out after ${run.ctx.timeoutMs} ms waiting for thread ${threadId} ${awaited}`);
     }
+
     const timeoutMs = Math.min(WAIT_SLICE_MS, Math.max(1_000, remaining));
-    const result = await callTool<WaitResult>(run.ctx, "t3_thread_wait", { threadId, timeoutMs, ...(untilOutput ? { untilOutput } : {}) });
+    const result = await callTool<WaitResult>(run.ctx, "t3_thread_wait", {
+      threadId,
+      timeoutMs,
+      ...(untilOutput ? { untilOutput } : {}),
+    });
     assert.equal(typeof result.timedOut, "boolean", "t3_thread_wait must return timedOut");
+
     if (!result.timedOut) return result;
   }
 }
 
 async function waitForStatus(run: ScenarioRun, threadId: string, wanted: string): Promise<ThreadSummary> {
   let last = "unknown";
-  return pollUntil(run, () => `thread ${threadId} to reach status ${wanted} (last ${last})`, async () => {
-    const { thread } = await readThread(run.ctx, threadId, 1);
-    last = thread.status;
-    if (thread.status === wanted) return thread;
-    if (!ACTIVE_STATUSES.has(thread.status)) {
-      throw new Error(`thread ${threadId} ended with status ${thread.status} before reaching ${wanted}`);
-    }
-    return undefined;
-  });
+
+  return pollUntil(
+    run,
+    () => `thread ${threadId} to reach status ${wanted} (last ${last})`,
+    async () => {
+      const { thread } = await readThread(run.ctx, threadId, 1);
+      last = thread.status;
+      if (thread.status === wanted) return thread;
+      if (!ACTIVE_STATUSES.has(thread.status)) {
+        throw new Error(`thread ${threadId} ended with status ${thread.status} before reaching ${wanted}`);
+      }
+
+      return undefined;
+    },
+  );
 }
 
 async function waitForEnd(run: ScenarioRun, threadId: string): Promise<ThreadSummary> {
   let last = "unknown";
-  return pollUntil(run, () => `thread ${threadId} to stop (last ${last})`, async () => {
-    const { thread } = await readThread(run.ctx, threadId, 1);
-    last = thread.status;
-    return ACTIVE_STATUSES.has(thread.status) ? undefined : thread;
-  });
+
+  return pollUntil(
+    run,
+    () => `thread ${threadId} to stop (last ${last})`,
+    async () => {
+      const { thread } = await readThread(run.ctx, threadId, 1);
+      last = thread.status;
+
+      return ACTIVE_STATUSES.has(thread.status) ? undefined : thread;
+    },
+  );
 }
 
 function lastAssistantText(read: ThreadReadResult): string | undefined {
   const item = [...read.items].reverse().find((entry) => entry.type === "assistant_message");
+
   return item?.text?.trim();
 }
 
@@ -334,9 +554,13 @@ async function findProject(ctx: ScenarioContext, name: string): Promise<ProjectR
   for (let page = 0; page < 20; page += 1) {
     const result = await callTool<ProjectListResult>(ctx, "t3_project_list", cursor === undefined ? {} : { cursor });
     assert.ok(Array.isArray(result.projects), "t3_project_list must return a projects array");
-    const found = result.projects.find((project) => typeof project.title === "string" && project.title.toLowerCase() === wanted);
+
+    const found = result.projects.find(
+      (project) => typeof project.title === "string" && project.title.toLowerCase() === wanted,
+    );
     if (found) return found;
     if (typeof result.nextCursor !== "number") break;
+
     cursor = result.nextCursor;
   }
   assert.fail(`No T3 project titled "${name}"`);
@@ -347,6 +571,7 @@ async function findProject(ctx: ScenarioContext, name: string): Promise<ProjectR
 async function settleAndArchive(ctx: ScenarioContext, threadId: string): Promise<boolean> {
   const { thread } = await readThread(ctx, threadId, 1);
   if (thread.archived === true) return false;
+
   if (ACTIVE_STATUSES.has(thread.status)) {
     try {
       await callTool<InterruptResult>(ctx, "t3_thread_interrupt", { threadId, reason: INTERRUPT_REASON });
@@ -357,6 +582,7 @@ async function settleAndArchive(ctx: ScenarioContext, threadId: string): Promise
   }
   if (thread.settled !== true) await organize(ctx, threadId, "settle");
   await organize(ctx, threadId, "archive");
+
   return true;
 }
 
@@ -364,6 +590,7 @@ async function cleanupLaunched(run: ScenarioRun): Promise<string[]> {
   const failures: string[] = [];
   for (const threadId of run.launched) {
     if (run.archived.has(threadId)) continue;
+
     try {
       await settleAndArchive(run.ctx, threadId);
       run.archived.add(threadId);
@@ -371,13 +598,25 @@ async function cleanupLaunched(run: ScenarioRun): Promise<string[]> {
       failures.push(`${threadId}: ${describeError(error)}`);
     }
   }
+
   return failures;
 }
 
-async function cleanupMatching(ctx: ScenarioContext, query: string, matchesTitle: (title: string) => boolean): Promise<number> {
+async function cleanupMatching(
+  ctx: ScenarioContext,
+  query: string,
+  matchesTitle: (title: string) => boolean,
+): Promise<number> {
   const result = await callTool<SearchResult>(ctx, "t3_thread_search", { query, limit: 50 });
   assert.ok(Array.isArray(result.matches), "t3_thread_search must return a matches array");
-  const threadIds = [...new Set(result.matches.filter((match) => typeof match.title === "string" && matchesTitle(match.title)).map((match) => match.threadId))];
+
+  const threadIds = [
+    ...new Set(
+      result.matches
+        .filter((match) => typeof match.title === "string" && matchesTitle(match.title))
+        .map((match) => match.threadId),
+    ),
+  ];
   const failures: string[] = [];
   let archived = 0;
   for (const threadId of threadIds) {
@@ -387,13 +626,18 @@ async function cleanupMatching(ctx: ScenarioContext, query: string, matchesTitle
       failures.push(`${threadId}: ${describeError(error)}`);
     }
   }
-  if (failures.length > 0) throw new Error(`Could not settle and archive ${failures.length} thread(s): ${failures.join("; ")}`);
+  if (failures.length > 0)
+    throw new Error(`Could not settle and archive ${failures.length} thread(s): ${failures.join("; ")}`);
+
   return archived;
 }
 
 // Wraps a scenario body so every thread it launched is settled and archived
 // afterwards, whether the body passed or failed.
-function tracked(id: string, body: (run: ScenarioRun) => Promise<Record<string, unknown>>): (ctx: ScenarioContext) => Promise<Record<string, unknown>> {
+function tracked(
+  id: string,
+  body: (run: ScenarioRun) => Promise<Record<string, unknown>>,
+): (ctx: ScenarioContext) => Promise<Record<string, unknown>> {
   return async (ctx) => {
     const run: ScenarioRun = { ctx, id, deadline: Date.now() + ctx.timeoutMs, launched: [], archived: new Set() };
     let details: Record<string, unknown>;
@@ -405,6 +649,7 @@ function tracked(id: string, body: (run: ScenarioRun) => Promise<Record<string, 
     }
     const failures = await cleanupLaunched(run);
     if (failures.length > 0) throw new Error(`${id} could not settle and archive its threads: ${failures.join("; ")}`);
+
     return details;
   };
 }
@@ -413,15 +658,22 @@ function tracked(id: string, body: (run: ScenarioRun) => Promise<Record<string, 
 async function inboxOverview(run: ScenarioRun): Promise<Record<string, unknown>> {
   const inbox = await readInbox(run.ctx);
   assert.equal(typeof inbox.needsYouIncomplete, "boolean", "needsYouIncomplete must be a boolean");
+
   if (inbox.needsYouIncomplete) assertCount(inbox.uninspected, "uninspected");
   assertCount(inbox.omitted, "omitted");
   assertCount(inbox.counts.running, "counts.running");
   assertCount(inbox.counts.unsettledBacklog, "counts.unsettledBacklog");
   assertIsoTimestamp(inbox.checkedAt, "checkedAt");
   assertIsoTimestamp(inbox.since, "since");
+
   return {
-    needsYou: inbox.needsYou.length, needsYouIncomplete: inbox.needsYouIncomplete, new: inbox.new.length, omitted: inbox.omitted,
-    counts: inbox.counts, since: inbox.since, checkedAt: inbox.checkedAt,
+    needsYou: inbox.needsYou.length,
+    needsYouIncomplete: inbox.needsYouIncomplete,
+    new: inbox.new.length,
+    omitted: inbox.omitted,
+    counts: inbox.counts,
+    since: inbox.since,
+    checkedAt: inbox.checkedAt,
   };
 }
 
@@ -436,6 +688,7 @@ async function findAndRead(run: ScenarioRun): Promise<Record<string, unknown>> {
   const match = await pollUntil(run, `t3_thread_search "${query}" to find ${threadId}`, async () => {
     const result = await callTool<SearchResult>(ctx, "t3_thread_search", { query });
     assert.ok(Array.isArray(result.matches), "t3_thread_search must return a matches array");
+
     return result.matches.find((entry) => entry.threadId === threadId);
   });
   assert.equal(match.title, threadTitle(ctx, run.id));
@@ -445,19 +698,27 @@ async function findAndRead(run: ScenarioRun): Promise<Record<string, unknown>> {
   const read = await readThread(ctx, threadId);
   assert.equal(read.thread.threadId, threadId);
   assert.ok(read.items.length > 0, "t3_thread_read must return the latest items");
+
   const last = read.items[read.items.length - 1];
   assert.equal(last.type, "assistant_message", "the latest item must be the assistant reply");
   assert.equal(last.text?.trim(), "OK");
 
   const list = await callTool<ThreadListResult>(ctx, "t3_thread_list", {});
   assert.ok(Array.isArray(list.threads), "t3_thread_list must return a threads array");
+
   const row = list.threads.find((entry) => entry.threadId === threadId);
   assert.ok(row, `t3_thread_list must include ${threadId}`);
   assert.deepEqual(Object.keys(row).sort(), COMPACT_ROW_KEYS, "t3_thread_list rows must carry compact fields only");
 
   return {
-    threadId, link: launched.link, waitStatus: wait.status, project: match.project, source: match.source,
-    itemCount: read.items.length, olderAvailable: read.olderAvailable, listedStatus: row.status,
+    threadId,
+    link: launched.link,
+    waitStatus: wait.status,
+    project: match.project,
+    source: match.source,
+    itemCount: read.items.length,
+    olderAvailable: read.olderAvailable,
+    listedStatus: row.status,
   };
 }
 
@@ -470,11 +731,16 @@ async function projectLifecycle(run: ScenarioRun): Promise<Record<string, unknow
   const launched = await launch(run, SCENARIO_PROMPTS.reply("OK"), { projectId: project.projectId });
   const threadId = launched.threadId;
   assert.ok(launched.link.length > 0, "t3_thread_launch must return a non-empty link");
+
   const wait = await waitForRun(run, threadId);
 
   const read = await readThread(ctx, threadId);
   assert.equal(read.thread.runtimeMode, "full-access");
-  assert.equal(read.thread.project?.toLowerCase(), ctx.projectName.toLowerCase(), "thread summary must name the resolved project");
+  assert.equal(
+    read.thread.project?.toLowerCase(),
+    ctx.projectName.toLowerCase(),
+    "thread summary must name the resolved project",
+  );
   assert.equal(lastAssistantText(read), "OK");
 
   await settleThenArchive(run, threadId);
@@ -483,8 +749,13 @@ async function projectLifecycle(run: ScenarioRun): Promise<Record<string, unknow
   assert.ok(!list.threads.some((entry) => entry.threadId === threadId), "an archived thread must not be listed");
 
   return {
-    projectId: project.projectId, project: project.title, threadId, link: launched.link,
-    waitStatus: wait.status, finalStatus: read.thread.status, runtimeMode: read.thread.runtimeMode,
+    projectId: project.projectId,
+    project: project.title,
+    threadId,
+    link: launched.link,
+    waitStatus: wait.status,
+    finalStatus: read.thread.status,
+    runtimeMode: read.thread.runtimeMode,
   };
 }
 
@@ -498,12 +769,17 @@ async function steerAndInterrupt(run: ScenarioRun): Promise<Record<string, unkno
 
   const steer = await callTool<SendResult>(ctx, "t3_thread_send", { threadId, message: STEER_MESSAGE, mode: "steer" });
   assert.equal(steer.delivery, "steered");
+
   const interrupt = await callTool<InterruptResult>(ctx, "t3_thread_interrupt", { threadId, reason: INTERRUPT_REASON });
   assert.equal(interrupt.status, "interrupt_requested");
+
   const wait = await waitForRun(run, threadId);
   const final = await waitForEnd(run, threadId);
   // Real T3 ends an interrupted turn as `interrupted` or `cancelled` depending on timing; both are "stopped".
-  assert.ok(final.status === "interrupted" || final.status === "cancelled", `interrupted thread ends stopped, got ${String(final.status)}`);
+  assert.ok(
+    final.status === "interrupted" || final.status === "cancelled",
+    `interrupted thread ends stopped, got ${String(final.status)}`,
+  );
 
   const inbox = await readInbox(ctx, { since, limit: 20 });
   const entry = inbox.new.find((item) => item.threadId === threadId);
@@ -511,8 +787,14 @@ async function steerAndInterrupt(run: ScenarioRun): Promise<Record<string, unkno
   assert.equal(entry.outcome, "stopped");
 
   return {
-    threadId, link: launched.link, since, delivery: steer.delivery, interruptStatus: interrupt.status,
-    waitStatus: wait.status, finalStatus: final.status, inboxOutcome: entry.outcome,
+    threadId,
+    link: launched.link,
+    since,
+    delivery: steer.delivery,
+    interruptStatus: interrupt.status,
+    waitStatus: wait.status,
+    finalStatus: final.status,
+    inboxOutcome: entry.outcome,
   };
 }
 
@@ -528,29 +810,62 @@ async function answerQuestion(run: ScenarioRun): Promise<Record<string, unknown>
     if (inbox.new.some((item) => item.threadId === threadId)) {
       throw new Error(`thread ${threadId} finished without asking a question`);
     }
+
     return inbox.needsYou.find((item) => item.threadId === threadId && item.kind === "question");
   });
   assert.equal(pending.question, questionText);
   assert.ok(Array.isArray(pending.options), "a question must carry its option labels");
-  assert.ok(pending.options.includes("red") && pending.options.includes("blue"), `options must include red and blue, got ${JSON.stringify(pending.options)}`);
-  assert.ok(typeof pending.requestId === "string" && pending.requestId.length > 0, "a question must carry its requestId");
-  assert.ok(typeof pending.questionId === "string" && pending.questionId.length > 0, "a question must carry its questionId");
+  assert.ok(
+    pending.options.includes("red") && pending.options.includes("blue"),
+    `options must include red and blue, got ${JSON.stringify(pending.options)}`,
+  );
+  assert.ok(
+    typeof pending.requestId === "string" && pending.requestId.length > 0,
+    "a question must carry its requestId",
+  );
+  assert.ok(
+    typeof pending.questionId === "string" && pending.questionId.length > 0,
+    "a question must carry its questionId",
+  );
+
   const { requestId, questionId } = pending;
 
-  const request = await callTool<PendingRequestRead>(ctx, "t3_pending_request", { action: "read", threadId, requestId });
+  const request = await callTool<PendingRequestRead>(ctx, "t3_pending_request", {
+    action: "read",
+    threadId,
+    requestId,
+  });
   assert.ok(Array.isArray(request.questions), "t3_pending_request read must return questions");
+
   const question = request.questions.find((entry) => entry.id === questionId);
   assert.ok(question, `t3_pending_request read must include question ${questionId}`);
   assert.equal(question.question, questionText);
-  const labels = question.options.map((option) => option.label);
-  assert.ok(labels.includes("red") && labels.includes("blue"), `question options must include red and blue, got ${JSON.stringify(labels)}`);
 
-  await callTool<Record<string, unknown>>(ctx, "t3_pending_request", { action: "respond", threadId, requestId, answers: { [questionId]: "red" } });
+  const labels = question.options.map((option) => option.label);
+  assert.ok(
+    labels.includes("red") && labels.includes("blue"),
+    `question options must include red and blue, got ${JSON.stringify(labels)}`,
+  );
+
+  await callTool<Record<string, unknown>>(ctx, "t3_pending_request", {
+    action: "respond",
+    threadId,
+    requestId,
+    answers: { [questionId]: "red" },
+  });
   const wait = await waitForRun(run, threadId);
   const read = await readThread(ctx, threadId);
   assert.equal(lastAssistantText(read), "red");
 
-  return { threadId, link: launched.link, requestId, questionId, options: pending.options, waitStatus: wait.status, finalStatus: read.thread.status };
+  return {
+    threadId,
+    link: launched.link,
+    requestId,
+    questionId,
+    options: pending.options,
+    waitStatus: wait.status,
+    finalStatus: read.thread.status,
+  };
 }
 
 // S6: queue a message on a running turn, then list, read, edit, and cancel it.
@@ -566,8 +881,10 @@ async function editQueue(run: ScenarioRun): Promise<Record<string, unknown>> {
   const send = await callTool<SendResult>(ctx, "t3_thread_send", { threadId, message: queuedText, mode: "queue" });
   const listed = await callTool<QueueListResult>(ctx, "t3_queue", { action: "list", threadId });
   assert.ok(Array.isArray(listed.items), "t3_queue list must return an items array");
+
   const queued = listed.items.find((item) => item.text === queuedText);
   assert.ok(queued, `t3_queue list must show the queued message (send delivery: ${send.delivery})`);
+
   const { queuedRunId } = queued;
 
   const readBack = await callTool<QueueItem>(ctx, "t3_queue", { action: "read", threadId, queuedRunId });
@@ -576,7 +893,11 @@ async function editQueue(run: ScenarioRun): Promise<Record<string, unknown>> {
   await callTool<Record<string, unknown>>(ctx, "t3_queue", { action: "edit", threadId, queuedRunId, text: editedText });
   const afterEdit = await callTool<QueueListResult>(ctx, "t3_queue", { action: "list", threadId });
   assert.ok(Array.isArray(afterEdit.items), "t3_queue list must return an items array");
-  assert.equal(afterEdit.items.find((item) => item.queuedRunId === queuedRunId)?.text, editedText, "t3_queue list must show the edited text");
+  assert.equal(
+    afterEdit.items.find((item) => item.queuedRunId === queuedRunId)?.text,
+    editedText,
+    "t3_queue list must show the edited text",
+  );
 
   await callTool<Record<string, unknown>>(ctx, "t3_queue", { action: "cancel", threadId, queuedRunId });
   const afterCancel = await callTool<QueueListResult>(ctx, "t3_queue", { action: "list", threadId });
@@ -588,8 +909,13 @@ async function editQueue(run: ScenarioRun): Promise<Record<string, unknown>> {
   const final = await waitForEnd(run, threadId);
 
   return {
-    threadId, link: launched.link, delivery: send.delivery, queuedRunId,
-    interruptStatus: interrupt.status, waitStatus: wait.status, finalStatus: final.status,
+    threadId,
+    link: launched.link,
+    delivery: send.delivery,
+    queuedRunId,
+    interruptStatus: interrupt.status,
+    waitStatus: wait.status,
+    finalStatus: final.status,
   };
 }
 
@@ -605,37 +931,71 @@ async function inboxLifecycle(run: ScenarioRun): Promise<Record<string, unknown>
   const entry = before.new.find((item) => item.threadId === threadId);
   assert.ok(entry, `t3_inbox (since ${since}) must list ${threadId} in new`);
   assert.equal(entry.outcome, "finished");
-  assert.ok(typeof entry.preview === "string" && entry.preview.includes("OK"), `the finished entry must carry a preview containing OK, got ${JSON.stringify(entry.preview)}`);
+  assert.ok(
+    typeof entry.preview === "string" && entry.preview.includes("OK"),
+    `the finished entry must carry a preview containing OK, got ${JSON.stringify(entry.preview)}`,
+  );
 
   await organize(ctx, threadId, "settle");
   const after = await readInbox(ctx, { since, limit: 20 });
-  const stillListed = after.new.some((item) => item.threadId === threadId) || after.needsYou.some((item) => item.threadId === threadId);
+  const stillListed =
+    after.new.some((item) => item.threadId === threadId) || after.needsYou.some((item) => item.threadId === threadId);
   assert.ok(!stillListed, "a settled thread must leave the inbox");
 
   await organize(ctx, threadId, "archive");
   run.archived.add(threadId);
 
-  return { threadId, link: launched.link, since, waitStatus: wait.status, outcome: entry.outcome, preview: entry.preview };
+  return {
+    threadId,
+    link: launched.link,
+    since,
+    waitStatus: wait.status,
+    outcome: entry.outcome,
+    preview: entry.preview,
+  };
 }
 
 // S8: start a thread that returns a structured result, then rename it and regenerate its title.
 async function renameThread(run: ScenarioRun): Promise<Record<string, unknown>> {
   const { ctx } = run;
-  const outputSchema = { type: "object", properties: { answer: { type: "string" } }, required: ["answer"], additionalProperties: false };
-  const launched = await launch(run, `${SCENARIO_PROMPTS.reply("OK")}. Return that word as \`answer\`.`, { scratch: true }, { outputSchema });
+  const outputSchema = {
+    type: "object",
+    properties: { answer: { type: "string" } },
+    required: ["answer"],
+    additionalProperties: false,
+  };
+  const launched = await launch(
+    run,
+    `${SCENARIO_PROMPTS.reply("OK")}. Return that word as \`answer\`.`,
+    { scratch: true },
+    { outputSchema },
+  );
   const threadId = launched.threadId;
   const wait = await waitForRun(run, threadId, true);
   assert.equal(wait.status, "completed");
-  assert.ok(isRecord(wait.output) && typeof wait.output.answer === "string", `t3_thread_wait with untilOutput must return the output, got ${JSON.stringify(wait.output)}`);
+  assert.ok(
+    isRecord(wait.output) && typeof wait.output.answer === "string",
+    `t3_thread_wait with untilOutput must return the output, got ${JSON.stringify(wait.output)}`,
+  );
   assert.match(wait.output.answer, /OK/, "the structured answer carries the reply");
+
   const title = `${threadTitle(ctx, run.id)} renamed`;
   const renamed = await callTool<ThreadUpdateResult>(ctx, "t3_thread_update", { threadId, action: "rename", title });
   assert.equal(renamed.title, title, "t3_thread_update must return the new title");
+
   const found = await callTool<SearchResult>(ctx, "t3_thread_search", { query: title, limit: 5 });
-  assert.ok(found.matches.some((match) => match.threadId === threadId && match.title === title), "the renamed thread is found by its new title");
+  assert.ok(
+    found.matches.some((match) => match.threadId === threadId && match.title === title),
+    "the renamed thread is found by its new title",
+  );
   assert.equal((await readThread(ctx, threadId, 1)).thread.title, title);
-  const regenerating = await callTool<ThreadUpdateResult>(ctx, "t3_thread_update", { threadId, action: "regenerate_title" });
+
+  const regenerating = await callTool<ThreadUpdateResult>(ctx, "t3_thread_update", {
+    threadId,
+    action: "regenerate_title",
+  });
   assert.ok(isRecord(regenerating.titleRegeneration), "regenerate_title must report the regeneration request");
+
   return { threadId, link: launched.link, output: wait.output, renamedTo: title };
 }
 
@@ -643,15 +1003,24 @@ async function renameThread(run: ScenarioRun): Promise<Record<string, unknown>> 
 async function pickModel(ctx: ScenarioContext): Promise<{ instanceId: string; model: string }> {
   const wanted = ctx.modelSelection ?? DEFAULT_SCENARIO_MODEL;
   const capabilities = await callTool<CapabilitiesResult>(ctx, "orchestrator_capabilities", {});
-  assert.ok(Array.isArray(capabilities.providers) && capabilities.providers.length > 0, "orchestrator_capabilities must list providers");
+  assert.ok(
+    Array.isArray(capabilities.providers) && capabilities.providers.length > 0,
+    "orchestrator_capabilities must list providers",
+  );
+
   const provider = capabilities.providers.find((entry) => entry.providerInstanceId === wanted.instanceId);
   assert.ok(provider, `orchestrator_capabilities must list provider ${wanted.instanceId}`);
-  assert.ok(provider.models.some((model) => model.id === wanted.model), `orchestrator_capabilities must list model ${wanted.model}`);
+  assert.ok(
+    provider.models.some((model) => model.id === wanted.model),
+    `orchestrator_capabilities must list model ${wanted.model}`,
+  );
+
   return wanted;
 }
 
 function workDir(ctx: ScenarioContext): string {
   assert.ok(ctx.workDir, "this scenario needs ctx.workDir");
+
   return ctx.workDir;
 }
 
@@ -661,8 +1030,13 @@ async function clonedProject(run: ScenarioRun): Promise<ProjectRecord> {
   const destinationPath = `${workDir(ctx)}/hello-${ctx.stamp}-${run.id}`;
   const clone = await callTool<CloneResult>(ctx, "t3_project_clone", { remoteUrl: CLONE_URL, destinationPath });
   assert.equal(clone.cwd, destinationPath, "t3_project_clone must clone into the requested folder");
-  const project = await callTool<ProjectRecord>(ctx, "t3_project_create", { title: threadTitle(ctx, run.id), workspaceRoot: clone.cwd });
+
+  const project = await callTool<ProjectRecord>(ctx, "t3_project_create", {
+    title: threadTitle(ctx, run.id),
+    workspaceRoot: clone.cwd,
+  });
   assert.equal(project.workspaceRoot, clone.cwd);
+
   return project;
 }
 
@@ -671,15 +1045,32 @@ async function projectSetup(run: ScenarioRun): Promise<Record<string, unknown>> 
   const { ctx } = run;
   const model = await pickModel(ctx);
   const registered = await clonedProject(run);
-  const project = await callTool<ProjectRecord>(ctx, "t3_project_update", { projectId: registered.id, title: `${registered.title} renamed` });
+  const project = await callTool<ProjectRecord>(ctx, "t3_project_update", {
+    projectId: registered.id,
+    title: `${registered.title} renamed`,
+  });
   assert.equal(project.title, `${registered.title} renamed`, "t3_project_update must rename the project");
+
   const listed = await callTool<ProjectListResult>(ctx, "t3_project_list", {});
-  assert.ok(listed.projects.some((row) => row.projectId === project.id && row.title === project.title), "the new project is listed");
+  assert.ok(
+    listed.projects.some((row) => row.projectId === project.id && row.title === project.title),
+    "the new project is listed",
+  );
 
   const createdRoot = `${workDir(ctx)}/created-${ctx.stamp}`;
-  const created = await callTool<ProjectRecord>(ctx, "t3_project_create", { title: `${threadTitle(ctx, run.id)} created`, workspaceRoot: createdRoot });
+  const created = await callTool<ProjectRecord>(ctx, "t3_project_create", {
+    title: `${threadTitle(ctx, run.id)} created`,
+    workspaceRoot: createdRoot,
+  });
   assert.equal(created.workspaceRoot, createdRoot, "a missing workspace root is created");
-  return { projectId: project.id, workspaceRoot: project.workspaceRoot, model, createdProjectId: created.id, createdRoot };
+
+  return {
+    projectId: project.id,
+    workspaceRoot: project.workspaceRoot,
+    model,
+    createdProjectId: created.id,
+    createdRoot,
+  };
 }
 
 // S10: schedule a task, list it, run it now (a new full-access thread), delete it.
@@ -699,12 +1090,18 @@ async function scheduledTask(run: ScenarioRun): Promise<Record<string, unknown>>
   try {
     assert.equal(typeof taskId, "string", "schedule_task must return a scheduledTaskId");
     assert.equal(task.boundThreadId ?? null, null, "a task created through DevSpace is not bound to a thread");
+
     const listed = await callTool<ScheduledTaskList>(ctx, "list_scheduled_tasks", { projectId: project.id });
-    assert.ok(listed.tasks.some((entry) => entry.scheduledTaskId === taskId), "the task is listed");
+    assert.ok(
+      listed.tasks.some((entry) => entry.scheduledTaskId === taskId),
+      "the task is listed",
+    );
+
     for (const entry of listed.tasks) assert.ok(!("webhookUrl" in entry), "webhook URLs are never returned");
 
     const started = await callTool<RunNowResult>(ctx, "run_scheduled_task_now", { taskId });
     assert.equal(typeof started.threadId, "string", "run_scheduled_task_now must start a thread");
+
     const threadId = started.threadId as string;
     run.launched.push(threadId);
     const wait = await waitForRun(run, threadId);
@@ -717,10 +1114,20 @@ async function scheduledTask(run: ScenarioRun): Promise<Record<string, unknown>>
     deleted = true;
     const after = await callTool<ScheduledTaskList>(ctx, "list_scheduled_tasks", { projectId: project.id });
     assert.ok(!after.tasks.some((entry) => entry.scheduledTaskId === taskId), "a deleted task is no longer listed");
-    return { projectId: project.id, taskId, threadId, link: started.link, waitStatus: wait.status, runtimeMode: read.thread.runtimeMode };
+
+    return {
+      projectId: project.id,
+      taskId,
+      threadId,
+      link: started.link,
+      waitStatus: wait.status,
+      runtimeMode: read.thread.runtimeMode,
+    };
   } finally {
     if (!deleted && typeof taskId === "string") {
-      await callTool<Record<string, unknown>>(ctx, "delete_scheduled_task", { scheduledTaskId: taskId }).catch(() => undefined);
+      await callTool<Record<string, unknown>>(ctx, "delete_scheduled_task", { scheduledTaskId: taskId }).catch(
+        () => undefined,
+      );
     }
   }
 }
@@ -739,25 +1146,40 @@ async function threadTools(run: ScenarioRun): Promise<Record<string, unknown>> {
   assert.equal(configuration.threadId, threadId);
   assert.equal(configuration.runtimeMode, "full-access", "a bridge-launched thread is full-access");
   assert.equal(typeof configuration.modelSelection.model, "string", "t3_thread_configure must return the model");
+
   if (ctx.modelSelection) assert.equal(configuration.modelSelection.model, ctx.modelSelection.model);
-  const set = await callTool<{ sequence: number }>(ctx, "t3_thread_configure", { threadId, modelSelection: configuration.modelSelection });
+  const set = await callTool<{ sequence: number }>(ctx, "t3_thread_configure", {
+    threadId,
+    modelSelection: configuration.modelSelection,
+  });
   assert.equal(typeof set.sequence, "number", "setting the model returns a sequence");
-  assert.equal((await callTool<ThreadConfiguration>(ctx, "t3_thread_configure", { threadId })).modelSelection.model, configuration.modelSelection.model);
+  assert.equal(
+    (await callTool<ThreadConfiguration>(ctx, "t3_thread_configure", { threadId })).modelSelection.model,
+    configuration.modelSelection.model,
+  );
 
   // A fork is a new idle thread with the same setup; both threads list the transfer.
   const forkTitle = `${threadTitle(ctx, run.id)} fork`;
-  const fork = await callTool<TransferResult>(ctx, "t3_thread_transfer", { threadId, action: "fork", title: forkTitle });
+  const fork = await callTool<TransferResult>(ctx, "t3_thread_transfer", {
+    threadId,
+    action: "fork",
+    title: forkTitle,
+  });
   assert.equal(typeof fork.targetThreadId, "string", "fork must return targetThreadId");
   assert.notEqual(fork.targetThreadId, threadId);
+
   run.launched.push(fork.targetThreadId);
   const forked = (await readThread(ctx, fork.targetThreadId, 2)).thread;
   assert.equal(forked.title, forkTitle);
   assert.equal(forked.runtimeMode, "full-access", "the fork keeps the source's runtime mode");
   assert.ok(!ACTIVE_STATUSES.has(forked.status), `a fork runs nothing until it is messaged (status ${forked.status})`);
+
   for (const id of [threadId, fork.targetThreadId]) {
     const status = await callTool<TransferStatus>(ctx, "t3_thread_transfer", { threadId: id, action: "status" });
     assert.ok(
-      status.transfers.some((transfer) => transfer.sourceThreadId === threadId && transfer.targetThreadId === fork.targetThreadId),
+      status.transfers.some(
+        (transfer) => transfer.sourceThreadId === threadId && transfer.targetThreadId === fork.targetThreadId,
+      ),
       `the fork is among the context transfers of ${id === threadId ? "its source" : "the fork"}`,
     );
   }
@@ -769,19 +1191,40 @@ async function threadTools(run: ScenarioRun): Promise<Record<string, unknown>> {
     urls: [SCENARIO_PULL_REQUEST, SCENARIO_SECOND_PULL_REQUEST, "https://example.com/not-a-pull-request"],
   });
   assert.equal(linked.linkedCount, 2);
-  assert.deepEqual(linked.linked.map((group) => [...group.numbers].sort((x, y) => x - y)), [[2, 37]]);
+  assert.deepEqual(
+    linked.linked.map((group) => [...group.numbers].sort((x, y) => x - y)),
+    [[2, 37]],
+  );
   assert.deepEqual(linked.invalidUrls, ["https://example.com/not-a-pull-request"]);
-  const unlinkedOne = await callTool<UnlinkOneResult>(ctx, "unlink_pull_request", { threadId, url: SCENARIO_SECOND_PULL_REQUEST });
-  assert.deepEqual([unlinkedOne.number, unlinkedOne.wasLinked], [2, true], "one pull request is unlinked by URL whatever its state");
-  const again = await callTool<UnlinkOneResult>(ctx, "unlink_pull_request", { threadId, url: SCENARIO_SECOND_PULL_REQUEST });
+
+  const unlinkedOne = await callTool<UnlinkOneResult>(ctx, "unlink_pull_request", {
+    threadId,
+    url: SCENARIO_SECOND_PULL_REQUEST,
+  });
+  assert.deepEqual(
+    [unlinkedOne.number, unlinkedOne.wasLinked],
+    [2, true],
+    "one pull request is unlinked by URL whatever its state",
+  );
+
+  const again = await callTool<UnlinkOneResult>(ctx, "unlink_pull_request", {
+    threadId,
+    url: SCENARIO_SECOND_PULL_REQUEST,
+  });
   assert.equal(again.wasLinked, false);
+
   const entry = await pollUntil(run, "T3 to read the linked pull request's state", async () => {
     const listing = await callTool<PullRequestList>(ctx, "list_thread_pull_requests", { threadId });
-    assert.deepEqual(listing.pullRequests.map((pullRequest) => pullRequest.url), [SCENARIO_PULL_REQUEST]);
+    assert.deepEqual(
+      listing.pullRequests.map((pullRequest) => pullRequest.url),
+      [SCENARIO_PULL_REQUEST],
+    );
+
     return typeof listing.pullRequests[0]!.state === "string" ? listing.pullRequests[0] : undefined;
   });
   const state = String(entry.state);
   assert.equal(entry.watching, false, "linking does not start a watch");
+
   // A scratch thread has no repository of its own, so it cannot arm a watch on a linked pull request.
   const scratchWatch = { threadId, url: SCENARIO_PULL_REQUEST };
   let refusal: string;
@@ -796,10 +1239,18 @@ async function threadTools(run: ScenarioRun): Promise<Record<string, unknown>> {
     throw new Error(`${describeError(error)} (${removed})`);
   }
   assert.match(refusal, /watches only pull requests of the thread's own repository/);
+
   const stillLinked = await callTool<PullRequestList>(ctx, "list_thread_pull_requests", { threadId });
-  assert.deepEqual(stillLinked.pullRequests.map((pullRequest) => [pullRequest.url, pullRequest.watching]), [[SCENARIO_PULL_REQUEST, false]]);
+  assert.deepEqual(
+    stillLinked.pullRequests.map((pullRequest) => [pullRequest.url, pullRequest.watching]),
+    [[SCENARIO_PULL_REQUEST, false]],
+  );
+
   // Every state: the pull request may have changed state since the listing above.
-  const unlinked = await callTool<UnlinkResult>(ctx, "unlink_pull_requests", { threadId, states: [...PULL_REQUEST_STATES] });
+  const unlinked = await callTool<UnlinkResult>(ctx, "unlink_pull_requests", {
+    threadId,
+    states: [...PULL_REQUEST_STATES],
+  });
   assert.deepEqual([unlinked.unlinkedCount, unlinked.remaining], [1, 0]);
   assert.deepEqual((await callTool<PullRequestList>(ctx, "list_thread_pull_requests", { threadId })).pullRequests, []);
 
@@ -821,14 +1272,18 @@ async function threadTools(run: ScenarioRun): Promise<Record<string, unknown>> {
     for (let attempt = 0; attempt < 2 && unwatched?.watching !== false; attempt += 1) {
       unwatched = await callTool<WatchResult>(ctx, "unwatch_pull_request", watchTarget).catch((error: unknown) => {
         failures.push(describeError(error));
+
         return undefined;
       });
     }
     if (unwatched?.watching !== false) {
-      throw new Error(`the watch on ${SCENARIO_PULL_REQUEST} may still be on in thread ${inRepository.threadId}: ${failures.join("; ") || "unwatch reported watching"}`);
+      throw new Error(
+        `the watch on ${SCENARIO_PULL_REQUEST} may still be on in thread ${inRepository.threadId}: ${failures.join("; ") || "unwatch reported watching"}`,
+      );
     }
   }
   assert.deepEqual([watched.number, watched.watching, watched.wasWatching], [37, true, false]);
+
   const afterWatch = await callTool<UnlinkOneResult>(ctx, "unlink_pull_request", watchTarget);
   assert.equal(afterWatch.wasLinked, true, "watching linked the pull request to the thread");
 
@@ -836,13 +1291,16 @@ async function threadTools(run: ScenarioRun): Promise<Record<string, unknown>> {
   const refs = await callTool<WorktreeList>(ctx, "t3_worktree_list", { threadId });
   assert.equal(typeof refs.isRepo, "boolean", "t3_worktree_list must say whether the folder is a repository");
   assert.ok(Array.isArray(refs.refs));
+
   const row = await findProject(ctx, ctx.projectName);
   const project = await callTool<ProjectRecord>(ctx, "t3_project_read", { projectId: row.projectId });
   assert.deepEqual([project.id, project.title, project.workspaceRoot], [row.projectId, row.title, row.workspaceRoot]);
+
   const links = await callTool<EnvironmentLinks>(ctx, "t3_environment_links", {});
   assert.equal(typeof links.environmentId, "string");
   assert.ok(Array.isArray(links.links));
   assert.ok(launched.link.includes(links.environmentId), "thread links carry this machine's environment id");
+
   return {
     threadId,
     link: launched.link,
@@ -857,24 +1315,76 @@ async function threadTools(run: ScenarioRun): Promise<Record<string, unknown>> {
 
 export const SCENARIOS: Scenario[] = [
   { id: "S1", title: "What's going on? Check the inbox", targets: [...ALL_TARGETS], run: tracked("S1", inboxOverview) },
-  { id: "S2", title: "Find a thread by title and read its latest messages", targets: [...ALL_TARGETS], run: tracked("S2", findAndRead) },
-  { id: "S3", title: "Start work in a named project, wait, read, settle, archive", targets: [...ALL_TARGETS], run: tracked("S3", projectLifecycle) },
-  { id: "S4", title: "Steer a long-running turn, then interrupt it", targets: [...NON_DEPLOYED_TARGETS], run: tracked("S4", steerAndInterrupt) },
-  { id: "S5", title: "Answer an agent question surfaced by the inbox", targets: [...NON_DEPLOYED_TARGETS], run: tracked("S5", answerQuestion) },
-  { id: "S6", title: "Queue a message on a running turn, then edit and cancel it", targets: [...NON_DEPLOYED_TARGETS], run: tracked("S6", editQueue) },
-  { id: "S7", title: "Scratch thread lifecycle with inbox preview and settling", targets: [...ALL_TARGETS], run: tracked("S7", inboxLifecycle) },
-  { id: "S8", title: "Get a structured result from a thread, rename it, and regenerate its title", targets: [...ALL_TARGETS], run: tracked("S8", renameThread) },
-  { id: "S9", title: "Clone and register a project, pick a model, rename the project", targets: [...ALL_TARGETS], run: tracked("S9", projectSetup) },
-  { id: "S10", title: "Schedule a task, run it now as a full-access thread, delete it", targets: [...ALL_TARGETS], run: tracked("S10", scheduledTask) },
-  { id: "S11", title: "Read a thread's model, fork it, link and unlink pull requests, and watch one from its own repository", targets: [...ALL_TARGETS], run: tracked("S11", threadTools) },
+  {
+    id: "S2",
+    title: "Find a thread by title and read its latest messages",
+    targets: [...ALL_TARGETS],
+    run: tracked("S2", findAndRead),
+  },
+  {
+    id: "S3",
+    title: "Start work in a named project, wait, read, settle, archive",
+    targets: [...ALL_TARGETS],
+    run: tracked("S3", projectLifecycle),
+  },
+  {
+    id: "S4",
+    title: "Steer a long-running turn, then interrupt it",
+    targets: [...NON_DEPLOYED_TARGETS],
+    run: tracked("S4", steerAndInterrupt),
+  },
+  {
+    id: "S5",
+    title: "Answer an agent question surfaced by the inbox",
+    targets: [...NON_DEPLOYED_TARGETS],
+    run: tracked("S5", answerQuestion),
+  },
+  {
+    id: "S6",
+    title: "Queue a message on a running turn, then edit and cancel it",
+    targets: [...NON_DEPLOYED_TARGETS],
+    run: tracked("S6", editQueue),
+  },
+  {
+    id: "S7",
+    title: "Scratch thread lifecycle with inbox preview and settling",
+    targets: [...ALL_TARGETS],
+    run: tracked("S7", inboxLifecycle),
+  },
+  {
+    id: "S8",
+    title: "Get a structured result from a thread, rename it, and regenerate its title",
+    targets: [...ALL_TARGETS],
+    run: tracked("S8", renameThread),
+  },
+  {
+    id: "S9",
+    title: "Clone and register a project, pick a model, rename the project",
+    targets: [...ALL_TARGETS],
+    run: tracked("S9", projectSetup),
+  },
+  {
+    id: "S10",
+    title: "Schedule a task, run it now as a full-access thread, delete it",
+    targets: [...ALL_TARGETS],
+    run: tracked("S10", scheduledTask),
+  },
+  {
+    id: "S11",
+    title: "Read a thread's model, fork it, link and unlink pull requests, and watch one from its own repository",
+    targets: [...ALL_TARGETS],
+    run: tracked("S11", threadTools),
+  },
 ];
 
 function selectScenarios(kind: ScenarioTargetKind, ids?: string[]): Scenario[] {
   if (ids === undefined) return SCENARIOS.filter((scenario) => scenario.targets.includes(kind));
+
   return ids.map((id) => {
     const scenario = SCENARIOS.find((entry) => entry.id === id);
     if (!scenario) throw new Error(`Unknown scenario ${id}`);
     if (!scenario.targets.includes(kind)) throw new Error(`Scenario ${id} does not run against the ${kind} target`);
+
     return scenario;
   });
 }
@@ -901,6 +1411,7 @@ export async function runScenarios(ctx: ScenarioContext, ids?: string[]): Promis
       results.push({ id: scenario.id, ok: false, error: message });
     }
   }
+
   return results;
 }
 

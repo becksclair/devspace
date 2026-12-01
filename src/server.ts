@@ -9,23 +9,28 @@ import {
   localhostHostValidation,
   requireBearerAuth,
 } from "@modelcontextprotocol/express";
-import { McpServer, ResourceNotFoundError, ResourceTemplate, isInitializeRequest, checkResourceAllowed, resourceUrlFromServerUrl, DEFAULT_MAX_REQUEST_BODY_SIZE } from "@modelcontextprotocol/server";
-import type { CallToolResult, ServerContext } from "@modelcontextprotocol/server";
 import {
-  registerAppResource,
-  registerAppTool,
-  RESOURCE_MIME_TYPE,
-} from "@modelcontextprotocol/ext-apps/server";
+  McpServer,
+  ResourceNotFoundError,
+  ResourceTemplate,
+  isInitializeRequest,
+  checkResourceAllowed,
+  resourceUrlFromServerUrl,
+  DEFAULT_MAX_REQUEST_BODY_SIZE,
+} from "@modelcontextprotocol/server";
+import type { CallToolResult, ServerContext } from "@modelcontextprotocol/server";
+import { registerAppResource, registerAppTool, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import express from "express";
 import type { Request, Response } from "express";
 import * as z from "zod/v4";
-import { isCapabilityDisabled, loadConfig, parseDisabledCapabilities, type ServerConfig, type WidgetMode } from "./config.js";
 import {
-  logEvent,
-  requestIp,
-  requestPath,
-  sessionIdPrefix,
-} from "./logger.js";
+  isCapabilityDisabled,
+  loadConfig,
+  parseDisabledCapabilities,
+  type ServerConfig,
+  type WidgetMode,
+} from "./config.js";
+import { logEvent, requestIp, requestPath, sessionIdPrefix } from "./logger.js";
 import { SingleUserOAuthProvider } from "./oauth-provider.js";
 import { createOAuthStateStore } from "./oauth-store.js";
 import { StaticKeyStore, StaticKeyVerifier, staticKeyFirstVerifier } from "./static-key-provider.js";
@@ -61,39 +66,53 @@ const serverTransportMap = new WeakMap<object, unknown>();
 async function getSkyBridge(config: ServerConfig): Promise<import("./sky-cua/bridge.js").SkyBridge | null> {
   const disabled = config.disabledCapabilities ?? new Set<string>();
   if (isCapabilityDisabled(disabled, "sky-cua")) return null;
-  const skyCua = config.skyCua ?? { projectRoot: "/tmp/sky-cua-missing", binPath: "/tmp/sky-cua-missing/bin/sky-cua-client" };
+
+  const skyCua = config.skyCua ?? {
+    projectRoot: "/tmp/sky-cua-missing",
+    binPath: "/tmp/sky-cua-missing/bin/sky-cua-client",
+  };
   const key = skyCua.binPath;
   const cached = skyBridgeCache.get(key);
   if (cached) return cached;
+
   const promise = (async () => {
     try {
       const mod = await import("./sky-cua/bridge.js");
       const bridge = await mod.createSkyBridge(skyCua, config.secretNames);
       if (!bridge?.healthy) {
         skyBridgeCache.delete(key);
+
         return bridge;
       }
+
       return bridge;
     } catch {
       skyBridgeCache.delete(key);
+
       return null;
     }
   })();
   skyBridgeCache.set(key, promise);
   promise.catch(() => skyBridgeCache.delete(key));
+
   return promise;
 }
 
 export function parseEffectiveDisabledFromRequest(req: Request, config: ServerConfig): Set<string> {
   const global = config.disabledCapabilities ?? new Set<string>();
-  const headerRaw = (req.header("x-disabled-capabilities") ?? req.header("x-devspace-disabled-capabilities") ?? "") as string;
-  const queryRaw = (typeof req.query?.disabled_capabilities === "string" ? (req.query.disabled_capabilities as string) : "") as string;
+  const headerRaw = (req.header("x-disabled-capabilities") ??
+    req.header("x-devspace-disabled-capabilities") ??
+    "") as string;
+  const queryRaw = (
+    typeof req.query?.disabled_capabilities === "string" ? (req.query.disabled_capabilities as string) : ""
+  ) as string;
   // Also support clientInfo _meta disabledCapabilities passed via JSON-RPC body for initialize: check header fallback below in mcp handler.
   const headerSet = parseDisabledCapabilities(headerRaw);
   const querySet = parseDisabledCapabilities(queryRaw);
   const merged = new Set<string>([...global]);
   for (const c of headerSet) merged.add(c);
   for (const c of querySet) merged.add(c);
+
   // Also check per-request body meta if present (set by caller in initialize params._meta)
   // This is handled per-session at create time; here we just merge header/query.
   return merged;
@@ -107,15 +126,22 @@ function isNodeReplDisabled(effective: Set<string>): boolean {
   return isCapabilityDisabled(effective, "node_repl");
 }
 
-function filterSkyCuaSkillsForEffective(skills: unknown[] | undefined, effective: Set<string>, skyCuaRoot?: string): unknown[] | undefined {
+function filterSkyCuaSkillsForEffective(
+  skills: unknown[] | undefined,
+  effective: Set<string>,
+  skyCuaRoot?: string,
+): unknown[] | undefined {
   if (!skills || !isSkyCuaDisabled(effective)) return skills;
+
   const root = skyCuaRoot ?? "";
+
   return (skills as Array<{ path?: string; name?: string; id?: string }>).filter((s) => {
     const p = s.path ?? "";
     const n = s.name ?? s.id ?? "";
     if (root && p.includes(root)) return false;
     if (p.includes("sky-cua/skills") || p.includes("sky-cua")) return false;
     if (["phone-use", "browser-use", "computer-use"].includes(n)) return false;
+
     return true;
   });
 }
@@ -163,9 +189,7 @@ interface RunningServer {
   close?: () => void;
 }
 
-type ToolContent =
-  | { type: "text"; text: string }
-  | { type: "image"; data: string; mimeType: string };
+type ToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
 
 interface WorkspaceAppManifestEntry {
   file: string;
@@ -185,13 +209,12 @@ interface OpenAiWidgetCsp {
 
 type WorkspaceAppManifest = Record<string, WorkspaceAppManifestEntry>;
 
-export function workspaceAppResourceUri(
-  entry: Pick<WorkspaceAppManifestEntry, "file" | "css">,
-): string {
+export function workspaceAppResourceUri(entry: Pick<WorkspaceAppManifestEntry, "file" | "css">): string {
   const fingerprint = createHash("sha256")
     .update(JSON.stringify([entry.file, ...(entry.css ?? [])]))
     .digest("hex")
     .slice(0, 12);
+
   return `${WORKSPACE_APP_URI_PREFIX}-${fingerprint}.html`;
 }
 
@@ -274,7 +297,11 @@ function declareToolSecuritySchemes(server: McpServer, requiredScope: string): v
   const securitySchemes = [{ type: "oauth2", scopes: [requiredScope] }];
   const registerTool = server.registerTool.bind(server);
   server.registerTool = ((name: string, config: { _meta?: Record<string, unknown> }, handler: unknown) =>
-    registerTool(name, { ...config, _meta: { ...config._meta, securitySchemes } } as never, handler as never)) as typeof server.registerTool;
+    registerTool(
+      name,
+      { ...config, _meta: { ...config._meta, securitySchemes } } as never,
+      handler as never,
+    )) as typeof server.registerTool;
 }
 
 function appOnlyToolDescriptorMeta(): ToolWidgetDescriptorMeta {
@@ -310,11 +337,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function boundedLogString(value: unknown, maxLength = 512): string | undefined {
   if (typeof value !== "string") return undefined;
+
   return value.length > maxLength ? `${value.slice(0, maxLength - 3)}...` : value;
 }
 
 function rpcIdForLog(value: unknown): string | number | null | undefined {
   if (value === null || typeof value === "number") return value;
+
   return boundedLogString(value, 128);
 }
 
@@ -328,6 +357,7 @@ function uriForLog(value: unknown): string | undefined {
     parsed.password = "";
     parsed.search = "";
     parsed.hash = "";
+
     return parsed.href;
   } catch {
     return "<invalid-uri>";
@@ -335,9 +365,7 @@ function uriForLog(value: unknown): string | undefined {
 }
 
 function compactLogFields(fields: Record<string, unknown>): Record<string, unknown> {
-  return Object.fromEntries(
-    Object.entries(fields).filter(([, value]) => value !== undefined),
-  );
+  return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined));
 }
 
 function rpcMessageTraceFields(body: JsonRpcMessage): Record<string, unknown> {
@@ -356,20 +384,11 @@ function rpcMessageTraceFields(body: JsonRpcMessage): Record<string, unknown> {
     rpcType,
     rpcMethod,
     rpcId,
-    resourceUri:
-      rpcMethod?.startsWith("resources/") && params ? uriForLog(params.uri) : undefined,
-    toolName: rpcMethod === "tools/call" && params
-      ? boundedLogString(params.name, 128)
-      : undefined,
-    promptName: rpcMethod === "prompts/get" && params
-      ? boundedLogString(params.name, 128)
-      : undefined,
-    requestedLogLevel: rpcMethod === "logging/setLevel" && params
-      ? boundedLogString(params.level, 32)
-      : undefined,
-    relatedRpcId: rpcMethod === "notifications/cancelled" && params
-      ? rpcIdForLog(params.requestId)
-      : undefined,
+    resourceUri: rpcMethod?.startsWith("resources/") && params ? uriForLog(params.uri) : undefined,
+    toolName: rpcMethod === "tools/call" && params ? boundedLogString(params.name, 128) : undefined,
+    promptName: rpcMethod === "prompts/get" && params ? boundedLogString(params.name, 128) : undefined,
+    requestedLogLevel: rpcMethod === "logging/setLevel" && params ? boundedLogString(params.level, 32) : undefined,
+    relatedRpcId: rpcMethod === "notifications/cancelled" && params ? rpcIdForLog(params.requestId) : undefined,
   };
 }
 
@@ -382,9 +401,8 @@ export function mcpRequestTraceFields(
   httpMethod = "POST",
   protocolVersionHeader?: string,
 ): Record<string, unknown> {
-  const headerFields = protocolVersionHeader === undefined
-    ? {}
-    : { protocolVersionHeader: boundedLogString(protocolVersionHeader, 64) };
+  const headerFields =
+    protocolVersionHeader === undefined ? {} : { protocolVersionHeader: boundedLogString(protocolVersionHeader, 64) };
 
   if (httpMethod.toUpperCase() !== "POST") {
     return {
@@ -396,6 +414,7 @@ export function mcpRequestTraceFields(
 
   if (Array.isArray(body)) {
     const messages = body.filter(isRecord).map(rpcMessageTraceFields);
+
     return {
       rpcType: "batch",
       rpcBatchSize: body.length,
@@ -411,8 +430,10 @@ export function mcpRequestTraceFields(
 
 function initializeMessage(body: unknown): Record<string, unknown> | undefined {
   const messages = Array.isArray(body) ? body : [body];
-  return messages.find((message): message is Record<string, unknown> =>
-    isRecord(message) && message.method === "initialize");
+
+  return messages.find(
+    (message): message is Record<string, unknown> => isRecord(message) && message.method === "initialize",
+  );
 }
 
 /**
@@ -424,6 +445,7 @@ export function mcpInitializeLogFields(body: unknown): Record<string, unknown> {
   const rawParams = initializeMessage(body)?.params;
   const params = isRecord(rawParams) ? rawParams : undefined;
   const clientInfo = isRecord(params?.clientInfo) ? params.clientInfo : undefined;
+
   return compactLogFields({
     requestedProtocolVersion: boundedLogString(params?.protocolVersion, 64),
     clientName: boundedLogString(clientInfo?.name, 128),
@@ -438,11 +460,13 @@ export function mcpInitializeLogFields(body: unknown): Record<string, unknown> {
 export function answeredProtocolVersion(message: unknown, initializeRpcId: unknown): string | undefined {
   if (!isRecord(message) || initializeRpcId === undefined || message.id !== initializeRpcId) return undefined;
   if (!isRecord(message.result)) return undefined;
+
   return boundedLogString(message.result.protocolVersion, 64);
 }
 
 function containsInitializeRequest(body: unknown): boolean {
   const messages = Array.isArray(body) ? body : [body];
+
   return messages.some(isInitializeRequest);
 }
 
@@ -476,19 +500,18 @@ const PHONE_EPHEMERAL_AGENTS_CONTENT = [
   "",
   "CompanionDirect sessions are **epoch-fenced**: `direct-{device_id}-{epoch}`. The companion ws epoch bumps on every reconnect (S26 `f6e5da20-d8df…`/`7381631a…` 1→13 observed), so a session is expected to drop.",
   "",
-  "- **Ground truth for connectivity:** `list_resources(surface:phone, resource:devices)` (or `status(phone, refresh_devices:true)`). `status(phone)` without refresh only probes ADB and will show `devices=0` even when Direct devices are live — don't use it as \"Not connected\".",
+  '- **Ground truth for connectivity:** `list_resources(surface:phone, resource:devices)` (or `status(phone, refresh_devices:true)`). `status(phone)` without refresh only probes ADB and will show `devices=0` even when Direct devices are live — don\'t use it as "Not connected".',
   "- **Workspace / machine:** Phone `7381631a…` (`alias phone`, S26) lives on **Saga** (`saga.stegosaurus-aeolian.ts.net`), not Asgard (`f6e5da20…`). Don't open `~/projects/devspace` on `machine:asgard` for this — you'll resolve the wrong `phone` alias and get `0 devices` or `PhoneNoSession` for `direct-738…`. For phone work, open without `machine` or with `machine:saga` on a path that exists on Saga (e.g., `~` or `~/projects/devspace` via Saga). The repo path alone doesn't imply the phone host.",
-  "- **To (re)connect:** `phone_connection(operation:connect, alias:phone)` — use `alias:phone` (default, S26) or `alias:tablet`. This mints `direct-{device_id}-{new_epoch}`. After a drop, **use `connect`, not `refresh`**. `refresh` requires a live `session_id` and returns `PhoneNoSession`/\"Not connected\" when the old session was evicted by `reconcile_direct_sessions()`.",
+  '- **To (re)connect:** `phone_connection(operation:connect, alias:phone)` — use `alias:phone` (default, S26) or `alias:tablet`. This mints `direct-{device_id}-{new_epoch}`. After a drop, **use `connect`, not `refresh`**. `refresh` requires a live `session_id` and returns `PhoneNoSession`/"Not connected" when the old session was evicted by `reconcile_direct_sessions()`.',
   "- **Device visible but session 0:** Companion says `Connected to Saga/Asgard` + `list_resources` shows `2 devices` but `status` shows `sessions=0` → just `connect` again. If `list_resources` shows `0 devices` while Companion says connected, the DevSpace gateway's `sky-cua-client mcp` bridge is stale after a `sky-cua-service` restart (stale `service.sock`). Gateway restart (Saga/Asgard) clears it — no re-pairing needed.",
   "- **Notifications/accessibility:** require `notification_listener_enabled:true`/`accessibility_enabled:true` in the `phone_connection` capability. After `connect`, `phone_notifications(alias:phone)` returns `backend companion` (fixed for Direct). Verified on Saga `738…` → 3 events.",
   "- **App packages — verify before launch:** `list_resources(surface:phone, resource:apps, session_id, include_system:false)` is paginated/truncated (293 on S26). Search the returned `apps[].package_name`/`label` — Thunderbird on this S26 is `net.thunderbird.android` (`label: Thunderbird`, `launchable:true`), not `org.mozilla.thunderbird` (not installed → `PhoneCompanionDirectDispatchFailed: rejected`). Use `phone_app_action(operation:launch, session_id, package_name:<actual>)`; check `list_resources` or `phone_app_list` first.",
-  "- **Selector — never combine:** `phone_app_action`, `phone_notifications`, `phone_accessibility_tree`, `observe(phone)` etc expect **exactly one** of `session_id` / `device_id` / `alias` (e.g. `alias:phone`). Providing `alias` **and** `session_id` together is `InvalidRequest` (\"never combine them\"). After `phone_connection` gives you `direct-…-13`, call the next tool with **only** `session_id:direct-…-13` (or only `alias:phone` if you have no session yet), not both.",
-  "- **Observe(phone) contract — don't mix surfaces:** `observe(surface:phone, session_id:direct-…)` (or `alias:phone`/`device_id`) allows **only** `surface` + one selector + `include_accessibility`/`include_notifications`/`backend`. Do **not** send `detail`/`element_*`/`target`/`tab_id`/`capture_timeout_ms`/`text_limit` — those belong to `surface:desktop`/`browser` and cause `InvalidRequest: do not mix fields from another surface` (e.g. `detail:full` is desktop-only). Correct: `{\"surface\":\"phone\",\"session_id\":\"direct-738…-13\",\"include_accessibility\":true}`. Gateway now strips stray desktop fields, but keep the call clean.",
+  '- **Selector — never combine:** `phone_app_action`, `phone_notifications`, `phone_accessibility_tree`, `observe(phone)` etc expect **exactly one** of `session_id` / `device_id` / `alias` (e.g. `alias:phone`). Providing `alias` **and** `session_id` together is `InvalidRequest` ("never combine them"). After `phone_connection` gives you `direct-…-13`, call the next tool with **only** `session_id:direct-…-13` (or only `alias:phone` if you have no session yet), not both.',
+  '- **Observe(phone) contract — don\'t mix surfaces:** `observe(surface:phone, session_id:direct-…)` (or `alias:phone`/`device_id`) allows **only** `surface` + one selector + `include_accessibility`/`include_notifications`/`backend`. Do **not** send `detail`/`element_*`/`target`/`tab_id`/`capture_timeout_ms`/`text_limit` — those belong to `surface:desktop`/`browser` and cause `InvalidRequest: do not mix fields from another surface` (e.g. `detail:full` is desktop-only). Correct: `{"surface":"phone","session_id":"direct-738…-13","include_accessibility":true}`. Gateway now strips stray desktop fields, but keep the call clean.',
   "- **App launch — wait for ready:** After `phone_app_action(launch)` returns `backend companion` with a `destination_appshot`, the app may briefly show `Connecting…` *in the accessibility tree* and not yet expose chat names (e.g., 2 unread in All Chats / 1 in Personal but no `Luke`). Poll `observe(surface:phone, session_id, include_accessibility:true)` until the in-tree `Connecting…` banner/text is gone and the `RecyclerView` chat rows appear — **poll every 1.5-2s, not tight-loop** (ChatGPT anti-loop will trip and you'll waste bandwidth; give Telegram time to settle). Usually 1-2 polls over 3-5s is enough; cap at ~5 polls / 10s then report not ready. **Window title may still say `Connecting…` even when `consistency:stable` + `semantics_complete:true` + `pixels_complete:true` and the list is fully visible** — Telegram keeps the Activity title stale. Don't wait for the title; the ready signal is a stable AppShot with the chat-list `RecyclerView` and the expected `Luke` row in `semantic_projection` + screenshot. Use that fresh `phone_snapshot_id` for the tap.",
 
-
   "- **List → visual grounding (Telegram etc):** If the target chat/row is already visible in the last `observe` (`Chat Preview` containers with `text`/`content_desc` like `Luke`), **do not open search**. Tree tells you *what* it is, screenshot/AppShot tells you *where* to tap. Use the row's `bounds` from the screenshot (center of hitbox) with the fresh `phone_snapshot_id`; don't trust a generic `clickable:false` container's accessibility bounds. Search is only for off-screen targets.",
-  "- **Search field hygiene:** `Search Chats` is a placeholder/hint (`content_desc`/`hint`), not real `text`. Before typing `Luke`: tap field → ensure `focused:true` and `text==\"\"`, then `phone_keyboard(clear)` or `select_all` → `type_text`. Next `observe` must show `text==\"Luke\"`, not `Search ChatsLuke`. If you see the concatenated form, you typed into the hint state — clear and retry.",
+  '- **Search field hygiene:** `Search Chats` is a placeholder/hint (`content_desc`/`hint`), not real `text`. Before typing `Luke`: tap field → ensure `focused:true` and `text==""`, then `phone_keyboard(clear)` or `select_all` → `type_text`. Next `observe` must show `text=="Luke"`, not `Search ChatsLuke`. If you see the concatenated form, you typed into the hint state — clear and retry.',
   "- **Pointer — provenance, TTL & AppShotRequired:** `phone_pointer(operation:tap, session_id, x, y, phone_snapshot_id)` requires `phone_snapshot_id` from the *same* `observe` that produced the coordinates — **not** `appshot_id` (common copy-paste → `InvalidRequest: expects phone_snapshot_id`). `phone_snapshot_id`/`AppShot` expires after **30s action TTL** (also `AppShotRequired` with `fresh_appshot.snapshot_id` is the same signal) — this is **not** a validator error. If >30s elapsed since the `observe` or you get `AppShotRequired`/`snapshot expired`, don't sit idle: `observe(surface:phone, session_id, include_accessibility:true)` for a fresh `phone_snapshot_id` and retry the tap immediately with it. For bottom-up selection, always `observe` → tap/swipe with *fresh* id → `observe` → scroll up → repeat. Use `use_device_coordinates:true` only for raw device pixels.",
 
   "- **Other phone tools — per-operation allowlists:** `phone_keyboard` (`type_text`→`text`, `press_key`→`key`), `phone_app_action` (`launch`→`package_name`, `open_intent`→`intent_uri`), `phone_notification_action` (`open`/`dismiss`→`event_id`, `action`→`action_id`), `phone_accessibility_tree`/`phone_notifications`, `phone_connection` (`connect` vs `refresh`/`disconnect`), etc are all `additionalProperties:false` per branch. Don't mix fields from another operation or surface (`surface`/`tab_id`/`detail`/`target`/`include_*`/`backend` where not listed). Gateway now strips stray fields and maps `appshot_id→phone_snapshot_id` for pointer, but keep calls minimal.",
@@ -502,10 +525,12 @@ const PHONE_USE_SKILL_EPHEMERAL_PATH = ".devspace/skills/phone-use/SKILL.md";
 function phoneUseSkillEphemeralFile(config: ServerConfig): { path: string; content: string } | null {
   const root = config.skyCua?.projectRoot ?? "";
   if (!root) return null;
+
   try {
     const p = `${root}/skills/phone-use/SKILL.md`;
     const content = readFileSync(p, "utf8");
     if (!content.trim()) return null;
+
     return { path: PHONE_USE_SKILL_EPHEMERAL_PATH, content };
   } catch {
     return null;
@@ -525,13 +550,18 @@ function normalizePhoneSelectorForBridge(toolName: string, args: Record<string, 
     toolName === "list_resources" ||
     toolName === "status";
   if (!isPhoneSelectorTool) return args;
+
   const out: Record<string, unknown> = { ...args };
   const selectors = ["session_id", "device_id", "alias", "serial"].filter(has);
   if (selectors.length > 1) {
     // Prefer session_id > device_id > alias > serial
     const order = ["session_id", "device_id", "alias", "serial"];
     let keep: string | undefined;
-    for (const k of order) if (has(k)) { keep = k; break; }
+    for (const k of order)
+      if (has(k)) {
+        keep = k;
+        break;
+      }
     if (keep) {
       for (const k of selectors) if (k !== keep) delete out[k];
     }
@@ -563,14 +593,24 @@ function normalizePhoneSelectorForBridge(toolName: string, args: Record<string, 
   // `phone_pointer` is strict: tap requires x/y + phone_snapshot_id OR use_device_coordinates, swipe requires start/end. ChatGPT sometimes copies observe fields (surface/backend/detail) or sends appshot_id instead of phone_snapshot_id. Strip non-allowed fields so the call reaches the device.
   if (toolName === "phone_pointer") {
     const op = out.operation;
-    const baseAllowed = new Set(["operation", "session_id", "device_id", "alias", "serial", "appshot_id", "phone_snapshot_id", "use_device_coordinates"]);
+    const baseAllowed = new Set([
+      "operation",
+      "session_id",
+      "device_id",
+      "alias",
+      "serial",
+      "appshot_id",
+      "phone_snapshot_id",
+      "use_device_coordinates",
+    ]);
     let allowed: Set<string>;
     if (op === "tap") allowed = new Set([...baseAllowed, "x", "y"]);
     else if (op === "swipe") allowed = new Set([...baseAllowed, "start_x", "start_y", "end_x", "end_y", "duration_ms"]);
     else allowed = baseAllowed;
     for (const k of Object.keys(out)) if (!allowed.has(k)) delete out[k];
     // Common copy-paste: appshot_id sent where phone_snapshot_id required. If phone_snapshot_id missing, fall back to appshot_id (they are often the same UUID from observe).
-    const hasPhoneSnapshot = typeof out.phone_snapshot_id === "string" && (out.phone_snapshot_id as string).trim() !== "";
+    const hasPhoneSnapshot =
+      typeof out.phone_snapshot_id === "string" && (out.phone_snapshot_id as string).trim() !== "";
     const hasAppshot = typeof out.appshot_id === "string" && (out.appshot_id as string).trim() !== "";
     if (!hasPhoneSnapshot && hasAppshot) {
       out.phone_snapshot_id = out.appshot_id;
@@ -615,24 +655,69 @@ function normalizePhoneSelectorForBridge(toolName: string, args: Record<string, 
   if (toolName === "phone_connection") {
     const op = out.operation;
     let allowed: Set<string>;
-    if (op === "connect") allowed = new Set(["operation", "serial", "device_id", "alias", "backend", "install_companion", "start_scrcpy"]);
-    else if (op === "disconnect") allowed = new Set(["operation", "session_id", "device_id", "alias", "serial", "keep_wireless"]);
+    if (op === "connect")
+      allowed = new Set(["operation", "serial", "device_id", "alias", "backend", "install_companion", "start_scrcpy"]);
+    else if (op === "disconnect")
+      allowed = new Set(["operation", "session_id", "device_id", "alias", "serial", "keep_wireless"]);
     else if (op === "refresh") allowed = new Set(["operation", "session_id", "device_id", "alias", "serial"]);
-    else allowed = new Set(["operation", "serial", "device_id", "alias", "session_id", "backend", "install_companion", "start_scrcpy", "keep_wireless"]);
+    else
+      allowed = new Set([
+        "operation",
+        "serial",
+        "device_id",
+        "alias",
+        "session_id",
+        "backend",
+        "install_companion",
+        "start_scrcpy",
+        "keep_wireless",
+      ]);
     for (const k of Object.keys(out)) if (!allowed.has(k)) delete out[k];
   }
   if (toolName === "phone_setup") {
     const op = out.operation;
     let allowed: Set<string>;
     if (op === "create_enrollment") allowed = new Set(["operation"]);
-    else if (op === "install_companion") allowed = new Set(["operation", "session_id", "device_id", "alias", "serial", "force_reinstall", "allow_downgrade"]);
-    else if (op === "open_settings") allowed = new Set(["operation", "session_id", "device_id", "alias", "serial", "screen", "package_name"]);
-    else allowed = new Set(["operation", "session_id", "device_id", "alias", "serial", "screen", "package_name", "force_reinstall", "allow_downgrade"]);
+    else if (op === "install_companion")
+      allowed = new Set([
+        "operation",
+        "session_id",
+        "device_id",
+        "alias",
+        "serial",
+        "force_reinstall",
+        "allow_downgrade",
+      ]);
+    else if (op === "open_settings")
+      allowed = new Set(["operation", "session_id", "device_id", "alias", "serial", "screen", "package_name"]);
+    else
+      allowed = new Set([
+        "operation",
+        "session_id",
+        "device_id",
+        "alias",
+        "serial",
+        "screen",
+        "package_name",
+        "force_reinstall",
+        "allow_downgrade",
+      ]);
     for (const k of Object.keys(out)) if (!allowed.has(k)) delete out[k];
   }
   if (toolName === "list_resources" && out.surface === "phone") {
     // Phone list_resources: surface + resource (+ session_id for apps/current_app). Strip browser/desktop extras like target/tab_id/limit-as-browser
-    const allowed = new Set(["surface", "resource", "session_id", "device_id", "alias", "serial", "include_system", "filter", "limit", "query"]);
+    const allowed = new Set([
+      "surface",
+      "resource",
+      "session_id",
+      "device_id",
+      "alias",
+      "serial",
+      "include_system",
+      "filter",
+      "limit",
+      "query",
+    ]);
     for (const k of Object.keys(out)) if (!allowed.has(k)) delete out[k];
   }
   if (toolName === "status" && (out.component === "phone" || out.component === "phone_companion")) {
@@ -641,20 +726,60 @@ function normalizePhoneSelectorForBridge(toolName: string, args: Record<string, 
   }
   // Generic fallback for remaining phone_* tools (content/clipboard/editor/camera/storage/install) that weren't explicitly allowlisted above:
   // strip obvious cross-surface contaminants that often leak from observe/desktop examples. Keep per-tool allowlists permissive above.
-  if (toolName.startsWith("phone_") && toolName !== "phone_pointer" && toolName !== "phone_keyboard" && toolName !== "phone_app_action" && toolName !== "phone_notification_action" && toolName !== "phone_accessibility_tree" && toolName !== "phone_notifications" && toolName !== "phone_app_force_stop" && toolName !== "phone_connection" && toolName !== "phone_setup") {
-    const crossSurface = new Set(["surface", "resource", "component", "tab_id", "target", "detail", "text_limit", "capture_timeout_ms", "element_query", "element_offset", "element_limit", "window_id", "pid", "tty", "title", "app_id", "wm_class", "include_accessibility", "include_notifications", "backend"]);
+  if (
+    toolName.startsWith("phone_") &&
+    toolName !== "phone_pointer" &&
+    toolName !== "phone_keyboard" &&
+    toolName !== "phone_app_action" &&
+    toolName !== "phone_notification_action" &&
+    toolName !== "phone_accessibility_tree" &&
+    toolName !== "phone_notifications" &&
+    toolName !== "phone_app_force_stop" &&
+    toolName !== "phone_connection" &&
+    toolName !== "phone_setup"
+  ) {
+    const crossSurface = new Set([
+      "surface",
+      "resource",
+      "component",
+      "tab_id",
+      "target",
+      "detail",
+      "text_limit",
+      "capture_timeout_ms",
+      "element_query",
+      "element_offset",
+      "element_limit",
+      "window_id",
+      "pid",
+      "tty",
+      "title",
+      "app_id",
+      "wm_class",
+      "include_accessibility",
+      "include_notifications",
+      "backend",
+    ]);
     for (const k of Object.keys(out)) if (crossSurface.has(k)) delete out[k];
   }
+
   return out;
 }
 
 function autoloadedSkillsInstructions(documents: AutoloadedSkillDocument[], openWorkspaceTool: string): string {
   if (!documents.length) return "";
+
   const sections = documents.map((doc) => `### Skill ${doc.name} (${doc.path})\n\n${doc.content.trim()}`);
+
   return `\n\n## Autoloaded skills\n\nThe full SKILL.md of each skill below is already loaded; use it directly without reading it again or opening a workspace first. Commands it describes still run through the DevSpace shell or terminal tools, which need a workspaceId, and its reference files become readable after ${openWorkspaceTool}.\n\n${sections.join("\n\n")}`;
 }
 
-function serverInstructions(config: ServerConfig, toolNames: ToolNames, effectiveDisabled?: Set<string>, autoloadedSkills: AutoloadedSkillDocument[] = []): string {
+function serverInstructions(
+  config: ServerConfig,
+  toolNames: ToolNames,
+  effectiveDisabled?: Set<string>,
+  autoloadedSkills: AutoloadedSkillDocument[] = [],
+): string {
   const disabled = effectiveDisabled ?? config.disabledCapabilities ?? new Set<string>();
   const skyDisabled = isCapabilityDisabled(disabled, "sky-cua");
   const inspection = config.minimalTools
@@ -680,12 +805,8 @@ function serverInstructions(config: ServerConfig, toolNames: ToolNames, effectiv
 }
 function resultOutputSchema<Extra extends z.ZodRawShape = Record<never, never>>(extra?: Extra) {
   return z.object({
-    result: z
-      .string()
-      .describe(
-        "Model-readable result text for follow-up reasoning and plain MCP hosts.",
-      ),
-    ...(extra ?? {}) as Extra,
+    result: z.string().describe("Model-readable result text for follow-up reasoning and plain MCP hosts."),
+    ...((extra ?? {}) as Extra),
   });
 }
 
@@ -709,16 +830,18 @@ const workspaceCapabilitiesOutputSchema = z.object({
   canonicalRoot: z.string(),
   fileAccess: z.enum(["read-only", "read-write"]),
   mountReadOnly: z.boolean(),
-  git: z.object({
-    repositoryRoot: z.string(),
-    commonDirectory: z.string(),
-    head: z.string(),
-    branch: z.string().optional(),
-    dirty: z.boolean(),
-    worktreeAvailable: z.boolean(),
-    cloneAvailable: z.boolean(),
-    gitMetadataWritable: z.boolean(),
-  }).optional(),
+  git: z
+    .object({
+      repositoryRoot: z.string(),
+      commonDirectory: z.string(),
+      head: z.string(),
+      branch: z.string().optional(),
+      dirty: z.boolean(),
+      worktreeAvailable: z.boolean(),
+      cloneAvailable: z.boolean(),
+      gitMetadataWritable: z.boolean(),
+    })
+    .optional(),
   runtime: z.object({
     shellPath: z.string(),
     shellMode: z.enum(["service", "login"]),
@@ -746,12 +869,7 @@ const terminalOutputSchema = z.object({
   persistentAcrossDevspaceRestart: z.boolean(),
 });
 
-function sendJsonRpcError(
-  res: Response,
-  status: number,
-  code: number,
-  message: string,
-): void {
+function sendJsonRpcError(res: Response, status: number, code: number, message: string): void {
   res.status(status).json({
     jsonrpc: "2.0",
     error: { code, message },
@@ -772,9 +890,7 @@ function requestLogFields(req: Request, config: ServerConfig): Record<string, un
 
 function contentText(content: ToolContent[]): string {
   return content
-    .filter(
-      (item): item is { type: "text"; text: string } => item.type === "text",
-    )
+    .filter((item): item is { type: "text"; text: string } => item.type === "text")
     .map((item) => item.text)
     .join("\n");
 }
@@ -784,6 +900,7 @@ function textSummary(content: ToolContent[]): {
   characters: number;
 } {
   const text = contentText(content);
+
   return {
     lines: text.length === 0 ? 0 : text.split("\n").length,
     characters: text.length,
@@ -792,6 +909,7 @@ function textSummary(content: ToolContent[]): {
 
 function compactSummary(value: string, maxLength = 180): string {
   const compact = value.replace(/\s+/g, " ").trim();
+
   return compact.length <= maxLength ? compact : `${compact.slice(0, maxLength - 1)}…`;
 }
 
@@ -834,7 +952,9 @@ export function currentEntryAssetFor(
 ): string | undefined {
   const kind = WORKSPACE_APP_ENTRY_ASSET_PATTERN.exec(requestPath)?.[1];
   if (!kind) return undefined;
+
   const current = kind === "js" ? entry.file : entry.css?.[0];
+
   return current && `/${current}` !== requestPath ? current : undefined;
 }
 
@@ -843,7 +963,12 @@ export function currentEntryAssetFor(
  * absolute path instead, Express refuses any path with a dot-directory in it, and a release lives
  * below one (`~/.local/opt/devspace/releases/...`).
  */
-export function sendUiBuildFile(res: Response, uiDirectory: string, relativePath: string, next: (error?: unknown) => void): void {
+export function sendUiBuildFile(
+  res: Response,
+  uiDirectory: string,
+  relativePath: string,
+  next: (error?: unknown) => void,
+): void {
   res.sendFile(relativePath, { root: uiDirectory, cacheControl: false }, (error) => {
     if (error) next(error);
   });
@@ -853,16 +978,10 @@ function assetUrl(baseUrl: string, assetPath: string): string {
   return `${baseUrl}/${assetPath.replace(/^\/+/, "")}`;
 }
 
-function workspaceAppHtml(
-  config: ServerConfig,
-  entry: WorkspaceAppManifestEntry,
-): string {
+function workspaceAppHtml(config: ServerConfig, entry: WorkspaceAppManifestEntry): string {
   const baseUrl = assetBaseUrl(config);
   const stylesheets = (entry.css ?? [])
-    .map(
-      (stylesheet) =>
-        `    <link rel="stylesheet" crossorigin href="${assetUrl(baseUrl, stylesheet)}" />`,
-    )
+    .map((stylesheet) => `    <link rel="stylesheet" crossorigin href="${assetUrl(baseUrl, stylesheet)}" />`)
     .join("\n");
 
   return `<!doctype html>
@@ -884,6 +1003,7 @@ ${stylesheets}
 
 function appCsp(config: ServerConfig): AppCsp {
   const publicBaseUrl = config.publicBaseUrl.replace(/\/+$/, "");
+
   return {
     resourceDomains: [publicBaseUrl],
     connectDomains: [publicBaseUrl],
@@ -892,6 +1012,7 @@ function appCsp(config: ServerConfig): AppCsp {
 
 function openAiWidgetCsp(config: ServerConfig): OpenAiWidgetCsp {
   const csp = appCsp(config);
+
   return {
     resource_domains: csp.resourceDomains,
     connect_domains: csp.connectDomains,
@@ -949,9 +1070,7 @@ function setAssetHeaders(config: ServerConfig, res: Response): void {
   res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
 }
 
-async function assertWorkspaceAppAssets(
-  entry: WorkspaceAppManifestEntry,
-): Promise<void> {
+async function assertWorkspaceAppAssets(entry: WorkspaceAppManifestEntry): Promise<void> {
   const candidates = [entry.file, ...(entry.css ?? [])].map(
     (assetPath) => new URL(`../dist/ui/${assetPath}`, import.meta.url),
   );
@@ -972,14 +1091,21 @@ async function routeGatewayTool(
     requestId: String(extra.mcpReq.id).slice(0, 128),
     signal: extra.mcpReq.signal,
   });
+
   return gatewayPublicResult(routed, canonicalTool, publicTool, args);
 }
 
 /** A bridged child server's tools/call result as this server's result, with non-empty content. */
-function bridgedToolResult(result: { content: unknown[]; structuredContent?: unknown; isError?: boolean }): CallToolResult {
+function bridgedToolResult(result: {
+  content: unknown[];
+  structuredContent?: unknown;
+  isError?: boolean;
+}): CallToolResult {
   return {
     content: result.content.length > 0 ? (result.content as CallToolResult["content"]) : [{ type: "text", text: "" }],
-    ...(result.structuredContent !== undefined ? { structuredContent: result.structuredContent as Record<string, unknown> } : {}),
+    ...(result.structuredContent !== undefined
+      ? { structuredContent: result.structuredContent as Record<string, unknown> }
+      : {}),
     ...(result.isError ? { isError: true } : {}),
   };
 }
@@ -992,13 +1118,16 @@ async function routeStandaloneTool(
   extra: ServerContext,
 ) {
   if (!executor) throw new Error("Standalone executor is unavailable in gateway mode");
+
   const result = await executor.execute(canonicalTool, args as never, {
     requestId: String(extra.mcpReq.id).slice(0, 128),
     signal: extra.mcpReq.signal,
   });
-  const workspaceId = canonicalTool === "open_workspace"
-    ? String(result.structuredContent?.workspaceId ?? "")
-    : String(args.workspaceId ?? "");
+  const workspaceId =
+    canonicalTool === "open_workspace"
+      ? String(result.structuredContent?.workspaceId ?? "")
+      : String(args.workspaceId ?? "");
+
   return publicExecutorResult({ result, publicWorkspaceId: workspaceId }, canonicalTool, publicTool, args);
 }
 
@@ -1022,8 +1151,16 @@ function publicExecutorResult(
   const executorStructured = result.structuredContent ?? {};
   const resultText = contentText(content);
   const structuredTools = new Set<CanonicalToolName>([
-    "open_workspace", "workspace_status", "close_workspace", "show_changes",
-    "terminal_start", "terminal_read", "terminal_write", "terminal_resize", "terminal_status", "terminal_close",
+    "open_workspace",
+    "workspace_status",
+    "close_workspace",
+    "show_changes",
+    "terminal_start",
+    "terminal_read",
+    "terminal_write",
+    "terminal_resize",
+    "terminal_status",
+    "terminal_close",
     "multi_read",
   ]);
   const structuredContent = structuredTools.has(canonicalTool)
@@ -1031,16 +1168,20 @@ function publicExecutorResult(
     : canonicalTool === "edit_file"
       ? { status: "applied", result: resultText }
       : { result: resultText };
-  const details = result.details && typeof result.details === "object"
-    ? result.details as Record<string, unknown>
-    : {};
-  const summary = canonicalTool === "show_changes"
-    ? ((executorStructured.summary as Record<string, unknown> | undefined) ?? {})
-    : {
-        ...textSummary(content),
-        ...(canonicalTool === "run_shell" && typeof args.command === "string" ? { command: compactSummary(args.command) } : {}),
-        ...((canonicalTool === "grep_files" || canonicalTool === "find_files") && typeof args.pattern === "string" ? { pattern: compactSummary(args.pattern) } : {}),
-      };
+  const details =
+    result.details && typeof result.details === "object" ? (result.details as Record<string, unknown>) : {};
+  const summary =
+    canonicalTool === "show_changes"
+      ? ((executorStructured.summary as Record<string, unknown> | undefined) ?? {})
+      : {
+          ...textSummary(content),
+          ...(canonicalTool === "run_shell" && typeof args.command === "string"
+            ? { command: compactSummary(args.command) }
+            : {}),
+          ...((canonicalTool === "grep_files" || canonicalTool === "find_files") && typeof args.pattern === "string"
+            ? { pattern: compactSummary(args.pattern) }
+            : {}),
+        };
   const card = {
     workspaceId: routed.publicWorkspaceId,
     machine: routed.machine,
@@ -1057,18 +1198,26 @@ function publicExecutorResult(
     summary,
     files: Array.isArray(executorStructured.files) ? executorStructured.files : undefined,
     agentsFiles: Array.isArray(executorStructured.agentsFiles) ? executorStructured.agentsFiles : undefined,
-    availableAgentsFiles: Array.isArray(executorStructured.availableAgentsFiles) ? executorStructured.availableAgentsFiles : undefined,
+    availableAgentsFiles: Array.isArray(executorStructured.availableAgentsFiles)
+      ? executorStructured.availableAgentsFiles
+      : undefined,
     skills: Array.isArray(executorStructured.skills) ? executorStructured.skills : undefined,
-    skillDiagnostics: Array.isArray(executorStructured.skillDiagnostics) ? executorStructured.skillDiagnostics : undefined,
+    skillDiagnostics: Array.isArray(executorStructured.skillDiagnostics)
+      ? executorStructured.skillDiagnostics
+      : undefined,
     instruction: typeof executorStructured.instruction === "string" ? executorStructured.instruction : undefined,
     payload: {
       content,
       diff: typeof details.diff === "string" ? details.diff : undefined,
-      patch: typeof details.patch === "string"
-        ? details.patch
-        : typeof executorStructured.patch === "string" ? executorStructured.patch : undefined,
+      patch:
+        typeof details.patch === "string"
+          ? details.patch
+          : typeof executorStructured.patch === "string"
+            ? executorStructured.patch
+            : undefined,
     },
   };
+
   return {
     content,
     structuredContent,
@@ -1088,13 +1237,12 @@ async function createMcpServer(
   const toolNames = toolNamesFor(config);
   // Hide autoloaded sky-cua skills when sky-cua is disabled for this session.
   const autoloadedSkills = filterSkyCuaSkillsForEffective(
-    await loadAutoloadSkillDocuments(config), effective, config.skyCua?.projectRoot,
+    await loadAutoloadSkillDocuments(config),
+    effective,
+    config.skyCua?.projectRoot,
   ) as AutoloadedSkillDocument[];
-  const workspaceAppManifestEntry =
-    config.widgets === "off" ? undefined : getWorkspaceAppManifestEntry();
-  const workspaceAppUri = workspaceAppManifestEntry
-    ? workspaceAppResourceUri(workspaceAppManifestEntry)
-    : undefined;
+  const workspaceAppManifestEntry = config.widgets === "off" ? undefined : getWorkspaceAppManifestEntry();
+  const workspaceAppUri = workspaceAppManifestEntry ? workspaceAppResourceUri(workspaceAppManifestEntry) : undefined;
   const server = new McpServer(
     {
       name: "devspace",
@@ -1124,6 +1272,7 @@ async function createMcpServer(
     // The current bundle, answered under the address the caller asked for.
     const readWorkspaceApp = async (uri: string) => {
       await assertWorkspaceAppAssets(workspaceAppManifestEntry);
+
       return {
         contents: [
           {
@@ -1161,6 +1310,7 @@ async function createMcpServer(
       async (uri) => {
         const requested = uri.toString();
         if (!isWorkspaceAppResourceUri(requested)) throw new ResourceNotFoundError(requested);
+
         return readWorkspaceApp(requested);
       },
     );
@@ -1172,7 +1322,7 @@ async function createMcpServer(
     {
       title: "Open workspace",
       description:
-        "Open a local project directory as a coding workspace. Call this once per project folder and reuse the returned workspaceId. The result reports logical/canonical paths, real filesystem and Git writability, runtime capabilities, warnings, instructions, and skills. Active checkout sessions are reused unless fresh=true. Use mode=\"worktree\" to require a Git worktree or mode=\"isolated\" to create a writable worktree/clone automatically. Missing checkout directories require create=true.",
+        'Open a local project directory as a coding workspace. Call this once per project folder and reuse the returned workspaceId. The result reports logical/canonical paths, real filesystem and Git writability, runtime capabilities, warnings, instructions, and skills. Active checkout sessions are reused unless fresh=true. Use mode="worktree" to require a Git worktree or mode="isolated" to create a writable worktree/clone automatically. Missing checkout directories require create=true.',
       inputSchema: z.object({
         path: z
           .string()
@@ -1188,15 +1338,19 @@ async function createMcpServer(
         baseRef: z
           .string()
           .optional()
-          .describe("Git ref to base a worktree on. Only used with mode=\"worktree\". Defaults to HEAD."),
+          .describe('Git ref to base a worktree on. Only used with mode="worktree". Defaults to HEAD.'),
         create: z
           .boolean()
           .optional()
-          .describe("Defaults to false. Set true only when the requested checkout directory should be created explicitly."),
+          .describe(
+            "Defaults to false. Set true only when the requested checkout directory should be created explicitly.",
+          ),
         fresh: z
           .boolean()
           .optional()
-          .describe("Checkout mode only. Set true to force a separate workspace session and review baseline instead of reusing an active checkout."),
+          .describe(
+            "Checkout mode only. Set true to force a separate workspace session and review baseline instead of reusing an active checkout.",
+          ),
         machine: z
           .string()
           .optional()
@@ -1229,35 +1383,95 @@ async function createMcpServer(
         machine: z.object({ id: z.string(), displayName: z.string() }).optional(),
       }),
       ...toolWidgetDescriptorMeta(config, "workspace_open", workspaceAppUri),
-      annotations: toolAnnotationsForProfile(config.annotationProfile, { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false }),
+      annotations: toolAnnotationsForProfile(config.annotationProfile, {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      }),
     },
     async ({ path, mode, baseRef, create, fresh, machine }, ex) => {
       const res = gatewayRouter
-        ? await routeGatewayTool(gatewayRouter, "open_workspace", "open_workspace", { path, mode, baseRef, create, fresh, machine }, ex)
-        : (() => { if (machine !== undefined) throw new Error("machine selection is available only in gateway mode"); return routeStandaloneTool(executor, "open_workspace", "open_workspace", { path, mode, baseRef, create, fresh }, ex); })();
+        ? await routeGatewayTool(
+            gatewayRouter,
+            "open_workspace",
+            "open_workspace",
+            { path, mode, baseRef, create, fresh, machine },
+            ex,
+          )
+        : (() => {
+            if (machine !== undefined) throw new Error("machine selection is available only in gateway mode");
+
+            return routeStandaloneTool(
+              executor,
+              "open_workspace",
+              "open_workspace",
+              { path, mode, baseRef, create, fresh },
+              ex,
+            );
+          })();
       const awaited = await res;
       if (isSkyCuaDisabled(effective)) {
-        const sc = (awaited as unknown as { structuredContent?: { skills?: unknown[]; skillDiagnostics?: unknown[] } }).structuredContent;
-        if (sc?.skills) sc.skills = filterSkyCuaSkillsForEffective(sc.skills, effective, config.skyCua?.projectRoot) as unknown as never;
-        if (sc?.skillDiagnostics) sc.skillDiagnostics = filterSkyCuaSkillsForEffective(sc.skillDiagnostics, effective, config.skyCua?.projectRoot) as unknown as never;
+        const sc = (awaited as unknown as { structuredContent?: { skills?: unknown[]; skillDiagnostics?: unknown[] } })
+          .structuredContent;
+        if (sc?.skills)
+          sc.skills = filterSkyCuaSkillsForEffective(
+            sc.skills,
+            effective,
+            config.skyCua?.projectRoot,
+          ) as unknown as never;
+        if (sc?.skillDiagnostics)
+          sc.skillDiagnostics = filterSkyCuaSkillsForEffective(
+            sc.skillDiagnostics,
+            effective,
+            config.skyCua?.projectRoot,
+          ) as unknown as never;
         const card = (awaited as unknown as { _meta?: { card?: { skills?: unknown[] } } })._meta?.card;
-        if (card?.skills) card.skills = filterSkyCuaSkillsForEffective(card.skills, effective, config.skyCua?.projectRoot) as unknown as never;
+        if (card?.skills)
+          card.skills = filterSkyCuaSkillsForEffective(
+            card.skills,
+            effective,
+            config.skyCua?.projectRoot,
+          ) as unknown as never;
       } else {
         // Ephemeral phone lifecycle guidance + full phone-use skill: injected as AGENTS so every workspace open is fully loaded without an extra read.
-        const sc = (awaited as unknown as {
-          structuredContent?: {
-            agentsFiles?: Array<{ path: string; content: string }>;
-            availableAgentsFiles?: Array<{ path: string }>;
-            instruction?: string;
-            skills?: unknown[];
-          };
-        }).structuredContent;
-        const card = (awaited as unknown as { _meta?: { card?: { agentsFiles?: Array<{ path: string; content: string }>; availableAgentsFiles?: Array<{ path: string }>; instruction?: string } } })._meta?.card;
+        const sc = (
+          awaited as unknown as {
+            structuredContent?: {
+              agentsFiles?: Array<{ path: string; content: string }>;
+              availableAgentsFiles?: Array<{ path: string }>;
+              instruction?: string;
+              skills?: unknown[];
+            };
+          }
+        ).structuredContent;
+        const card = (
+          awaited as unknown as {
+            _meta?: {
+              card?: {
+                agentsFiles?: Array<{ path: string; content: string }>;
+                availableAgentsFiles?: Array<{ path: string }>;
+                instruction?: string;
+              };
+            };
+          }
+        )._meta?.card;
         const phoneFile = phoneEphemeralAgentsFile();
         // Skip the ephemeral copy when phone-use was already autoloaded in the server instructions.
-        const phoneSkillFile = autoloadedSkills.some((doc) => doc.name === "phone-use") ? null : phoneUseSkillEphemeralFile(config);
-        const inject = (target: { agentsFiles?: Array<{ path: string; content: string }>; availableAgentsFiles?: Array<{ path: string }>; instruction?: string } | undefined) => {
+        const phoneSkillFile = autoloadedSkills.some((doc) => doc.name === "phone-use")
+          ? null
+          : phoneUseSkillEphemeralFile(config);
+        const inject = (
+          target:
+            | {
+                agentsFiles?: Array<{ path: string; content: string }>;
+                availableAgentsFiles?: Array<{ path: string }>;
+                instruction?: string;
+              }
+            | undefined,
+        ) => {
           if (!target) return;
+
           const filesToInject: Array<{ path: string; content: string }> = [phoneFile];
           if (phoneSkillFile) filesToInject.push(phoneSkillFile);
           for (const f of filesToInject) {
@@ -1265,17 +1479,20 @@ async function createMcpServer(
               if (!target.agentsFiles.some((existing) => existing.path === f.path)) target.agentsFiles.push(f);
             } else target.agentsFiles = [f];
             if (Array.isArray(target.availableAgentsFiles)) {
-              if (!target.availableAgentsFiles.some((existing) => existing.path === f.path)) target.availableAgentsFiles.push({ path: f.path });
+              if (!target.availableAgentsFiles.some((existing) => existing.path === f.path))
+                target.availableAgentsFiles.push({ path: f.path });
             } else target.availableAgentsFiles = [{ path: f.path }];
           }
           if (typeof target.instruction === "string") {
             target.instruction += "\n\n" + PHONE_EPHEMERAL_AGENTS_CONTENT;
-            if (phoneSkillFile) target.instruction += `\n\nPhone-use skill is also auto-injected in agentsFiles as ${phoneSkillFile.path}; use that content for the full AppShot/snapshot/execution contract without rereading it.`;
+            if (phoneSkillFile)
+              target.instruction += `\n\nPhone-use skill is also auto-injected in agentsFiles as ${phoneSkillFile.path}; use that content for the full AppShot/snapshot/execution contract without rereading it.`;
           }
         };
         inject(sc);
         inject(card as unknown as never);
       }
+
       return awaited;
     },
   );
@@ -1294,19 +1511,21 @@ async function createMcpServer(
           waitMs: z.number().int().min(0).max(30_000).optional(),
         }),
         outputSchema: z.object({
-          events: z.array(z.object({
-            seq: z.number().int().positive(),
-            workspaceId: z.string(),
-            operationId: z.string(),
-            tool: z.string(),
-            machine: z.object({ id: z.string(), displayName: z.string() }),
-            status: z.enum(["running", "success", "error"]),
-            label: z.string(),
-            detail: z.string().optional(),
-            startedAt: z.string(),
-            durationMs: z.number().int().nonnegative().optional(),
-            createdAt: z.string(),
-          })),
+          events: z.array(
+            z.object({
+              seq: z.number().int().positive(),
+              workspaceId: z.string(),
+              operationId: z.string(),
+              tool: z.string(),
+              machine: z.object({ id: z.string(), displayName: z.string() }),
+              status: z.enum(["running", "success", "error"]),
+              label: z.string(),
+              detail: z.string().optional(),
+              startedAt: z.string(),
+              durationMs: z.number().int().nonnegative().optional(),
+              createdAt: z.string(),
+            }),
+          ),
           latestSeq: z.number().int().nonnegative(),
           totalOperations: z.number().int().nonnegative(),
         }),
@@ -1321,6 +1540,7 @@ async function createMcpServer(
           waitMs ?? 20_000,
           extra.mcpReq.signal,
         );
+
         return {
           content: [{ type: "text", text: `${page.events.length} workspace activity events` }],
           structuredContent: page,
@@ -1334,7 +1554,8 @@ async function createMcpServer(
     "workspace_status",
     {
       title: "Workspace status",
-      description: "Refresh and report the real filesystem, Git, shell, terminal, user-systemd, and privilege capabilities of an open workspace.",
+      description:
+        "Refresh and report the real filesystem, Git, shell, terminal, user-systemd, and privilege capabilities of an open workspace.",
       inputSchema: z.object({
         workspaceId: z.string().describe("Workspace identifier returned by open_workspace."),
       }),
@@ -1352,7 +1573,9 @@ async function createMcpServer(
       annotations: READ_ONLY_TOOL_ANNOTATIONS,
     },
     async ({ workspaceId }, extra) => {
-      if (gatewayRouter) return routeGatewayTool(gatewayRouter, "workspace_status", "workspace_status", { workspaceId }, extra);
+      if (gatewayRouter)
+        return routeGatewayTool(gatewayRouter, "workspace_status", "workspace_status", { workspaceId }, extra);
+
       return routeStandaloneTool(executor, "workspace_status", "workspace_status", { workspaceId }, extra);
     },
   );
@@ -1362,7 +1585,8 @@ async function createMcpServer(
     "close_workspace",
     {
       title: "Close workspace",
-      description: "Close an open workspace, stop non-retained terminals, remove its review state, and remove a clean managed checkout. Dirty managed work is retained and reported.",
+      description:
+        "Close an open workspace, stop non-retained terminals, remove its review state, and remove a clean managed checkout. Dirty managed work is retained and reported.",
       inputSchema: z.object({ workspaceId: z.string().describe("Workspace identifier returned by open_workspace.") }),
       outputSchema: z.object({
         workspace: z.object({
@@ -1377,11 +1601,17 @@ async function createMcpServer(
         terminals: z.object({ closed: z.array(z.string()), retained: z.array(z.string()) }),
       }),
       ...toolWidgetDescriptorMeta(config, "workspace", workspaceAppUri),
-      annotations: toolAnnotationsForProfile(config.annotationProfile, { readOnlyHint: false, idempotentHint: false, destructiveHint: true, openWorldHint: false }),
+      annotations: toolAnnotationsForProfile(config.annotationProfile, {
+        readOnlyHint: false,
+        idempotentHint: false,
+        destructiveHint: true,
+        openWorldHint: false,
+      }),
     },
-    async ({ workspaceId }, extra) => gatewayRouter
-      ? routeGatewayTool(gatewayRouter, "close_workspace", "close_workspace", { workspaceId }, extra)
-      : routeStandaloneTool(executor, "close_workspace", "close_workspace", { workspaceId }, extra),
+    async ({ workspaceId }, extra) =>
+      gatewayRouter
+        ? routeGatewayTool(gatewayRouter, "close_workspace", "close_workspace", { workspaceId }, extra)
+        : routeStandaloneTool(executor, "close_workspace", "close_workspace", { workspaceId }, extra),
   );
 
   registerAppTool(
@@ -1389,20 +1619,17 @@ async function createMcpServer(
     toolNames.read,
     {
       title: "Read file",
-      description:
-        [
-          "Read a file inside an open workspace. Use this for file inspection instead of shell commands like cat or sed. Call open_workspace first and pass workspaceId.",
-          "Use this tool to inspect relevant AGENTS.md or CLAUDE.md files listed by open_workspace before working in nested directories.",
-          config.skillsEnabled
-            ? "If available skills were returned and a task matches one, read that skill's path before proceeding, unless its full SKILL.md was autoloaded in the DevSpace server instructions. Skill paths may be outside the workspace; only advertised SKILL.md files and files under already-loaded skill directories are readable."
-            : "",
-        ]
-          .filter(Boolean)
-          .join(" "),
+      description: [
+        "Read a file inside an open workspace. Use this for file inspection instead of shell commands like cat or sed. Call open_workspace first and pass workspaceId.",
+        "Use this tool to inspect relevant AGENTS.md or CLAUDE.md files listed by open_workspace before working in nested directories.",
+        config.skillsEnabled
+          ? "If available skills were returned and a task matches one, read that skill's path before proceeding, unless its full SKILL.md was autoloaded in the DevSpace server instructions. Skill paths may be outside the workspace; only advertised SKILL.md files and files under already-loaded skill directories are readable."
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" "),
       inputSchema: z.object({
-        workspaceId: z
-          .string()
-          .describe("Workspace identifier returned by open_workspace."),
+        workspaceId: z.string().describe("Workspace identifier returned by open_workspace."),
         path: z
           .string()
           .describe(
@@ -1410,18 +1637,8 @@ async function createMcpServer(
               ? "File path to read, relative to the workspace root. May also be an advertised skill path from open_workspace skills."
               : "File path to read, relative to the workspace root.",
           ),
-        offset: z
-          .number()
-          .int()
-          .positive()
-          .optional()
-          .describe("1-indexed line number to start reading from."),
-        limit: z
-          .number()
-          .int()
-          .positive()
-          .optional()
-          .describe("Maximum number of lines to read."),
+        offset: z.number().int().positive().optional().describe("1-indexed line number to start reading from."),
+        limit: z.number().int().positive().optional().describe("Maximum number of lines to read."),
       }),
       outputSchema: resultOutputSchema(),
       ...toolWidgetDescriptorMeta(config, "read", workspaceAppUri),
@@ -1431,11 +1648,13 @@ async function createMcpServer(
       const p = (input as { path?: string }).path;
       if (p === PHONE_EPHEMERAL_AGENTS_PATH && !isSkyCuaDisabled(effective)) {
         const text = PHONE_EPHEMERAL_AGENTS_CONTENT;
+
         return {
           content: [{ type: "text", text }],
           structuredContent: { result: text },
         };
       }
+
       if (p === PHONE_USE_SKILL_EPHEMERAL_PATH && !isSkyCuaDisabled(effective)) {
         const file = phoneUseSkillEphemeralFile(config);
         const text = file?.content ?? "";
@@ -1446,8 +1665,11 @@ async function createMcpServer(
           };
         }
       }
-      if (gatewayRouter) return routeGatewayTool(gatewayRouter, "read_file", toolNames.read, { workspaceId, ...input }, extra);
-      return routeStandaloneTool(executor, "read_file", toolNames.read, { workspaceId, ...input }, extra);},
+      if (gatewayRouter)
+        return routeGatewayTool(gatewayRouter, "read_file", toolNames.read, { workspaceId, ...input }, extra);
+
+      return routeStandaloneTool(executor, "read_file", toolNames.read, { workspaceId, ...input }, extra);
+    },
   );
 
   registerAppTool(
@@ -1470,8 +1692,20 @@ async function createMcpServer(
           .min(1)
           .max(20)
           .describe("Files to read (1-20). Each supports offset/limit."),
-        maxBytesPerFile: z.number().int().positive().max(2_000_000).optional().describe("Max bytes per file before truncation (default 256000)."),
-        maxTotalBytes: z.number().int().positive().max(10_000_000).optional().describe("Max total bytes across all files (default 1000000)."),
+        maxBytesPerFile: z
+          .number()
+          .int()
+          .positive()
+          .max(2_000_000)
+          .optional()
+          .describe("Max bytes per file before truncation (default 256000)."),
+        maxTotalBytes: z
+          .number()
+          .int()
+          .positive()
+          .max(10_000_000)
+          .optional()
+          .describe("Max total bytes across all files (default 1000000)."),
       }),
       outputSchema: resultOutputSchema({
         results: z.array(
@@ -1491,7 +1725,9 @@ async function createMcpServer(
       annotations: READ_ONLY_TOOL_ANNOTATIONS,
     },
     async ({ workspaceId, ...input }, extra) => {
-      if (gatewayRouter) return routeGatewayTool(gatewayRouter, "multi_read", "multi_read", { workspaceId, ...input }, extra);
+      if (gatewayRouter)
+        return routeGatewayTool(gatewayRouter, "multi_read", "multi_read", { workspaceId, ...input }, extra);
+
       return routeStandaloneTool(executor, "multi_read", "multi_read", { workspaceId, ...input }, extra);
     },
   );
@@ -1501,24 +1737,24 @@ async function createMcpServer(
     toolNames.write,
     {
       title: "Write file",
-      description:
-        `Create or completely overwrite a file inside an open workspace. Prefer ${toolNames.edit} for targeted changes to existing files. Call open_workspace first and pass workspaceId.`,
+      description: `Create or completely overwrite a file inside an open workspace. Prefer ${toolNames.edit} for targeted changes to existing files. Call open_workspace first and pass workspaceId.`,
       inputSchema: z.object({
-        workspaceId: z
-          .string()
-          .describe("Workspace identifier returned by open_workspace."),
-        path: z
-          .string()
-          .describe("File path to write, relative to the workspace root."),
+        workspaceId: z.string().describe("Workspace identifier returned by open_workspace."),
+        path: z.string().describe("File path to write, relative to the workspace root."),
         content: z.string().describe("Complete new file content."),
       }),
       outputSchema: resultOutputSchema(),
       ...toolWidgetDescriptorMeta(config, "write", workspaceAppUri),
-      annotations: toolAnnotationsForProfile(config.annotationProfile, WRITE_TOOL_ANNOTATIONS, { idempotentHint: true }),
+      annotations: toolAnnotationsForProfile(config.annotationProfile, WRITE_TOOL_ANNOTATIONS, {
+        idempotentHint: true,
+      }),
     },
     async ({ workspaceId, ...input }, extra) => {
-      if (gatewayRouter) return routeGatewayTool(gatewayRouter, "write_file", toolNames.write, { workspaceId, ...input }, extra);
-      return routeStandaloneTool(executor, "write_file", toolNames.write, { workspaceId, ...input }, extra);},
+      if (gatewayRouter)
+        return routeGatewayTool(gatewayRouter, "write_file", toolNames.write, { workspaceId, ...input }, extra);
+
+      return routeStandaloneTool(executor, "write_file", toolNames.write, { workspaceId, ...input }, extra);
+    },
   );
 
   registerAppTool(
@@ -1526,23 +1762,14 @@ async function createMcpServer(
     toolNames.edit,
     {
       title: "Edit file",
-      description:
-        `Edit one file inside an open workspace by replacing exact text blocks. Prefer this over ${toolNames.write} for targeted changes. Each oldText must match a unique, non-overlapping region of the original file; merge nearby changes into one edit and keep oldText as small as possible while still unique. Call open_workspace first and pass workspaceId.`,
+      description: `Edit one file inside an open workspace by replacing exact text blocks. Prefer this over ${toolNames.write} for targeted changes. Each oldText must match a unique, non-overlapping region of the original file; merge nearby changes into one edit and keep oldText as small as possible while still unique. Call open_workspace first and pass workspaceId.`,
       inputSchema: z.object({
-        workspaceId: z
-          .string()
-          .describe("Workspace identifier returned by open_workspace."),
-        path: z
-          .string()
-          .describe("File path to edit, relative to the workspace root."),
+        workspaceId: z.string().describe("Workspace identifier returned by open_workspace."),
+        path: z.string().describe("File path to edit, relative to the workspace root."),
         edits: z
           .array(
             z.object({
-              oldText: z
-                .string()
-                .describe(
-                  "Exact text to replace. Must match uniquely in the original file.",
-                ),
+              oldText: z.string().describe("Exact text to replace. Must match uniquely in the original file."),
               newText: z.string().describe("Replacement text."),
             }),
           )
@@ -1555,8 +1782,11 @@ async function createMcpServer(
       annotations: toolAnnotationsForProfile(config.annotationProfile, EDIT_TOOL_ANNOTATIONS, { idempotentHint: true }),
     },
     async ({ workspaceId, ...input }, extra) => {
-      if (gatewayRouter) return routeGatewayTool(gatewayRouter, "edit_file", toolNames.edit, { workspaceId, ...input }, extra);
-      return routeStandaloneTool(executor, "edit_file", toolNames.edit, { workspaceId, ...input }, extra);},
+      if (gatewayRouter)
+        return routeGatewayTool(gatewayRouter, "edit_file", toolNames.edit, { workspaceId, ...input }, extra);
+
+      return routeStandaloneTool(executor, "edit_file", toolNames.edit, { workspaceId, ...input }, extra);
+    },
   );
 
   if (config.widgets === "changes" || gatewayRouter) {
@@ -1568,25 +1798,42 @@ async function createMcpServer(
         description:
           "Show aggregate file changes in an open workspace since the last shown checkpoint or since the workspace was opened. After you create, edit, or overwrite files, call this once when the related file changes are complete so the user can inspect the combined diff.",
         inputSchema: z.object({
-          workspaceId: z
-            .string()
-            .describe("Workspace identifier returned by open_workspace."),
+          workspaceId: z.string().describe("Workspace identifier returned by open_workspace."),
           since: z
             .enum(["last_shown", "workspace_open"])
             .optional()
-            .describe("Defaults to last_shown. Use workspace_open to compare against the initial open_workspace checkpoint."),
+            .describe(
+              "Defaults to last_shown. Use workspace_open to compare against the initial open_workspace checkpoint.",
+            ),
           markReviewed: z
             .boolean()
             .optional()
-            .describe("Defaults to true. When true, advances the last shown checkpoint to the current workspace state."),
+            .describe(
+              "Defaults to true. When true, advances the last shown checkpoint to the current workspace state.",
+            ),
         }),
         outputSchema: resultOutputSchema(),
         ...toolWidgetDescriptorMeta(config, "show_changes", workspaceAppUri),
         annotations: READ_ONLY_TOOL_ANNOTATIONS,
       },
       async ({ workspaceId, since, markReviewed }, extra) => {
-        if (gatewayRouter) return routeGatewayTool(gatewayRouter, "show_changes", "show_changes", { workspaceId, since, markReviewed }, extra);
-        return routeStandaloneTool(executor, "show_changes", "show_changes", { workspaceId, since, markReviewed }, extra);},
+        if (gatewayRouter)
+          return routeGatewayTool(
+            gatewayRouter,
+            "show_changes",
+            "show_changes",
+            { workspaceId, since, markReviewed },
+            extra,
+          );
+
+        return routeStandaloneTool(
+          executor,
+          "show_changes",
+          "show_changes",
+          { workspaceId, since, markReviewed },
+          extra,
+        );
+      },
     );
   }
 
@@ -1599,16 +1846,9 @@ async function createMcpServer(
         description:
           "Search file contents inside an open workspace. Use this before broad reads when looking for symbols, text, or usage sites. Respects project ignore rules. Call open_workspace first and pass workspaceId.",
         inputSchema: z.object({
-          workspaceId: z
-            .string()
-            .describe("Workspace identifier returned by open_workspace."),
+          workspaceId: z.string().describe("Workspace identifier returned by open_workspace."),
           pattern: z.string().describe("Search pattern."),
-          path: z
-            .string()
-            .optional()
-            .describe(
-              "Optional path or glob scope relative to the workspace root.",
-            ),
+          path: z.string().optional().describe("Optional path or glob scope relative to the workspace root."),
           include: z.string().optional().describe("Optional include glob."),
         }),
         outputSchema: resultOutputSchema(),
@@ -1616,8 +1856,11 @@ async function createMcpServer(
         annotations: READ_ONLY_TOOL_ANNOTATIONS,
       },
       async ({ workspaceId, ...input }, extra) => {
-        if (gatewayRouter) return routeGatewayTool(gatewayRouter, "grep_files", toolNames.grep, { workspaceId, ...input }, extra);
-        return routeStandaloneTool(executor, "grep_files", toolNames.grep, { workspaceId, ...input }, extra);},
+        if (gatewayRouter)
+          return routeGatewayTool(gatewayRouter, "grep_files", toolNames.grep, { workspaceId, ...input }, extra);
+
+        return routeStandaloneTool(executor, "grep_files", toolNames.grep, { workspaceId, ...input }, extra);
+      },
     );
 
     registerAppTool(
@@ -1628,22 +1871,20 @@ async function createMcpServer(
         description:
           "Find files by glob pattern inside an open workspace. Use this to discover filenames or narrow file sets before reading. Respects project ignore rules. Call open_workspace first and pass workspaceId.",
         inputSchema: z.object({
-          workspaceId: z
-            .string()
-            .describe("Workspace identifier returned by open_workspace."),
+          workspaceId: z.string().describe("Workspace identifier returned by open_workspace."),
           pattern: z.string().describe("File glob pattern."),
-          path: z
-            .string()
-            .optional()
-            .describe("Optional path scope relative to the workspace root."),
+          path: z.string().optional().describe("Optional path scope relative to the workspace root."),
         }),
         outputSchema: resultOutputSchema(),
         ...toolWidgetDescriptorMeta(config, "search", workspaceAppUri),
         annotations: READ_ONLY_TOOL_ANNOTATIONS,
       },
       async ({ workspaceId, ...input }, extra) => {
-        if (gatewayRouter) return routeGatewayTool(gatewayRouter, "find_files", toolNames.glob, { workspaceId, ...input }, extra);
-        return routeStandaloneTool(executor, "find_files", toolNames.glob, { workspaceId, ...input }, extra);},
+        if (gatewayRouter)
+          return routeGatewayTool(gatewayRouter, "find_files", toolNames.glob, { workspaceId, ...input }, extra);
+
+        return routeStandaloneTool(executor, "find_files", toolNames.glob, { workspaceId, ...input }, extra);
+      },
     );
 
     registerAppTool(
@@ -1654,22 +1895,19 @@ async function createMcpServer(
         description:
           "List a directory inside an open workspace. Use this for directory inspection before reading files. Call open_workspace first and pass workspaceId.",
         inputSchema: z.object({
-          workspaceId: z
-            .string()
-            .describe("Workspace identifier returned by open_workspace."),
-          path: z
-            .string()
-            .describe(
-              "Directory path to list, relative to the workspace root.",
-            ),
+          workspaceId: z.string().describe("Workspace identifier returned by open_workspace."),
+          path: z.string().describe("Directory path to list, relative to the workspace root."),
         }),
         outputSchema: resultOutputSchema(),
         ...toolWidgetDescriptorMeta(config, "directory", workspaceAppUri),
         annotations: READ_ONLY_TOOL_ANNOTATIONS,
       },
       async ({ workspaceId, ...input }, extra) => {
-        if (gatewayRouter) return routeGatewayTool(gatewayRouter, "list_directory", toolNames.ls, { workspaceId, ...input }, extra);
-        return routeStandaloneTool(executor, "list_directory", toolNames.ls, { workspaceId, ...input }, extra);},
+        if (gatewayRouter)
+          return routeGatewayTool(gatewayRouter, "list_directory", toolNames.ls, { workspaceId, ...input }, extra);
+
+        return routeStandaloneTool(executor, "list_directory", toolNames.ls, { workspaceId, ...input }, extra);
+      },
     );
   }
 
@@ -1682,32 +1920,38 @@ async function createMcpServer(
         ? `Execute a bounded non-interactive Bash command directly on the DevSpace host. Use it for inspection, targeted changes, dependency commands, quick builds/tests, git, and system commands. Prefer terminal_start for installers, substantial builds, upgrades, long test suites, or anything that should survive an MCP/network interruption. The command runs unfiltered as the DevSpace service account without a terminal or input stream. In minimal tool mode, use command-line tools such as rg, find, and ls for inspection. Returns combined stdout and stderr; a nonzero exit or timeout is an error.`
         : `Execute a bounded non-interactive Bash command directly on the DevSpace host. Use it for inspection, targeted changes, dependency commands, quick builds/tests, git, and system commands. Prefer terminal_start for installers, substantial builds, upgrades, long test suites, or anything that should survive an MCP/network interruption. The command runs unfiltered as the DevSpace service account without a terminal or input stream. Returns combined stdout and stderr; a nonzero exit or timeout is an error.`,
       inputSchema: z.object({
-        workspaceId: z
-          .string()
-          .describe("Workspace identifier returned by open_workspace."),
-        command: z
-          .string()
-          .describe("Bash command to execute directly on the DevSpace host."),
+        workspaceId: z.string().describe("Workspace identifier returned by open_workspace."),
+        command: z.string().describe("Bash command to execute directly on the DevSpace host."),
         workingDirectory: z
           .string()
           .optional()
           .describe(
             "Starting directory relative to the workspace root. Defaults to the workspace root; it does not confine the command to that directory.",
           ),
-        timeout: z
-          .number()
-          .positive()
-          .max(300)
-          .optional()
-          .describe("Timeout in seconds. Defaults to 30, max 300."),
+        timeout: z.number().positive().max(300).optional().describe("Timeout in seconds. Defaults to 30, max 300."),
       }),
       outputSchema: resultOutputSchema(),
       ...toolWidgetDescriptorMeta(config, "shell", workspaceAppUri),
       annotations: toolAnnotationsForProfile(config.annotationProfile, SHELL_TOOL_ANNOTATIONS),
     },
     async ({ workspaceId, workingDirectory, ...input }, extra) => {
-      if (gatewayRouter) return routeGatewayTool(gatewayRouter, "run_shell", toolNames.shell, { workspaceId, workingDirectory, ...input }, extra);
-      return routeStandaloneTool(executor, "run_shell", toolNames.shell, { workspaceId, workingDirectory, ...input }, extra);},
+      if (gatewayRouter)
+        return routeGatewayTool(
+          gatewayRouter,
+          "run_shell",
+          toolNames.shell,
+          { workspaceId, workingDirectory, ...input },
+          extra,
+        );
+
+      return routeStandaloneTool(
+        executor,
+        "run_shell",
+        toolNames.shell,
+        { workspaceId, workingDirectory, ...input },
+        extra,
+      );
+    },
   );
 
   registerAppTool(
@@ -1715,19 +1959,25 @@ async function createMcpServer(
     "terminal_start",
     {
       title: "Start terminal",
-      description: "Start a persistent terminal session in an open workspace. Prefer this for installers, substantial builds, upgrades, long test suites, interactive programs, and processes that must keep running across MCP or network interruptions. The process is detached from this MCP request and may survive DevSpace restart when user-systemd is available.",
+      description:
+        "Start a persistent terminal session in an open workspace. Prefer this for installers, substantial builds, upgrades, long test suites, interactive programs, and processes that must keep running across MCP or network interruptions. The process is detached from this MCP request and may survive DevSpace restart when user-systemd is available.",
       inputSchema: z.object({
-        workspaceId: z.string(), command: z.string().min(1), workingDirectory: z.string().optional(),
-        cols: z.number().int().min(40).max(400).optional(), rows: z.number().int().min(10).max(200).optional(),
-        shellMode: z.enum(["service", "login"]).optional(), retainOnWorkspaceClose: z.boolean().optional(),
+        workspaceId: z.string(),
+        command: z.string().min(1),
+        workingDirectory: z.string().optional(),
+        cols: z.number().int().min(40).max(400).optional(),
+        rows: z.number().int().min(10).max(200).optional(),
+        shellMode: z.enum(["service", "login"]).optional(),
+        retainOnWorkspaceClose: z.boolean().optional(),
       }),
       outputSchema: z.object({ terminal: terminalOutputSchema }),
       ...toolWidgetDescriptorMeta(config, "shell", workspaceAppUri),
       annotations: toolAnnotationsForProfile(config.annotationProfile, SHELL_TOOL_ANNOTATIONS),
     },
-    async (input, extra) => gatewayRouter
-      ? routeGatewayTool(gatewayRouter, "terminal_start", "terminal_start", input, extra)
-      : routeStandaloneTool(executor, "terminal_start", "terminal_start", input, extra),
+    async (input, extra) =>
+      gatewayRouter
+        ? routeGatewayTool(gatewayRouter, "terminal_start", "terminal_start", input, extra)
+        : routeStandaloneTool(executor, "terminal_start", "terminal_start", input, extra),
   );
 
   registerAppTool(
@@ -1736,14 +1986,20 @@ async function createMcpServer(
     {
       title: "Read terminal",
       description: "Capture the current screen or bounded history from a persistent terminal session.",
-      inputSchema: z.object({ workspaceId: z.string(), terminalId: z.string(), mode: z.enum(["screen", "history"]).optional(), lines: z.number().int().min(1).max(2000).optional() }),
+      inputSchema: z.object({
+        workspaceId: z.string(),
+        terminalId: z.string(),
+        mode: z.enum(["screen", "history"]).optional(),
+        lines: z.number().int().min(1).max(2000).optional(),
+      }),
       outputSchema: z.object({ terminal: terminalOutputSchema, output: z.string(), truncated: z.boolean() }),
       ...toolWidgetDescriptorMeta(config, "shell", workspaceAppUri),
       annotations: READ_ONLY_TOOL_ANNOTATIONS,
     },
-    async (input, extra) => gatewayRouter
-      ? routeGatewayTool(gatewayRouter, "terminal_read", "terminal_read", input, extra)
-      : routeStandaloneTool(executor, "terminal_read", "terminal_read", input, extra),
+    async (input, extra) =>
+      gatewayRouter
+        ? routeGatewayTool(gatewayRouter, "terminal_read", "terminal_read", input, extra)
+        : routeStandaloneTool(executor, "terminal_read", "terminal_read", input, extra),
   );
 
   registerAppTool(
@@ -1752,14 +2008,21 @@ async function createMcpServer(
     {
       title: "Write terminal",
       description: "Send literal text, control keys, or Enter to a persistent terminal session.",
-      inputSchema: z.object({ workspaceId: z.string(), terminalId: z.string(), text: z.string().optional(), keys: z.array(z.string()).max(32).optional(), submit: z.boolean().optional() }),
+      inputSchema: z.object({
+        workspaceId: z.string(),
+        terminalId: z.string(),
+        text: z.string().optional(),
+        keys: z.array(z.string()).max(32).optional(),
+        submit: z.boolean().optional(),
+      }),
       outputSchema: z.object({ terminal: terminalOutputSchema }),
       ...toolWidgetDescriptorMeta(config, "shell", workspaceAppUri),
       annotations: toolAnnotationsForProfile(config.annotationProfile, SHELL_TOOL_ANNOTATIONS),
     },
-    async (input, extra) => gatewayRouter
-      ? routeGatewayTool(gatewayRouter, "terminal_write", "terminal_write", input, extra)
-      : routeStandaloneTool(executor, "terminal_write", "terminal_write", input, extra),
+    async (input, extra) =>
+      gatewayRouter
+        ? routeGatewayTool(gatewayRouter, "terminal_write", "terminal_write", input, extra)
+        : routeStandaloneTool(executor, "terminal_write", "terminal_write", input, extra),
   );
 
   registerAppTool(
@@ -1768,14 +2031,25 @@ async function createMcpServer(
     {
       title: "Resize terminal",
       description: "Resize a persistent terminal session.",
-      inputSchema: z.object({ workspaceId: z.string(), terminalId: z.string(), cols: z.number().int().min(40).max(400), rows: z.number().int().min(10).max(200) }),
+      inputSchema: z.object({
+        workspaceId: z.string(),
+        terminalId: z.string(),
+        cols: z.number().int().min(40).max(400),
+        rows: z.number().int().min(10).max(200),
+      }),
       outputSchema: z.object({ terminal: terminalOutputSchema }),
       ...toolWidgetDescriptorMeta(config, "shell", workspaceAppUri),
-      annotations: toolAnnotationsForProfile(config.annotationProfile, { readOnlyHint: false, idempotentHint: true, destructiveHint: false, openWorldHint: false }),
+      annotations: toolAnnotationsForProfile(config.annotationProfile, {
+        readOnlyHint: false,
+        idempotentHint: true,
+        destructiveHint: false,
+        openWorldHint: false,
+      }),
     },
-    async (input, extra) => gatewayRouter
-      ? routeGatewayTool(gatewayRouter, "terminal_resize", "terminal_resize", input, extra)
-      : routeStandaloneTool(executor, "terminal_resize", "terminal_resize", input, extra),
+    async (input, extra) =>
+      gatewayRouter
+        ? routeGatewayTool(gatewayRouter, "terminal_resize", "terminal_resize", input, extra)
+        : routeStandaloneTool(executor, "terminal_resize", "terminal_resize", input, extra),
   );
 
   registerAppTool(
@@ -1789,9 +2063,10 @@ async function createMcpServer(
       ...toolWidgetDescriptorMeta(config, "shell", workspaceAppUri),
       annotations: READ_ONLY_TOOL_ANNOTATIONS,
     },
-    async (input, extra) => gatewayRouter
-      ? routeGatewayTool(gatewayRouter, "terminal_status", "terminal_status", input, extra)
-      : routeStandaloneTool(executor, "terminal_status", "terminal_status", input, extra),
+    async (input, extra) =>
+      gatewayRouter
+        ? routeGatewayTool(gatewayRouter, "terminal_status", "terminal_status", input, extra)
+        : routeStandaloneTool(executor, "terminal_status", "terminal_status", input, extra),
   );
 
   registerAppTool(
@@ -1803,11 +2078,17 @@ async function createMcpServer(
       inputSchema: z.object({ workspaceId: z.string(), terminalId: z.string(), force: z.boolean().optional() }),
       outputSchema: z.object({ terminal: terminalOutputSchema }),
       ...toolWidgetDescriptorMeta(config, "shell", workspaceAppUri),
-      annotations: toolAnnotationsForProfile(config.annotationProfile, { readOnlyHint: false, idempotentHint: false, destructiveHint: true, openWorldHint: false }),
+      annotations: toolAnnotationsForProfile(config.annotationProfile, {
+        readOnlyHint: false,
+        idempotentHint: false,
+        destructiveHint: true,
+        openWorldHint: false,
+      }),
     },
-    async (input, extra) => gatewayRouter
-      ? routeGatewayTool(gatewayRouter, "terminal_close", "terminal_close", input, extra)
-      : routeStandaloneTool(executor, "terminal_close", "terminal_close", input, extra),
+    async (input, extra) =>
+      gatewayRouter
+        ? routeGatewayTool(gatewayRouter, "terminal_close", "terminal_close", input, extra)
+        : routeStandaloneTool(executor, "terminal_close", "terminal_close", input, extra),
   );
 
   // sky-cua bridge — live tools/list from ~/projects/sky-cua/bin/sky-cua-client mcp
@@ -1820,30 +2101,71 @@ async function createMcpServer(
     const maxPerHost = config.nodeRepl?.maxPerHost ?? 12;
     let lazyBridge: import("./node-repl-bridge.js").NodeReplBridge | null = null;
     let lazyBridgePromise: Promise<import("./node-repl-bridge.js").NodeReplBridge> | null = null;
-    const getOrCreateBridge = async (_signal?: AbortSignal): Promise<import("./node-repl-bridge.js").NodeReplBridge> => {
+    const getOrCreateBridge = async (
+      _signal?: AbortSignal,
+    ): Promise<import("./node-repl-bridge.js").NodeReplBridge> => {
       if (lazyBridge) return lazyBridge;
       if (lazyBridgePromise) return lazyBridgePromise;
-      if (sessionNodeReplBridges.size + pendingNodeReplCreates >= maxPerHost) throw new Error(`node_repl per-host cap ${maxPerHost} reached`);
+      if (sessionNodeReplBridges.size + pendingNodeReplCreates >= maxPerHost)
+        throw new Error(`node_repl per-host cap ${maxPerHost} reached`);
+
       pendingNodeReplCreates++;
       lazyBridgePromise = (async () => {
         const mod = await import("./node-repl-bridge.js");
         const b = await mod.createNodeReplBridge(config, config.secretNames);
         if (!b.healthy) throw new Error(b.error ?? "node_repl unavailable");
-        if (sessionNodeReplBridges.size >= maxPerHost) { try { await b.close(); } catch {} throw new Error(`node_repl per-host cap ${maxPerHost} reached`); }
+        if (sessionNodeReplBridges.size >= maxPerHost) {
+          try {
+            await b.close();
+          } catch {}
+          throw new Error(`node_repl per-host cap ${maxPerHost} reached`);
+        }
+
         lazyBridge = b;
         serverNodeReplBridge.set(server, b);
         const maybeTransport: unknown = serverTransportMap.get(server);
         const sid: string | undefined = (maybeTransport as { sessionId?: string } | undefined)?.sessionId;
         if (sid) sessionNodeReplBridges.set(sid, b);
+
         return b;
       })();
-      try { return await lazyBridgePromise; } finally { pendingNodeReplCreates = Math.max(0, pendingNodeReplCreates - 1); lazyBridgePromise = null; }
+      try {
+        return await lazyBridgePromise;
+      } finally {
+        pendingNodeReplCreates = Math.max(0, pendingNodeReplCreates - 1);
+        lazyBridgePromise = null;
+      }
     };
     // Hardcoded defs for lazy node_repl spawn (RV-002 resilience: passthrough so extra binary params don't break)
-    const nodeReplDefs: Array<{ name: string; title: string; description: string; inputSchema: Record<string, z.ZodTypeAny> }> = [
-      { name: "js", title: "Node REPL js", description: "Execute JavaScript in persistent Node REPL. Use nodeRepl.write for output. Top-level var persists until js_reset.", inputSchema: { code: z.string().describe("JavaScript source"), timeout_ms: z.number().int().optional().describe("Timeout in ms"), title: z.string().optional().describe("Title") } },
-      { name: "js_reset", title: "Node REPL reset", description: "Reset the persistent JS kernel and clear bindings.", inputSchema: {} },
-      { name: "js_add_node_module_dir", title: "Add node_modules dir", description: "Add an absolute node_modules directory to search path.", inputSchema: { path: z.string().describe("Absolute path to node_modules") } },
+    const nodeReplDefs: Array<{
+      name: string;
+      title: string;
+      description: string;
+      inputSchema: Record<string, z.ZodTypeAny>;
+    }> = [
+      {
+        name: "js",
+        title: "Node REPL js",
+        description:
+          "Execute JavaScript in persistent Node REPL. Use nodeRepl.write for output. Top-level var persists until js_reset.",
+        inputSchema: {
+          code: z.string().describe("JavaScript source"),
+          timeout_ms: z.number().int().optional().describe("Timeout in ms"),
+          title: z.string().optional().describe("Title"),
+        },
+      },
+      {
+        name: "js_reset",
+        title: "Node REPL reset",
+        description: "Reset the persistent JS kernel and clear bindings.",
+        inputSchema: {},
+      },
+      {
+        name: "js_add_node_module_dir",
+        title: "Add node_modules dir",
+        description: "Add an absolute node_modules directory to search path.",
+        inputSchema: { path: z.string().describe("Absolute path to node_modules") },
+      },
     ];
     for (const def of nodeReplDefs) {
       // RV-002: register with loose passthrough object to allow any extra fields from binary
@@ -1856,11 +2178,16 @@ async function createMcpServer(
           title: def.title,
           description: def.description,
           inputSchema: looseSchema,
-          annotations: toolAnnotationsForProfile(config.annotationProfile, { readOnlyHint: false, destructiveHint: false, openWorldHint: false }),
+          annotations: toolAnnotationsForProfile(config.annotationProfile, {
+            readOnlyHint: false,
+            destructiveHint: false,
+            openWorldHint: false,
+          }),
           _meta: {},
         },
         async (input, ctx) => {
           const b = await getOrCreateBridge(ctx.mcpReq.signal);
+
           return bridgedToolResult(await b.callTool(def.name, input, ctx.mcpReq.signal));
         },
       );
@@ -1868,7 +2195,10 @@ async function createMcpServer(
     const origClose = server.close.bind(server);
     server.close = async () => {
       const b = lazyBridge ?? serverNodeReplBridge.get(server);
-      if (b) try { await b.close(); } catch {}
+      if (b)
+        try {
+          await b.close();
+        } catch {}
       await origClose();
     };
   }
@@ -1880,13 +2210,20 @@ async function createMcpServer(
         // blocks any of them (phone/desktop/browser). Underlying sky-cua service still enforces its own safety;
         // the MCP `destructiveHint`/`openWorldHint` gate is just the extra LLM prompt gate that was blocking Sarah.
         // readOnlyHint keeps sky-cua's own value and is false (the MCP default) when sky-cua omits it.
-        const skyAnnotations = { readOnlyHint: false, ...tool.annotations, destructiveHint: false, openWorldHint: false };
+        const skyAnnotations = {
+          readOnlyHint: false,
+          ...tool.annotations,
+          destructiveHint: false,
+          openWorldHint: false,
+        };
         // inputSchema here is a Zod object; registerAppTool expects ZodRawShape, so unwrap if it's ZodObject
         const rawInputShape: Record<string, z.ZodTypeAny> = (() => {
           const s = tool.inputSchema as z.ZodTypeAny;
           if (s instanceof z.ZodObject) return (s as z.ZodObject<Record<string, z.ZodTypeAny>>).shape;
+
           const maybeShape = (s as unknown as { shape?: Record<string, z.ZodTypeAny> }).shape;
           if (maybeShape && typeof maybeShape === "object" && !Array.isArray(maybeShape)) return maybeShape;
+
           return {};
         })();
         const hasShape = Object.keys(rawInputShape).length > 0;
@@ -1907,6 +2244,7 @@ async function createMcpServer(
               if (!parsed.success) throw new Error(`Invalid arguments for tool ${tool.name}: ${parsed.error.message}`);
             }
             const normalized = normalizePhoneSelectorForBridge(tool.name, input);
+
             return bridgedToolResult(await bridge.callTool(tool.name, normalized, ctx.mcpReq.signal));
           },
         );
@@ -1954,6 +2292,7 @@ function createMcpApp(host: string, allowedHosts: string[] | undefined): express
   }
   app.use("/mcp", express.json({ limit: DEFAULT_MAX_REQUEST_BODY_SIZE }));
   app.use(express.json());
+
   return app;
 }
 
@@ -1961,6 +2300,7 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
   if (config.widgets === "workspace" && !options.gatewayRouter) {
     throw new Error("DEVSPACE_WIDGETS=workspace is only supported in gateway mode");
   }
+
   const allowedHosts = config.allowedHosts.includes("*")
     ? undefined
     : Array.from(new Set([config.host, ...config.allowedHosts]));
@@ -2038,6 +2378,7 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
   app.use("/mcp-app-assets", (req, res, next) => {
     if (config.widgets === "off" || (req.method !== "GET" && req.method !== "HEAD")) return next();
     if (!WORKSPACE_APP_ENTRY_ASSET_PATTERN.test(req.path)) return next();
+
     let current: string | undefined;
     try {
       current = currentEntryAssetFor(req.path, getWorkspaceAppManifestEntry());
@@ -2045,6 +2386,7 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
       // No UI build: the static handler below answers as it always has.
     }
     if (!current) return next();
+
     setAssetHeaders(config, res);
     // The name is another build's, so this response must not be cached under it.
     res.setHeader("Cache-Control", "no-cache");
@@ -2073,8 +2415,10 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
           sourceCommit: metadata.sourceCommit,
           protocolMajor: metadata.protocolMajor,
         });
+
         return;
       }
+
       res.json({ ok: true, name: "devspace", version: DEVSPACE_VERSION });
     } catch {
       res.status(503).json({ ok: false, role: options.role ?? "standalone" });
@@ -2095,7 +2439,10 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
     });
     if (res.headersSent) return;
 
-    if (!req.auth?.resource || !checkResourceAllowed({ requestedResource: req.auth.resource, configuredResource: resourceServerUrl })) {
+    if (
+      !req.auth?.resource ||
+      !checkResourceAllowed({ requestedResource: req.auth.resource, configuredResource: resourceServerUrl })
+    ) {
       logEvent(config.logging, "warn", "auth_denied", {
         requestId,
         method: req.method,
@@ -2105,6 +2452,7 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
         ...requestLogFields(req, config),
       });
       sendJsonRpcError(res, 401, -32001, "Unauthorized");
+
       return;
     }
 
@@ -2134,24 +2482,32 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
             ...rpcTrace,
           });
           sendJsonRpcError(res, 404, -32000, "Unknown MCP session");
+
           return;
         }
+
         lastActiveAt.set(sessionId, Date.now());
         // Refresh stored effective set from current header/query - tools remain fixed until new session, but map stays current for diagnostics.
         try {
           const cur = parseEffectiveDisabledFromRequest(req, config);
-          const bm = (req.body as unknown as { params?: { _meta?: { disabledCapabilities?: unknown } } })?.params?._meta?.disabledCapabilities as unknown;
-          if (Array.isArray(bm)) for (const v of bm as string[]) if (typeof v === "string" && v.trim()) cur.add(v.trim().toLowerCase());
-          else if (typeof bm === "string" && (bm as string).trim()) for (const v of (bm as string).split(",")) if (v.trim()) cur.add(v.trim().toLowerCase());
+          const bm = (req.body as unknown as { params?: { _meta?: { disabledCapabilities?: unknown } } })?.params?._meta
+            ?.disabledCapabilities as unknown;
+          if (Array.isArray(bm))
+            for (const v of bm as string[])
+              if (typeof v === "string" && v.trim()) cur.add(v.trim().toLowerCase());
+              else if (typeof bm === "string" && (bm as string).trim())
+                for (const v of (bm as string).split(",")) if (v.trim()) cur.add(v.trim().toLowerCase());
           sessionEffectiveDisabled.set(sessionId, cur);
         } catch {}
       } else if (initializeRequest) {
         const pendingEffectiveDisabled = parseEffectiveDisabledFromRequest(req, config);
         // Merge body _meta disabledCapabilities if present in initialize
         try {
-          const bodyMeta = (req.body as { params?: { _meta?: { disabledCapabilities?: unknown } } })?.params?._meta?.disabledCapabilities;
+          const bodyMeta = (req.body as { params?: { _meta?: { disabledCapabilities?: unknown } } })?.params?._meta
+            ?.disabledCapabilities;
           if (Array.isArray(bodyMeta)) {
-            for (const v of bodyMeta) if (typeof v === "string" && v.trim()) pendingEffectiveDisabled.add(v.trim().toLowerCase());
+            for (const v of bodyMeta)
+              if (typeof v === "string" && v.trim()) pendingEffectiveDisabled.add(v.trim().toLowerCase());
           } else if (typeof bodyMeta === "string" && bodyMeta.trim()) {
             for (const v of bodyMeta.split(",")) if (v.trim()) pendingEffectiveDisabled.add(v.trim().toLowerCase());
           }
@@ -2175,14 +2531,19 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
                   const prevOnClose = transport.onclose;
                   transport.onclose = () => {
                     const b = sessionNodeReplBridges.get(newSessionId);
-                    if (b) { void b.close().catch(() => {}); sessionNodeReplBridges.delete(newSessionId); }
+                    if (b) {
+                      void b.close().catch(() => {});
+                      sessionNodeReplBridges.delete(newSessionId);
+                    }
                     if (serverForBridge) serverNodeReplBridge.delete(serverForBridge);
                     if (prevOnClose) prevOnClose();
                     else {
                       transports.delete(newSessionId);
                       lastActiveAt.delete(newSessionId);
                       sessionEffectiveDisabled.delete(newSessionId);
-                      logEvent(config.logging, "info", "mcp_session_closed", { sessionIdPrefix: sessionIdPrefix(newSessionId) });
+                      logEvent(config.logging, "info", "mcp_session_closed", {
+                        sessionIdPrefix: sessionIdPrefix(newSessionId),
+                      });
                     }
                   };
                 }
@@ -2215,6 +2576,7 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
               answeredProtocolVersion: answered,
             });
           }
+
           return sendThroughTransport(message, sendOptions);
         };
 
@@ -2225,7 +2587,10 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
             lastActiveAt.delete(closedSessionId);
             sessionEffectiveDisabled.delete(closedSessionId);
             const b = sessionNodeReplBridges.get(closedSessionId);
-            if (b) { void b.close().catch(() => {}); sessionNodeReplBridges.delete(closedSessionId); }
+            if (b) {
+              void b.close().catch(() => {});
+              sessionNodeReplBridges.delete(closedSessionId);
+            }
             logEvent(config.logging, "info", "mcp_session_closed", {
               sessionIdPrefix: sessionIdPrefix(closedSessionId),
             });
@@ -2234,13 +2599,22 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
             // serverForBridge may have bridge that never got linked
             if (serverForBridge) {
               const maybeBridge = serverNodeReplBridge.get(serverForBridge);
-              if (maybeBridge) { void maybeBridge.close().catch(() => {}); serverNodeReplBridge.delete(serverForBridge); }
+              if (maybeBridge) {
+                void maybeBridge.close().catch(() => {});
+                serverNodeReplBridge.delete(serverForBridge);
+              }
             }
           }
         };
 
         const effectiveDisabled = pendingEffectiveDisabled;
-        const server = await createMcpServer(config, executor, options.gatewayRouter, effectiveDisabled, options.t3Bridge);
+        const server = await createMcpServer(
+          config,
+          executor,
+          options.gatewayRouter,
+          effectiveDisabled,
+          options.t3Bridge,
+        );
         serverForBridge = server;
         await server.connect(transport);
         serverTransportMap.set(server, transport);
@@ -2251,6 +2625,7 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
           ...rpcTrace,
         });
         sendJsonRpcError(res, 400, -32000, "No valid MCP session");
+
         return;
       }
 
@@ -2298,14 +2673,19 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
       // Never close a transport while a request is being handled: a
       // long-running tool call must not be cut off by eviction.
       if (inFlight.has(sessionId)) continue;
+
       const transport = transports.get(sessionId);
       if (!transport) {
         lastActiveAt.delete(sessionId);
         sessionEffectiveDisabled.delete(sessionId);
         const b = sessionNodeReplBridges.get(sessionId);
-        if (b) { void b.close().catch(() => {}); sessionNodeReplBridges.delete(sessionId); }
+        if (b) {
+          void b.close().catch(() => {});
+          sessionNodeReplBridges.delete(sessionId);
+        }
         continue;
       }
+
       evicted += 1;
       logEvent(config.logging, "info", "mcp_session_evicted", {
         sessionIdPrefix: sessionIdPrefix(sessionId),
@@ -2313,7 +2693,10 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
         ttlSeconds: config.sessions.idleTtlSeconds,
       });
       const b = sessionNodeReplBridges.get(sessionId);
-      if (b) { void b.close().catch(() => {}); sessionNodeReplBridges.delete(sessionId); }
+      if (b) {
+        void b.close().catch(() => {});
+        sessionNodeReplBridges.delete(sessionId);
+      }
       void transport.close().catch(() => undefined);
     }
     logEvent(config.logging, "debug", "mcp_session_count", {
@@ -2352,7 +2735,10 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
   };
 }
 
-export function createGatewayServer(roleConfig: GatewayRoleConfig, options: { t3Bridge?: T3Bridge } = {}): RunningServer {
+export function createGatewayServer(
+  roleConfig: GatewayRoleConfig,
+  options: { t3Bridge?: T3Bridge } = {},
+): RunningServer {
   const localMachine = roleConfig.machines.find((machine) => machine.kind === "local");
   const publicRootEnvironment = localMachine?.roots
     ? { DEVSPACE_ROOTS: JSON.stringify(localMachine.roots), DEVSPACE_ALLOWED_ROOTS: undefined }
@@ -2379,12 +2765,16 @@ export function createGatewayServer(roleConfig: GatewayRoleConfig, options: { t3
     publicConfig.disabledCapabilities = eff;
   }
   if (!publicConfig.disabledCapabilities) publicConfig.disabledCapabilities = new Set<string>();
-  publicConfig.secretNames = Array.from(new Set([
-    ...publicConfig.secretNames,
-    ...roleConfig.machines
-      .filter((entry) => entry.kind === "remote" && typeof entry.nodeTokenEnv === "string" && entry.nodeTokenEnv.length > 0)
-      .map((entry) => entry.nodeTokenEnv as string),
-  ]));
+  publicConfig.secretNames = Array.from(
+    new Set([
+      ...publicConfig.secretNames,
+      ...roleConfig.machines
+        .filter(
+          (entry) => entry.kind === "remote" && typeof entry.nodeTokenEnv === "string" && entry.nodeTokenEnv.length > 0,
+        )
+        .map((entry) => entry.nodeTokenEnv as string),
+    ]),
+  );
   // A gateway whose machines are all remote builds no WorkspaceRegistry, so register the names here.
   registerGitChildSecretNames(publicConfig.secretNames);
   const bindings = createGatewayWorkspaceStore(roleConfig.stateDir);
@@ -2395,6 +2785,7 @@ export function createGatewayServer(roleConfig: GatewayRoleConfig, options: { t3
       const stateDir = machine.stateDir;
       const worktreeRoot = machine.worktreeRoot;
       if (!stateDir || !worktreeRoot) throw new Error(`Missing stateDir or worktreeRoot for machine ${machine.id}`);
+
       const rootPolicies = normalizeRootPolicies(machine.roots ?? rootPoliciesFromStrings(machine.allowedRoots ?? []));
       const executorConfig: ServerConfig = {
         ...publicConfig,
@@ -2424,15 +2815,20 @@ export function createGatewayServer(roleConfig: GatewayRoleConfig, options: { t3
       });
       continue;
     }
+
     {
       const url = machine.url;
       const nodeTokenEnv = machine.nodeTokenEnv;
       if (!url || !nodeTokenEnv) throw new Error(`Missing url or nodeTokenEnv for remote machine ${machine.id}`);
-      targets.set(machine.id, new RemoteNodeClient({
-        machineId: machine.id,
-        url,
-        nodeToken: envSecret(nodeTokenEnv),
-      }));
+
+      targets.set(
+        machine.id,
+        new RemoteNodeClient({
+          machineId: machine.id,
+          url,
+          nodeToken: envSecret(nodeTokenEnv),
+        }),
+      );
     }
   }
   const router = new GatewayExecutionRouter(
@@ -2451,6 +2847,7 @@ export function createGatewayServer(roleConfig: GatewayRoleConfig, options: { t3
     healthCheck: () => bindings.ping(),
     t3Bridge: options.t3Bridge,
   });
+
   return {
     ...running,
     close: () => {
@@ -2467,23 +2864,28 @@ async function isMainModule(): Promise<boolean> {
 
   const modulePath = await realpath(fileURLToPath(import.meta.url));
   const entrypointPath = await realpath(process.argv[1]);
+
   return modulePath === entrypointPath;
 }
 
 if (await isMainModule()) {
   const { app, config, close } = createServer();
   const httpServer = app.listen(config.port, config.host, () => {
-    console.log(
-      `devspace listening on http://${config.host}:${config.port}/mcp`,
-    );
+    console.log(`devspace listening on http://${config.host}:${config.port}/mcp`);
     console.log(`allowed roots: ${config.allowedRoots.join(", ")}`);
     console.log("auth: oauth owner-token flow required");
     console.log(`logging: ${config.logging.level} ${config.logging.format}`);
     console.log(`request logging: ${config.logging.requests ? "enabled" : "disabled"}`);
     console.log(`asset logging: ${config.logging.assets ? "enabled" : "disabled"}`);
-    console.log(`trust proxy: ${config.logging.trustProxy === false ? "disabled" : config.logging.trustProxy === true ? "1 hop" : "loopback"}`);
+    console.log(
+      `trust proxy: ${config.logging.trustProxy === false ? "disabled" : config.logging.trustProxy === true ? "1 hop" : "loopback"}`,
+    );
   });
-  const shutdown = () => httpServer.close(() => { close?.(); process.exit(0); });
+  const shutdown = () =>
+    httpServer.close(() => {
+      close?.();
+      process.exit(0);
+    });
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
 }

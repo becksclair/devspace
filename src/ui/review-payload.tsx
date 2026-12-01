@@ -2,22 +2,13 @@
 // @pierre/diffs and Shiki stay out of the initial bundle.
 
 import { useMemo, useState } from "react";
-import {
-  getFiletypeFromFileName,
-  parsePatchFiles,
-  type FileDiffMetadata,
-  type FileDiffOptions,
-} from "@pierre/diffs";
+import { getFiletypeFromFileName, parsePatchFiles, type FileDiffMetadata, type FileDiffOptions } from "@pierre/diffs";
 import { FileDiff } from "@pierre/diffs/react";
 import type { ToolResultCard } from "./card-types.js";
 import { CODE_THEMES, useHighlighterFailure } from "./highlighter.js";
 import { PlainFallback, StatusLine, type ThemeType } from "./payload-fallback.js";
 import { reviewCacheKeyPrefix, reviewFileDisplay, reviewFileKindLabel } from "./review-files.js";
-import {
-  PREFERRED_HIGHLIGHTER,
-  renderFailureMessage,
-  splitPatchByFile,
-} from "./render-fallback.js";
+import { PREFERRED_HIGHLIGHTER, renderFailureMessage, splitPatchByFile } from "./render-fallback.js";
 
 export default function ReviewPayload({
   card,
@@ -33,14 +24,13 @@ export default function ReviewPayload({
   const parsed = useMemo(() => parseFiles(patch), [patch]);
   const files = parsed.files;
   const sections = useMemo(() => (patch ? splitPatchByFile(patch) : []), [patch]);
-  const visibleFiles = typeof visibleFileCount === "number"
-    ? files.slice(0, visibleFileCount)
-    : files;
+  const visibleFiles = typeof visibleFileCount === "number" ? files.slice(0, visibleFileCount) : files;
   const [openFiles, setOpenFiles] = useState(() => new Set<string>());
 
   if (!patch) {
     // A clean review carries an empty patch and no files.
     const clean = card.files?.length === 0 || (card.files === undefined && patch === "");
+
     return <StatusLine message={clean ? "No changes to review." : "Diff payload is not available."} />;
   }
   if (parsed.error) return <PlainFallback message={parsed.error} text={patch} tool={card.tool} />;
@@ -86,7 +76,9 @@ export default function ReviewPayload({
                     <span className="review-diff-file-current">{fileDiff.name}</span>
                   </span>
                 ) : (
-                  <span className="review-diff-file-name" title={title}>{title}</span>
+                  <span className="review-diff-file-name" title={title}>
+                    {title}
+                  </span>
                 )}
                 <span className="review-diff-file-stats">
                   <span className={`review-diff-file-kind ${display.kind}`}>{reviewFileKindLabel(display)}</span>
@@ -98,13 +90,7 @@ export default function ReviewPayload({
                   ) : null}
                 </span>
               </button>
-              {isOpen ? (
-                <ReviewFileDiff
-                  fileDiff={fileDiff}
-                  options={options}
-                  plainText={section ?? patch}
-                />
-              ) : null}
+              {isOpen ? <ReviewFileDiff fileDiff={fileDiff} options={options} plainText={section ?? patch} /> : null}
             </div>
           );
         })}
@@ -124,15 +110,18 @@ function ReviewFileDiff({
 }) {
   const failure = useHighlighterFailure(fileDiff.lang ?? getFiletypeFromFileName(fileDiff.name));
   if (failure) return <PlainFallback message={failure} text={plainText} tool="show_changes" />;
+
   return <FileDiff fileDiff={fileDiff} options={options} className="pierre-diff" />;
 }
 
 function parseFiles(patch: string | undefined): { files: FileDiffMetadata[]; error?: string } {
   if (!patch) return { files: [] };
+
   try {
     return {
-      files: parsePatchFiles(patch, { cacheKeyPrefix: reviewCacheKeyPrefix(patch), throwOnError: true })
-        .flatMap((parsedPatch) => parsedPatch.files),
+      files: parsePatchFiles(patch, { cacheKeyPrefix: reviewCacheKeyPrefix(patch), throwOnError: true }).flatMap(
+        (parsedPatch) => parsedPatch.files,
+      ),
     };
   } catch (error) {
     return { files: [], error: renderFailureMessage(error) };

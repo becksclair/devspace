@@ -40,6 +40,7 @@ export class SqliteGatewayWorkspaceStore implements GatewayWorkspaceStore {
       .where(eq(publicWorkspaceBindings.publicWorkspaceId, publicWorkspaceId))
       .get();
     if (!row) return undefined;
+
     return row;
   }
 
@@ -47,10 +48,12 @@ export class SqliteGatewayWorkspaceStore implements GatewayWorkspaceStore {
     return this.database.db
       .select()
       .from(publicWorkspaceBindings)
-      .where(and(
-        eq(publicWorkspaceBindings.machineId, machineId),
-        eq(publicWorkspaceBindings.executorWorkspaceId, executorWorkspaceId),
-      ))
+      .where(
+        and(
+          eq(publicWorkspaceBindings.machineId, machineId),
+          eq(publicWorkspaceBindings.executorWorkspaceId, executorWorkspaceId),
+        ),
+      )
       .orderBy(desc(publicWorkspaceBindings.lastUsedAt))
       .get();
   }
@@ -64,14 +67,22 @@ export class SqliteGatewayWorkspaceStore implements GatewayWorkspaceStore {
   }
 
   delete(publicWorkspaceId: string): void {
-    this.database.db.delete(publicWorkspaceBindings).where(eq(publicWorkspaceBindings.publicWorkspaceId, publicWorkspaceId)).run();
+    this.database.db
+      .delete(publicWorkspaceBindings)
+      .where(eq(publicWorkspaceBindings.publicWorkspaceId, publicWorkspaceId))
+      .run();
   }
 
   deleteByExecutor(machineId: string, executorWorkspaceId: string): void {
-    this.database.db.delete(publicWorkspaceBindings).where(and(
-      eq(publicWorkspaceBindings.machineId, machineId),
-      eq(publicWorkspaceBindings.executorWorkspaceId, executorWorkspaceId),
-    )).run();
+    this.database.db
+      .delete(publicWorkspaceBindings)
+      .where(
+        and(
+          eq(publicWorkspaceBindings.machineId, machineId),
+          eq(publicWorkspaceBindings.executorWorkspaceId, executorWorkspaceId),
+        ),
+      )
+      .run();
   }
 
   ping(): void {

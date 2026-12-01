@@ -78,10 +78,7 @@ await withIsolatedStore(async (store) => {
 // Test 6: rejects unknown key
 await withIsolatedStore(async (store) => {
   const verifier = new StaticKeyVerifier(store, TEST_RESOURCE);
-  await assert.rejects(
-    () => verifier.verifyAccessToken("obsk_nonexistent"),
-    /Invalid or expired static API key/,
-  );
+  await assert.rejects(() => verifier.verifyAccessToken("obsk_nonexistent"), /Invalid or expired static API key/);
   // Verifier failures must be OAuthHttpError invalid_token so /mcp answers a 401 challenge.
   await assert.rejects(
     () => verifier.verifyAccessToken("obsk_nonexistent"),
@@ -102,10 +99,8 @@ await withIsolatedStore(async (store) => {
   // Reopen store to read the backdated record
   const reopened = new StaticKeyStore(stateDir);
   const verifier = new StaticKeyVerifier(reopened, TEST_RESOURCE);
-  await assert.rejects(
-    () => verifier.verifyAccessToken(minted.rawKey),
-    /expired/,
-  );
+  await assert.rejects(() => verifier.verifyAccessToken(minted.rawKey), /expired/);
+
   reopened.close();
   await rm(stateDir, { recursive: true, force: true });
 }
@@ -114,10 +109,7 @@ await withIsolatedStore(async (store) => {
 await withIsolatedStore(async (store) => {
   const minted = store.mint("https://other.example.com/mcp", "vault-owner", { scopes: ["devspace"] });
   const verifier = new StaticKeyVerifier(store, TEST_RESOURCE);
-  await assert.rejects(
-    () => verifier.verifyAccessToken(minted.rawKey),
-    /not valid for this resource/,
-  );
+  await assert.rejects(() => verifier.verifyAccessToken(minted.rawKey), /not valid for this resource/);
 });
 
 // Test 9: rejects revoked key
@@ -125,10 +117,7 @@ await withIsolatedStore(async (store) => {
   const minted = store.mint(TEST_RESOURCE, "vault-owner", { scopes: ["devspace"] });
   store.deleteById(minted.keyId);
   const verifier = new StaticKeyVerifier(store, TEST_RESOURCE);
-  await assert.rejects(
-    () => verifier.verifyAccessToken(minted.rawKey),
-    /Invalid or expired static API key/,
-  );
+  await assert.rejects(() => verifier.verifyAccessToken(minted.rawKey), /Invalid or expired static API key/);
 });
 
 // --- Store ---
@@ -136,6 +125,7 @@ await withIsolatedStore(async (store) => {
 // Test 10: listAll
 await withIsolatedStore(async (store) => {
   assert.deepEqual(store.listAll(), []);
+
   store.mint(TEST_RESOURCE, "vault-owner", { scopes: ["devspace"], keyId: "obsk_a" });
   store.mint(TEST_RESOURCE, "vault-owner", { scopes: ["devspace"], keyId: "obsk_b" });
   const keys = store.listAll();
@@ -158,9 +148,11 @@ await withIsolatedStore(async (store) => {
   const reopened = new StaticKeyStore(stateDir);
   const cleaned = reopened.cleanupExpired();
   assert.equal(cleaned, 1);
+
   const remaining = reopened.listAll();
   assert.equal(remaining.length, 1);
   assert.equal(remaining[0].keyId, "obsk_active");
+
   reopened.close();
   await rm(stateDir, { recursive: true, force: true });
 }

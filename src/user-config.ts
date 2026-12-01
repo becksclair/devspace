@@ -1,10 +1,5 @@
 import { randomBytes } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { expandHomePath } from "./roots.js";
@@ -96,23 +91,19 @@ export function loadDevspaceFiles(env: NodeJS.ProcessEnv = process.env): Devspac
   };
 }
 
-export function writeDevspaceConfig(
-  config: DevspaceUserConfig,
-  env: NodeJS.ProcessEnv = process.env,
-): string {
+export function writeDevspaceConfig(config: DevspaceUserConfig, env: NodeJS.ProcessEnv = process.env): string {
   const filePath = devspaceConfigPath(env);
   mkdirSync(devspaceConfigDir(env), { recursive: true });
   writeJsonFile(filePath, config, 0o600);
+
   return filePath;
 }
 
-export function writeDevspaceAuth(
-  auth: DevspaceAuthConfig,
-  env: NodeJS.ProcessEnv = process.env,
-): string {
+export function writeDevspaceAuth(auth: DevspaceAuthConfig, env: NodeJS.ProcessEnv = process.env): string {
   const filePath = devspaceAuthPath(env);
   mkdirSync(devspaceConfigDir(env), { recursive: true });
   writeJsonFile(filePath, auth, 0o600);
+
   return filePath;
 }
 

@@ -15,5 +15,6 @@ export function largeFileContent(variant: "original" | "rewritten"): string {
     );
   }
   lines.push("];", "");
+
   return lines.join("\n");
 }

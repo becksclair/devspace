@@ -83,46 +83,64 @@ export class SqliteWorkspaceStore implements WorkspaceStore {
       lastUsedAt: now,
     };
 
-    this.database.db.insert(workspaceSessions).values({
-      id: session.id,
-      root: session.root,
-      canonicalRoot: session.canonicalRoot ?? null,
-      rootPolicyId: session.rootPolicyId ?? null,
-      status: session.status,
-      mode: session.mode,
-      sourceRoot: session.sourceRoot ?? null,
-      sourceCanonicalRoot: session.sourceCanonicalRoot ?? null,
-      strategy: session.strategy ?? null,
-      sourceDirty: String(session.sourceDirty),
-      managedDevice: session.managedDevice ?? null,
-      managedInode: session.managedInode ?? null,
-      baseRef: session.baseRef ?? null,
-      baseSha: session.baseSha ?? null,
-      managed: String(session.managed),
-      createdAt: session.createdAt,
-      lastUsedAt: session.lastUsedAt,
-    }).run();
+    this.database.db
+      .insert(workspaceSessions)
+      .values({
+        id: session.id,
+        root: session.root,
+        canonicalRoot: session.canonicalRoot ?? null,
+        rootPolicyId: session.rootPolicyId ?? null,
+        status: session.status,
+        mode: session.mode,
+        sourceRoot: session.sourceRoot ?? null,
+        sourceCanonicalRoot: session.sourceCanonicalRoot ?? null,
+        strategy: session.strategy ?? null,
+        sourceDirty: String(session.sourceDirty),
+        managedDevice: session.managedDevice ?? null,
+        managedInode: session.managedInode ?? null,
+        baseRef: session.baseRef ?? null,
+        baseSha: session.baseSha ?? null,
+        managed: String(session.managed),
+        createdAt: session.createdAt,
+        lastUsedAt: session.lastUsedAt,
+      })
+      .run();
 
     return session;
   }
 
   getSession(id: string): WorkspaceSession | undefined {
     const row = this.database.db.select().from(workspaceSessions).where(eq(workspaceSessions.id, id)).get();
+
     return row ? rowToWorkspaceSession(row) : undefined;
   }
 
   touchSession(id: string): void {
-    this.database.db.update(workspaceSessions).set({ lastUsedAt: new Date().toISOString() }).where(eq(workspaceSessions.id, id)).run();
+    this.database.db
+      .update(workspaceSessions)
+      .set({ lastUsedAt: new Date().toISOString() })
+      .where(eq(workspaceSessions.id, id))
+      .run();
   }
 
   closeSession(id: string): void {
-    this.database.db.update(workspaceSessions).set({ status: "closed", lastUsedAt: new Date().toISOString() }).where(eq(workspaceSessions.id, id)).run();
+    this.database.db
+      .update(workspaceSessions)
+      .set({ status: "closed", lastUsedAt: new Date().toISOString() })
+      .where(eq(workspaceSessions.id, id))
+      .run();
   }
 
   listSessions(status?: string): WorkspaceSession[] {
     const rows = status
-      ? this.database.db.select().from(workspaceSessions).where(eq(workspaceSessions.status, status)).orderBy(desc(workspaceSessions.lastUsedAt)).all()
+      ? this.database.db
+          .select()
+          .from(workspaceSessions)
+          .where(eq(workspaceSessions.status, status))
+          .orderBy(desc(workspaceSessions.lastUsedAt))
+          .all()
       : this.database.db.select().from(workspaceSessions).orderBy(desc(workspaceSessions.lastUsedAt)).all();
+
     return rows.map(rowToWorkspaceSession);
   }
 
@@ -200,6 +218,7 @@ export class SqliteWorkspaceStore implements WorkspaceStore {
   private addColumnIfMissing(table: string, column: string, definition: string): void {
     const columns = this.database.sqlite.prepare(`pragma table_info(${table})`).all() as Array<{ name: string }>;
     if (columns.some((existingColumn) => existingColumn.name === column)) return;
+
     this.database.sqlite.exec(`alter table ${table} add column ${column} ${definition}`);
   }
 }

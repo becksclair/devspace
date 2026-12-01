@@ -4,7 +4,12 @@
 import { Component, useRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { isExpandableCard, isReviewTool, machineDisplayName, type ToolResultCard } from "./card-types.js";
-import { ACTIVITY_COLLAPSED_ROWS, sortedOperations, type ActivityFeed, type WorkspaceActivityEvent } from "./activity-feed.js";
+import {
+  ACTIVITY_COLLAPSED_ROWS,
+  sortedOperations,
+  type ActivityFeed,
+  type WorkspaceActivityEvent,
+} from "./activity-feed.js";
 import { CheckCircleIcon, ChevronIcon, ToolIcon } from "./icons.js";
 import { PayloadBody } from "./payload-body.js";
 import type { ThemeType } from "./payload-fallback.js";
@@ -35,15 +40,18 @@ export function WorkspaceView(props: WorkspaceViewProps) {
   if (connectionError) return <EmptyState message={connectionError} tone="error" />;
   if (!connected) return <EmptyState message="Connecting to host..." />;
   if (!state.card) {
-    return state.errorMessage
-      ? <EmptyState message={state.errorMessage} tone="error" />
-      : <EmptyState message="Waiting for a tool result." />;
+    return state.errorMessage ? (
+      <EmptyState message={state.errorMessage} tone="error" />
+    ) : (
+      <EmptyState message="Waiting for a tool result." />
+    );
   }
   if (state.card.tool === "open_workspace" && feed.enabled) {
     return <ActivityCard {...props} card={state.card} />;
   }
   // A failed review call has no review to show; it renders as a plain error card.
   if (isReviewTool(state.card.tool) && !state.card.isError) return <ReviewCard {...props} card={state.card} />;
+
   return <ToolCard {...props} card={state.card} />;
 }
 
@@ -78,7 +86,9 @@ export class WidgetErrorBoundary extends Component<WidgetErrorBoundaryProps, Wid
 
   override render(): ReactNode {
     if (this.state.error === undefined) return this.props.children;
+
     const detail = this.state.error instanceof Error ? this.state.error.message : String(this.state.error);
+
     return <EmptyState message={`This result could not be displayed. ${detail}`.trim()} tone="error" />;
   }
 }
@@ -108,10 +118,14 @@ function ToolCard({ card, state, themeType, onToggleExpanded }: CardProps) {
           disabled={!expandable}
           onClick={expandable ? onToggleExpanded : undefined}
         >
-          <span className="tool-icon" aria-hidden="true"><ToolIcon name={card.isError ? "alert" : display.icon} /></span>
+          <span className="tool-icon" aria-hidden="true">
+            <ToolIcon name={card.isError ? "alert" : display.icon} />
+          </span>
           <span className="tool-main">
             <span className="tool-title">{display.title}</span>
-            <span className="tool-label" title={display.label}>{display.label}</span>
+            <span className="tool-label" title={display.label}>
+              {display.label}
+            </span>
           </span>
           <SummaryBadgeView card={card} />
           {machine ? <MachineBadge name={machine} /> : null}
@@ -131,8 +145,13 @@ function ToolCard({ card, state, themeType, onToggleExpanded }: CardProps) {
  * The first control at or after `start` that can take focus. The "Show N more files" button
  * unmounts when clicked, so focus moves to the first newly revealed file row instead of `body`.
  */
-export function firstEnabledFrom<T extends { disabled: boolean }>(controls: ArrayLike<T>, start: number): T | undefined {
-  return Array.from(controls).slice(start).find((control) => !control.disabled);
+export function firstEnabledFrom<T extends { disabled: boolean }>(
+  controls: ArrayLike<T>,
+  start: number,
+): T | undefined {
+  return Array.from(controls)
+    .slice(start)
+    .find((control) => !control.disabled);
 }
 
 function ReviewCard({ card, state, themeType, onShowAllReviewFiles }: CardProps) {
@@ -145,6 +164,7 @@ function ReviewCard({ card, state, themeType, onShowAllReviewFiles }: CardProps)
     flushSync(onShowAllReviewFiles);
     const summary = summaryRef.current;
     if (!summary) return;
+
     const headers = summary.querySelectorAll<HTMLButtonElement>(".review-diff-file-header");
     // Pure renames and binary rows are disabled buttons; then the list itself takes focus.
     (firstEnabledFrom(headers, REVIEW_COLLAPSED_FILES) ?? summary).focus();
@@ -154,10 +174,14 @@ function ReviewCard({ card, state, themeType, onShowAllReviewFiles }: CardProps)
     <main className="shell">
       <section className="tool-card review">
         <div className={machine ? "review-header has-machine" : "review-header"}>
-          <span className="tool-icon" aria-hidden="true"><ToolIcon name={display.icon} /></span>
+          <span className="tool-icon" aria-hidden="true">
+            <ToolIcon name={display.icon} />
+          </span>
           <div className="review-title-group">
             <span className="tool-title">{display.title}</span>
-            <span className="tool-label" title={display.label}>{display.label}</span>
+            <span className="tool-label" title={display.label}>
+              {display.label}
+            </span>
           </div>
           <SummaryBadgeView card={card} />
           {machine ? <MachineBadge name={machine} /> : null}
@@ -188,9 +212,10 @@ function ActivityCard({ card, state, feed, themeType, onToggleExpanded, onToggle
   const expandable = isExpandableCard(card);
   const machine = machineDisplayName(card);
   const root = card.root ?? card.canonicalRoot ?? "Workspace";
-  const count = feed.totalOperations === 0
-    ? "ready"
-    : `${feed.totalOperations} ${feed.totalOperations === 1 ? "operation" : "operations"}`;
+  const count =
+    feed.totalOperations === 0
+      ? "ready"
+      : `${feed.totalOperations} ${feed.totalOperations === 1 ? "operation" : "operations"}`;
   const operations = sortedOperations(feed);
   const visible = state.activityExpanded ? operations : operations.slice(-ACTIVITY_COLLAPSED_ROWS);
   const hiddenCount = Math.max(0, operations.length - visible.length);
@@ -199,27 +224,33 @@ function ActivityCard({ card, state, feed, themeType, onToggleExpanded, onToggle
     <main className="shell">
       <section className="tool-card workspace activity-card">
         <button
-          className={machine
-            ? "tool-header workspace-activity-header has-machine"
-            : "tool-header workspace-activity-header"}
+          className={
+            machine ? "tool-header workspace-activity-header has-machine" : "tool-header workspace-activity-header"
+          }
           type="button"
           aria-expanded={expandable ? state.expanded : undefined}
           disabled={!expandable}
           onClick={expandable ? onToggleExpanded : undefined}
         >
-          <span className="tool-icon" aria-hidden="true"><ToolIcon name="folder" /></span>
+          <span className="tool-icon" aria-hidden="true">
+            <ToolIcon name="folder" />
+          </span>
           <span className="tool-main">
             <span className="tool-title">DevSpace</span>
-            <span className="tool-label" title={root}>{root}</span>
+            <span className="tool-label" title={root}>
+              {root}
+            </span>
           </span>
           <span className="badge">{count}</span>
           {machine ? <MachineBadge name={machine} /> : null}
           <Chevron expanded={state.expanded} visible={expandable} />
         </button>
         <div className="activity-feed">
-          {visible.length === 0
-            ? <div className="activity-empty">Ready. Workspace activity will appear here.</div>
-            : visible.map((event) => <ActivityRow key={event.operationId} event={event} />)}
+          {visible.length === 0 ? (
+            <div className="activity-empty">Ready. Workspace activity will appear here.</div>
+          ) : (
+            visible.map((event) => <ActivityRow key={event.operationId} event={event} />)
+          )}
         </div>
         {hiddenCount > 0 || (state.activityExpanded && operations.length > ACTIVITY_COLLAPSED_ROWS) ? (
           <div className="activity-footer">
@@ -247,6 +278,7 @@ const ACTIVITY_STATUS_GLYPHS: Record<WorkspaceActivityEvent["status"], string> =
 
 function ActivityRow({ event }: { event: WorkspaceActivityEvent }) {
   const details = [event.detail, formatDuration(event.durationMs)].filter(Boolean).join(" · ");
+
   return (
     <div className={`activity-row ${event.status}`}>
       <span className="activity-status" role="img" aria-label={event.status}>
@@ -254,7 +286,9 @@ function ActivityRow({ event }: { event: WorkspaceActivityEvent }) {
       </span>
       <span className="activity-main">
         <span className="activity-tool">{toolTitle(event.tool)}</span>
-        <span className="activity-label" title={event.label}>{event.label}</span>
+        <span className="activity-label" title={event.label}>
+          {event.label}
+        </span>
       </span>
       <span className="activity-detail">{details}</span>
     </div>
@@ -273,6 +307,7 @@ function SummaryBadgeView({ card }: { card: ToolResultCard }) {
       );
     case "workspace":
       if (badge.agentsFiles === undefined && badge.skills === undefined) return <span />;
+
       return (
         <span className="badge-group" role="group" aria-label="Workspace summary">
           {badge.agentsFiles === undefined ? null : (

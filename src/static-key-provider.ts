@@ -62,11 +62,7 @@ export class StaticKeyStore {
     `);
   }
 
-  mint(
-    resource: string,
-    subject: string,
-    options: MintApiKeyOptions & { scopes: string[] },
-  ): MintedApiKey {
+  mint(resource: string, subject: string, options: MintApiKeyOptions & { scopes: string[] }): MintedApiKey {
     const keyId = options.keyId ?? `${STATIC_KEY_PREFIX}${randomBytes(16).toString("hex")}`;
     const rawKey = `${STATIC_KEY_PREFIX}${randomBytes(KEY_RANDOM_BYTES).toString("base64url")}`;
     const keyHash = hashKey(rawKey);
@@ -91,40 +87,42 @@ export class StaticKeyStore {
   }
 
   findByHash(keyHash: string): StaticKeyRecord | undefined {
-    const row = this.database.sqlite
-      .prepare(`select * from api_keys where key_hash = ?`)
-      .get(keyHash) as Record<string, unknown> | undefined;
+    const row = this.database.sqlite.prepare(`select * from api_keys where key_hash = ?`).get(keyHash) as
+      | Record<string, unknown>
+      | undefined;
     if (!row) return undefined;
+
     return rowToRecord(row);
   }
 
   findById(keyId: string): StaticKeyRecord | undefined {
-    const row = this.database.sqlite
-      .prepare(`select * from api_keys where key_id = ?`)
-      .get(keyId) as Record<string, unknown> | undefined;
+    const row = this.database.sqlite.prepare(`select * from api_keys where key_id = ?`).get(keyId) as
+      | Record<string, unknown>
+      | undefined;
     if (!row) return undefined;
+
     return rowToRecord(row);
   }
 
   listAll(): StaticKeyRecord[] {
-    const rows = this.database.sqlite
-      .prepare(`select * from api_keys order by created_at`)
-      .all() as Record<string, unknown>[];
+    const rows = this.database.sqlite.prepare(`select * from api_keys order by created_at`).all() as Record<
+      string,
+      unknown
+    >[];
+
     return rows.map(rowToRecord);
   }
 
   deleteById(keyId: string): boolean {
-    const result = this.database.sqlite
-      .prepare(`delete from api_keys where key_id = ?`)
-      .run(keyId);
+    const result = this.database.sqlite.prepare(`delete from api_keys where key_id = ?`).run(keyId);
+
     return result.changes > 0;
   }
 
   cleanupExpired(): number {
     const now = Math.floor(Date.now() / 1000);
-    const result = this.database.sqlite
-      .prepare(`delete from api_keys where expires_at < ?`)
-      .run(now);
+    const result = this.database.sqlite.prepare(`delete from api_keys where expires_at < ?`).run(now);
+
     return result.changes;
   }
 
@@ -181,14 +179,17 @@ export function staticKeyFirstVerifier(staticKeys: OAuthTokenVerifier, oauth: OA
   return {
     async verifyAccessToken(token: string): Promise<AuthInfo> {
       if (!token.startsWith(STATIC_KEY_PREFIX)) return oauth.verifyAccessToken(token);
+
       try {
         return await staticKeys.verifyAccessToken(token);
       } catch (staticError) {
         if (!isInvalidTokenError(staticError)) throw staticError;
+
         try {
           return await oauth.verifyAccessToken(token);
         } catch (oauthError) {
           if (!isInvalidTokenError(oauthError)) throw oauthError;
+
           throw staticError;
         }
       }
@@ -205,6 +206,7 @@ export async function mintApiKey(
   if (options.scopes.some((scope) => !supportedScopes.includes(scope))) {
     throw new Error(`Invalid scope: supported scopes are ${supportedScopes.join(", ")}`);
   }
+
   return store.mint(resource, "vault-owner", options);
 }
 

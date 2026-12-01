@@ -34,13 +34,9 @@ export function reviewFileDisplay(
 ): ReviewFileDisplay {
   const binary = isBinaryPatchSection(section);
   const renamed = file.type === "rename-pure" || file.type === "rename-changed";
-  const kind: ReviewChangeKind = file.type === "new"
-    ? "added"
-    : file.type === "deleted"
-      ? "deleted"
-      : renamed
-        ? "renamed"
-        : "modified";
+  const kind: ReviewChangeKind =
+    file.type === "new" ? "added" : file.type === "deleted" ? "deleted" : renamed ? "renamed" : "modified";
+
   return {
     kind,
     binary,
@@ -61,5 +57,6 @@ export function reviewCacheKeyPrefix(patch: string): string {
     hash ^= patch.charCodeAt(index);
     hash = Math.imul(hash, 0x01000193) >>> 0;
   }
+
   return `review-${hash.toString(16).padStart(8, "0")}-${patch.length.toString(16)}`;
 }

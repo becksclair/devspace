@@ -26,16 +26,33 @@ assert.equal(redirectUriMatches("http://127.0.0.1:50000/callback", loopback), tr
 assert.equal(redirectUriMatches("http://127.0.0.1/callback", loopback), true);
 assert.equal(redirectUriMatches("http://localhost:50000/cb", "http://localhost:1/cb"), true);
 assert.equal(redirectUriMatches("http://[::1]:50000/cb", "http://[::1]:1/cb"), true);
-assert.equal(redirectUriMatches("http://localhost:43123/callback", loopback), false, "localhost does not match 127.0.0.1");
+assert.equal(
+  redirectUriMatches("http://localhost:43123/callback", loopback),
+  false,
+  "localhost does not match 127.0.0.1",
+);
 assert.equal(redirectUriMatches("https://127.0.0.1:43123/callback", loopback), false, "scheme must match");
 assert.equal(redirectUriMatches("http://127.0.0.1:43123/other", loopback), false, "path must match");
 assert.equal(redirectUriMatches("http://127.0.0.1:43123/callback?x=1", loopback), false, "query must match");
-assert.equal(redirectUriMatches("https://chatgpt.com:444/cb", "https://chatgpt.com/cb"), false, "no relaxation off loopback");
-assert.equal(redirectUriMatches("https://chatgpt.com/cb/", "https://chatgpt.com/cb"), false, "exact match off loopback");
+assert.equal(
+  redirectUriMatches("https://chatgpt.com:444/cb", "https://chatgpt.com/cb"),
+  false,
+  "no relaxation off loopback",
+);
+assert.equal(
+  redirectUriMatches("https://chatgpt.com/cb/", "https://chatgpt.com/cb"),
+  false,
+  "exact match off loopback",
+);
 assert.equal(redirectUriMatches("not a url", loopback), false);
 assert.equal(redirectUriMatches(loopback, "not a url"), false);
 // Only the port is relaxed: a fragment on the registered URI is not ignored either.
-assert.equal(redirectUriMatches("http://127.0.0.1:50000/callback", "http://127.0.0.1:43123/callback#f"), false, "registered fragment");
+assert.equal(
+  redirectUriMatches("http://127.0.0.1:50000/callback", "http://127.0.0.1:43123/callback#f"),
+  false,
+  "registered fragment",
+);
+
 // A requested URI with a fragment or userinfo never matches, even one registered verbatim.
 for (const [requested, registered] of [
   ["http://127.0.0.1:43123/callback#f", loopback],
@@ -54,10 +71,17 @@ for (const [requested, registered] of [
   ["http://user@127.0.0.1:43123/callback", "http://user@127.0.0.1:43123/callback"],
   ["https://user@chatgpt.com/cb", "https://user@chatgpt.com/cb"],
 ] as const) {
-  assert.equal(redirectUriMatches(requested, registered), false, `${JSON.stringify(requested)} against ${JSON.stringify(registered)}`);
+  assert.equal(
+    redirectUriMatches(requested, registered),
+    false,
+    `${JSON.stringify(requested)} against ${JSON.stringify(registered)}`,
+  );
 }
 // An "@" outside the authority is not userinfo.
-assert.equal(redirectUriMatches("http://127.0.0.1:50000/callback?u=a@b", "http://127.0.0.1:43123/callback?u=a@b"), true);
+assert.equal(
+  redirectUriMatches("http://127.0.0.1:50000/callback?u=a@b", "http://127.0.0.1:43123/callback?u=a@b"),
+  true,
+);
 assert.equal(redirectUriMatches("http://127.0.0.1:50000/a@b", "http://127.0.0.1:43123/a@b"), true);
 
 // constantTimeEqual has exactly the semantics of ===, including for lone surrogates, which UTF-8
@@ -111,11 +135,36 @@ const nowSeconds = Math.floor(Date.now() / 1000);
 const clients = new Map<string, OAuthClientInformationFull>([
   ["two-uris", { client_id: "two-uris", redirect_uris: ["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"] }],
   ["one-uri", { client_id: "one-uri", redirect_uris: [loopback] }],
-  ["secret", { client_id: "secret", redirect_uris: [loopback], client_secret: "s3cret", client_secret_expires_at: nowSeconds + 3600 }],
-  ["expired", { client_id: "expired", redirect_uris: [loopback], client_secret: "s3cret", client_secret_expires_at: nowSeconds - 10 }],
-  ["no-expiry", { client_id: "no-expiry", redirect_uris: [loopback], client_secret: "s3cret", client_secret_expires_at: 0 }],
+  [
+    "secret",
+    {
+      client_id: "secret",
+      redirect_uris: [loopback],
+      client_secret: "s3cret",
+      client_secret_expires_at: nowSeconds + 3600,
+    },
+  ],
+  [
+    "expired",
+    {
+      client_id: "expired",
+      redirect_uris: [loopback],
+      client_secret: "s3cret",
+      client_secret_expires_at: nowSeconds - 10,
+    },
+  ],
+  [
+    "no-expiry",
+    { client_id: "no-expiry", redirect_uris: [loopback], client_secret: "s3cret", client_secret_expires_at: 0 },
+  ],
   // Registrations /register now refuses but a store may still hold from before.
-  ["oddly-registered", { client_id: "oddly-registered", redirect_uris: ["http://127.0.0.1:43125/cb#frag", "http://user@127.0.0.1:43126/cb"] }],
+  [
+    "oddly-registered",
+    {
+      client_id: "oddly-registered",
+      redirect_uris: ["http://127.0.0.1:43125/cb#frag", "http://user@127.0.0.1:43126/cb"],
+    },
+  ],
   ["sole-fragment", { client_id: "sole-fragment", redirect_uris: ["http://127.0.0.1:43127/cb#frag"] }],
   ["sole-userinfo", { client_id: "sole-userinfo", redirect_uris: ["http://user@127.0.0.1:43128/cb"] }],
 ]);
@@ -129,25 +178,30 @@ const fakeProvider: OAuthServerProvider = {
   clientsStore: {
     getClient(clientId) {
       if (clientId === "explodes") throw new Error("store unavailable");
+
       return clients.get(clientId);
     },
     registerClient(client) {
       if (registerFailure) throw registerFailure;
+
       return { ...client, client_id: "registered", client_id_issued_at: nowSeconds };
     },
   },
   async authorize(_client, params, res: Response) {
     calls.authorize.push(params);
     if (authorizeFailure) throw authorizeFailure;
+
     res.status(200).send("approval page");
   },
   async challengeForAuthorizationCode(_client, code) {
     if (code !== "good-code") throw new OAuthHttpError(OAuthErrorCode.InvalidGrant, "Invalid authorization code");
+
     return rfcChallenge;
   },
   async exchangeAuthorizationCode(_client, _code, codeVerifier) {
     calls.exchange.push({ codeVerifier });
     if (exchangeFailure) throw exchangeFailure;
+
     return tokens;
   },
   async exchangeRefreshToken() {
@@ -162,21 +216,27 @@ const fakeProvider: OAuthServerProvider = {
 async function listen(app: express.Express): Promise<{ server: Server; origin: string }> {
   const server = createHttpServer(app);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+
   return { server, origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 }
 
 const app = express();
 const { server, origin } = await listen(app);
-app.use(oauthRoutes({
-  provider: fakeProvider,
-  issuerUrl: new URL(origin),
-  baseUrl: new URL(origin),
-  resourceServerUrl: new URL(`${origin}/mcp`),
-  scopesSupported: ["devspace"],
-  resourceName: "DevSpace",
-}));
+app.use(
+  oauthRoutes({
+    provider: fakeProvider,
+    issuerUrl: new URL(origin),
+    baseUrl: new URL(origin),
+    resourceServerUrl: new URL(`${origin}/mcp`),
+    scopesSupported: ["devspace"],
+    resourceName: "DevSpace",
+  }),
+);
 
-async function request(path: string, init: RequestInit = {}): Promise<{ status: number; headers: Headers; body: unknown }> {
+async function request(
+  path: string,
+  init: RequestInit = {},
+): Promise<{ status: number; headers: Headers; body: unknown }> {
   const response = await fetch(`${origin}${path}`, { redirect: "manual", ...init });
   const text = await response.text();
   let body: unknown = text;
@@ -185,6 +245,7 @@ async function request(path: string, init: RequestInit = {}): Promise<{ status: 
   } catch {
     // not JSON
   }
+
   return { status: response.status, headers: response.headers, body };
 }
 
@@ -207,6 +268,7 @@ function authorizeQuery(overrides: Record<string, string | undefined>): string {
     ...overrides,
   };
   const entries = Object.entries(params).filter((entry): entry is [string, string] => entry[1] !== undefined);
+
   return `/authorize?${new URLSearchParams(entries).toString()}`;
 }
 
@@ -227,13 +289,21 @@ try {
     const rejected = await request(authorizeQuery({ client_id: "oddly-registered", redirect_uri: redirectUri }));
     assert.equal(rejected.status, 400, redirectUri);
     assert.equal(rejected.headers.get("location"), null, redirectUri);
-    assert.deepEqual(rejected.body, { error: "invalid_request", error_description: "Unregistered redirect_uri" }, redirectUri);
+    assert.deepEqual(
+      rejected.body,
+      { error: "invalid_request", error_description: "Unregistered redirect_uri" },
+      redirectUri,
+    );
   }
   for (const clientId of ["sole-fragment", "sole-userinfo"]) {
     const rejected = await request(authorizeQuery({ client_id: clientId }));
     assert.equal(rejected.status, 400, clientId);
     assert.equal(rejected.headers.get("location"), null, clientId);
-    assert.deepEqual(rejected.body, { error: "invalid_request", error_description: "Registered redirect_uri is not usable" }, clientId);
+    assert.deepEqual(
+      rejected.body,
+      { error: "invalid_request", error_description: "Registered redirect_uri is not usable" },
+      clientId,
+    );
   }
   assert.equal(calls.authorize.length, 0);
 
@@ -253,7 +323,13 @@ try {
     resource: `${origin}/mcp`,
   });
   assert.equal(approved.status, 200);
-  assert.deepEqual(Object.keys(calls.authorize[0]).sort(), ["codeChallenge", "redirectUri", "resource", "scopes", "state"]);
+  assert.deepEqual(Object.keys(calls.authorize[0]).sort(), [
+    "codeChallenge",
+    "redirectUri",
+    "resource",
+    "scopes",
+    "state",
+  ]);
   assert.deepEqual(calls.authorize[0].scopes, ["devspace"]);
   assert.equal(calls.authorize[0].redirectUri, loopback);
   assert.equal(calls.authorize[0].state, undefined);
@@ -263,33 +339,44 @@ try {
   authorizeFailure = new Error("provider bug");
   const crashed = await request(authorizeQuery({}));
   assert.equal(crashed.status, 302);
+
   const crashedLocation = new URL(crashed.headers.get("location") ?? "");
   assert.deepEqual(Object.fromEntries(crashedLocation.searchParams), {
     error: "server_error",
     error_description: "Internal Server Error",
     state: "s",
   });
+
   // An empty state is not echoed.
   authorizeFailure = new OAuthHttpError(OAuthErrorCode.InvalidRequest, "Requested scope is not supported");
   const emptyState = new URL((await request(authorizeQuery({ state: "" }))).headers.get("location") ?? "");
   assert.deepEqual([...emptyState.searchParams.keys()], ["error", "error_description"]);
+
   authorizeFailure = undefined;
 
   // Client authentication: secret present, matching, and unexpired, in that order.
   const codeGrant = { grant_type: "authorization_code", code: "good-code", code_verifier: rfcVerifier };
   assert.deepEqual((await form("/token", { ...codeGrant, client_id: "secret" })).body, {
-    error: "invalid_client", error_description: "Client secret is required",
+    error: "invalid_client",
+    error_description: "Client secret is required",
   });
   assert.deepEqual((await form("/token", { ...codeGrant, client_id: "secret", client_secret: "s3cres" })).body, {
-    error: "invalid_client", error_description: "Invalid client_secret",
+    error: "invalid_client",
+    error_description: "Invalid client_secret",
   });
+
   const expired = await form("/token", { ...codeGrant, client_id: "expired", client_secret: "s3cret" });
   assert.equal(expired.status, 400);
   assert.equal(expired.headers.get("cache-control"), null);
   assert.deepEqual(expired.body, { error: "invalid_client", error_description: "Client secret has expired" });
-  assert.deepEqual((await form("/token", { ...codeGrant, client_id: "expired", client_secret: "wrong!" })).body, {
-    error: "invalid_client", error_description: "Invalid client_secret",
-  }, "the secret is checked before its expiry");
+  assert.deepEqual(
+    (await form("/token", { ...codeGrant, client_id: "expired", client_secret: "wrong!" })).body,
+    {
+      error: "invalid_client",
+      error_description: "Invalid client_secret",
+    },
+    "the secret is checked before its expiry",
+  );
   // client_secret_expires_at 0 means the secret does not expire.
   assert.equal((await form("/token", { ...codeGrant, client_id: "no-expiry", client_secret: "s3cret" })).status, 200);
 
@@ -299,8 +386,12 @@ try {
   assert.equal(exchanged.status, 200);
   assert.equal(exchanged.headers.get("cache-control"), "no-store");
   assert.deepEqual(calls.exchange, [{ codeVerifier: undefined }]);
+
   const wrongVerifier = await form("/token", { ...codeGrant, code_verifier: `${rfcVerifier}x`, client_id: "one-uri" });
-  assert.deepEqual(wrongVerifier.body, { error: "invalid_grant", error_description: "code_verifier does not match the challenge" });
+  assert.deepEqual(wrongVerifier.body, {
+    error: "invalid_grant",
+    error_description: "code_verifier does not match the challenge",
+  });
   assert.equal(calls.exchange.length, 1, "a failed PKCE check never reaches the provider");
 
   // /token: a provider failure that is not an OAuth error is an opaque 500.
@@ -309,6 +400,7 @@ try {
   assert.equal(tokenCrash.status, 500);
   assert.equal(tokenCrash.headers.get("cache-control"), "no-store");
   assert.deepEqual(tokenCrash.body, { error: "server_error", error_description: "Internal Server Error" });
+
   exchangeFailure = undefined;
 
   // /token: an endpoint answers 400 for any OAuth error other than server_error, including the
@@ -323,37 +415,64 @@ try {
 
   // /register: store policy errors keep their code; other failures are opaque 500s.
   const registration = { redirect_uris: [loopback], token_endpoint_auth_method: "none" };
-  const postRegistration = () => request("/register", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(registration),
-  });
+  const postRegistration = () =>
+    request("/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(registration),
+    });
   registerFailure = new OAuthHttpError(OAuthErrorCode.InvalidClientMetadata, "Client registration capacity reached");
-  assert.deepEqual((await postRegistration()).body, { error: "invalid_client_metadata", error_description: "Client registration capacity reached" });
+  assert.deepEqual((await postRegistration()).body, {
+    error: "invalid_client_metadata",
+    error_description: "Client registration capacity reached",
+  });
+
   registerFailure = new Error("disk full");
   const registerCrash = await postRegistration();
   assert.equal(registerCrash.status, 500);
   assert.deepEqual(registerCrash.body, { error: "server_error", error_description: "Internal Server Error" });
+
   registerFailure = undefined;
   const publicClient = await postRegistration();
   assert.equal(publicClient.status, 201);
-  assert.deepEqual(Object.keys(publicClient.body as object).sort(), ["client_id", "client_id_issued_at", "redirect_uris", "token_endpoint_auth_method"]);
+  assert.deepEqual(Object.keys(publicClient.body as object).sort(), [
+    "client_id",
+    "client_id_issued_at",
+    "redirect_uris",
+    "token_endpoint_auth_method",
+  ]);
+
   // /register: a redirect URI with a fragment or userinfo is refused before the store is asked,
   // with the same parser-aware check /authorize uses.
   registerFailure = new Error("the store must not be reached");
-  for (const uri of ["http://127.0.0.1:1/cb#", "http://:@127.0.0.1:1/cb", "http:\\\\@127.0.0.1:1/cb", "https://user@chatgpt.com/cb"]) {
+  for (const uri of [
+    "http://127.0.0.1:1/cb#",
+    "http://:@127.0.0.1:1/cb",
+    "http:\\\\@127.0.0.1:1/cb",
+    "https://user@chatgpt.com/cb",
+  ]) {
     const refused = await request("/register", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ redirect_uris: [loopback, uri] }),
     });
     assert.equal(refused.status, 400, uri);
-    assert.deepEqual(refused.body, { error: "invalid_redirect_uri", error_description: "Client redirect_uri must not contain a fragment or userinfo" }, uri);
+    assert.deepEqual(
+      refused.body,
+      {
+        error: "invalid_redirect_uri",
+        error_description: "Client redirect_uri must not contain a fragment or userinfo",
+      },
+      uri,
+    );
   }
   registerFailure = undefined;
 
   // A preflight without requested headers advertises none, but still varies on them.
-  const preflight = await request("/revoke", { method: "OPTIONS", headers: { origin: "https://client.example", "access-control-request-method": "POST" } });
+  const preflight = await request("/revoke", {
+    method: "OPTIONS",
+    headers: { origin: "https://client.example", "access-control-request-method": "POST" },
+  });
   assert.equal(preflight.status, 204);
   assert.equal(preflight.headers.get("access-control-allow-headers"), null);
   assert.equal(preflight.headers.get("vary"), "Access-Control-Request-Headers");
@@ -366,7 +485,10 @@ try {
     if (result.status === 429) limited = result;
   }
   assert.ok(limited, "registration is rate limited");
-  assert.deepEqual(limited.body, { error: "too_many_requests", error_description: "You have exceeded the rate limit for client registration requests" });
+  assert.deepEqual(limited.body, {
+    error: "too_many_requests",
+    error_description: "You have exceeded the rate limit for client registration requests",
+  });
   assert.equal(limited.headers.get("ratelimit-remaining"), "0");
 } finally {
   await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -376,21 +498,39 @@ try {
 
 {
   const realProvider = new SingleUserOAuthProvider(
-    { ownerToken: "owner-token-for-tests-only", accessTokenTtlSeconds: 60, refreshTokenTtlSeconds: 60, scopes: ["devspace"], allowedRedirectHosts: [] },
+    {
+      ownerToken: "owner-token-for-tests-only",
+      accessTokenTtlSeconds: 60,
+      refreshTokenTtlSeconds: 60,
+      scopes: ["devspace"],
+      allowedRedirectHosts: [],
+    },
     new URL("http://127.0.0.1:1/mcp"),
   );
   const metadataUrl = "http://127.0.0.1:1/.well-known/oauth-protected-resource/mcp";
   const bearerApp = express();
-  bearerApp.get("/provider", requireBearerAuth({ verifier: realProvider, requiredScopes: ["devspace"], resourceMetadataUrl: metadataUrl }), (_req, res) => {
-    res.json({ ok: true });
-  });
-  bearerApp.get("/crashing", requireBearerAuth({
-    verifier: { verifyAccessToken: async () => { throw new Error("verifier bug"); } },
-    requiredScopes: ["devspace"],
-    resourceMetadataUrl: metadataUrl,
-  }), (_req, res) => {
-    res.json({ ok: true });
-  });
+  bearerApp.get(
+    "/provider",
+    requireBearerAuth({ verifier: realProvider, requiredScopes: ["devspace"], resourceMetadataUrl: metadataUrl }),
+    (_req, res) => {
+      res.json({ ok: true });
+    },
+  );
+  bearerApp.get(
+    "/crashing",
+    requireBearerAuth({
+      verifier: {
+        verifyAccessToken: async () => {
+          throw new Error("verifier bug");
+        },
+      },
+      requiredScopes: ["devspace"],
+      resourceMetadataUrl: metadataUrl,
+    }),
+    (_req, res) => {
+      res.json({ ok: true });
+    },
+  );
   // The static-key-first verifier used by /mcp, over fake verifiers.
   const verified = (clientId: string) => ({ token: "t", clientId, scopes: ["devspace"], expiresAt: nowSeconds + 3600 });
   const invalid = (description: string) => async (): Promise<never> => {
@@ -403,21 +543,51 @@ try {
   const staticKeys = {
     rejecting: { verifyAccessToken: invalid("Invalid or expired static API key") },
     crashing: { verifyAccessToken: crash("static key store unavailable") },
-    failingOtherwise: { verifyAccessToken: async (): Promise<never> => { throw new OAuthHttpError(OAuthErrorCode.ServerError, "static key store unavailable"); } },
+    failingOtherwise: {
+      verifyAccessToken: async (): Promise<never> => {
+        throw new OAuthHttpError(OAuthErrorCode.ServerError, "static key store unavailable");
+      },
+    },
   };
   const oauthVerifiers = {
-    rejecting: { verifyAccessToken: async (token: string) => { oauthCalls.push(token); return invalid("Invalid or expired access token")(); } },
-    accepting: { verifyAccessToken: async (token: string) => { oauthCalls.push(token); return verified("oauth-client"); } },
-    crashing: { verifyAccessToken: async (token: string) => { oauthCalls.push(token); return crash("oauth store unavailable")(); } },
+    rejecting: {
+      verifyAccessToken: async (token: string) => {
+        oauthCalls.push(token);
+
+        return invalid("Invalid or expired access token")();
+      },
+    },
+    accepting: {
+      verifyAccessToken: async (token: string) => {
+        oauthCalls.push(token);
+
+        return verified("oauth-client");
+      },
+    },
+    crashing: {
+      verifyAccessToken: async (token: string) => {
+        oauthCalls.push(token);
+
+        return crash("oauth store unavailable")();
+      },
+    },
   };
-  const composite = (path: string, staticVerifier: { verifyAccessToken(token: string): Promise<never> }, oauthVerifier: { verifyAccessToken(token: string): Promise<ReturnType<typeof verified>> }) => {
-    bearerApp.get(path, requireBearerAuth({
-      verifier: staticKeyFirstVerifier(staticVerifier, oauthVerifier),
-      requiredScopes: ["devspace"],
-      resourceMetadataUrl: metadataUrl,
-    }), (req, res) => {
-      res.json({ clientId: req.auth?.clientId });
-    });
+  const composite = (
+    path: string,
+    staticVerifier: { verifyAccessToken(token: string): Promise<never> },
+    oauthVerifier: { verifyAccessToken(token: string): Promise<ReturnType<typeof verified>> },
+  ) => {
+    bearerApp.get(
+      path,
+      requireBearerAuth({
+        verifier: staticKeyFirstVerifier(staticVerifier, oauthVerifier),
+        requiredScopes: ["devspace"],
+        resourceMetadataUrl: metadataUrl,
+      }),
+      (req, res) => {
+        res.json({ clientId: req.auth?.clientId });
+      },
+    );
   };
   composite("/both-reject", staticKeys.rejecting, oauthVerifiers.rejecting);
   composite("/oauth-accepts", staticKeys.rejecting, oauthVerifiers.accepting);
@@ -428,7 +598,8 @@ try {
 
   const bearer = await listen(bearerApp);
   try {
-    const get = (path: string, token: string) => fetch(`${bearer.origin}${path}`, { headers: { authorization: `Bearer ${token}` } });
+    const get = (path: string, token: string) =>
+      fetch(`${bearer.origin}${path}`, { headers: { authorization: `Bearer ${token}` } });
     const staticToken = "obsk_fake";
 
     // Both reject: a 401 that reports the static-key reason, after the OAuth verifier was tried.
@@ -439,7 +610,10 @@ try {
       bothReject.headers.get("www-authenticate"),
       `Bearer error="invalid_token", error_description="Invalid or expired static API key", scope="devspace", resource_metadata="${metadataUrl}"`,
     );
-    assert.deepEqual(await bothReject.json(), { error: "invalid_token", error_description: "Invalid or expired static API key" });
+    assert.deepEqual(await bothReject.json(), {
+      error: "invalid_token",
+      error_description: "Invalid or expired static API key",
+    });
     assert.equal(oauthCalls.length, 1, "the OAuth verifier is still tried");
 
     // A prefixed token the OAuth verifier accepts is accepted.
@@ -450,6 +624,7 @@ try {
     const staticCrash = await get("/static-crashes", staticToken);
     assert.equal(staticCrash.status, 500);
     assert.equal(staticCrash.headers.get("www-authenticate"), null);
+
     const staticServerError = await get("/static-fails-otherwise", staticToken);
     assert.equal(staticServerError.status, 500);
     assert.equal(staticServerError.headers.get("www-authenticate"), null);
@@ -464,7 +639,10 @@ try {
     oauthCalls.length = 0;
     const unprefixed = await get("/unprefixed", "not-a-static-key");
     assert.equal(unprefixed.status, 401);
-    assert.deepEqual(await unprefixed.json(), { error: "invalid_token", error_description: "Invalid or expired access token" });
+    assert.deepEqual(await unprefixed.json(), {
+      error: "invalid_token",
+      error_description: "Invalid or expired access token",
+    });
     assert.equal(oauthCalls.length, 1);
 
     const rejected = await fetch(`${bearer.origin}/provider`, { headers: { authorization: "Bearer unknown" } });
@@ -473,7 +651,10 @@ try {
       rejected.headers.get("www-authenticate"),
       `Bearer error="invalid_token", error_description="Invalid or expired access token", scope="devspace", resource_metadata="${metadataUrl}"`,
     );
-    assert.deepEqual(await rejected.json(), { error: "invalid_token", error_description: "Invalid or expired access token" });
+    assert.deepEqual(await rejected.json(), {
+      error: "invalid_token",
+      error_description: "Invalid or expired access token",
+    });
 
     // Anything a verifier throws that is not an OAuth error is a 500 without a challenge, which is
     // why every DevSpace verifier throws OAuthHttpError.

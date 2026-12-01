@@ -13,17 +13,20 @@ export function useHostContext(app: App | null): HostContext | undefined {
 
   useEffect(() => {
     if (!app) return;
+
     setHostContext(app.getHostContext());
     const onChange = (changed: Partial<HostContext>) => {
       setHostContext((previous) => ({ ...previous, ...changed }) as HostContext);
     };
     app.addEventListener("hostcontextchanged", onChange);
+
     return () => app.removeEventListener("hostcontextchanged", onChange);
   }, [app]);
 
   const insets = hostContext?.safeAreaInsets;
   useEffect(() => {
     if (!insets) return;
+
     document.body.style.padding = `${insets.top}px ${insets.right}px ${insets.bottom}px ${insets.left}px`;
   }, [insets?.top, insets?.right, insets?.bottom, insets?.left]);
 

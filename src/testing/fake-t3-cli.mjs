@@ -21,23 +21,28 @@ function parseOptions(tokens, { flags = [], values = [], repeatable = [] }) {
       options._.push(token);
       continue;
     }
+
     const [name, inline] = token.slice(2).split(/=(.*)/s, 2);
     if (flags.includes(name)) {
       options[name] = true;
       continue;
     }
     if (!values.includes(name) && !repeatable.includes(name)) throw new CliError(2, `Unknown option: --${name}`);
+
     const value = inline ?? tokens[++index];
     if (value === undefined) throw new CliError(2, `Missing value for --${name}`);
+
     if (repeatable.includes(name)) (options[name] ??= []).push(value);
     else options[name] = value;
   }
+
   return options;
 }
 
 function parseTtl(value) {
   const match = /^(\d+)\s*(ms|s|m|h|d)?$/.exec(value.trim());
   if (!match) throw new CliError(2, `Invalid --ttl: ${value}`);
+
   return Number(match[1]) * TTL_UNITS[match[2] ?? "s"];
 }
 
@@ -53,6 +58,7 @@ async function admin(base, method, path, body) {
     throw new CliError(1, "T3 Code server is not reachable.");
   }
   const text = await response.text();
+
   return { status: response.status, body: text ? JSON.parse(text) : null };
 }
 
@@ -62,6 +68,7 @@ function write(text) {
 
 async function main(argv) {
   if (argv[0] !== "--admin" || !argv[1]) throw new CliError(2, "fake-t3-cli: missing --admin <url>");
+
   const base = argv[1].replace(/\/+$/, "");
   const args = argv.slice(2);
   await admin(base, "POST", "cli/invocation", { args, envNames: Object.keys(process.env) });
@@ -75,8 +82,10 @@ async function main(argv) {
       ttlMs: parseTtl(options.ttl ?? "5m"),
     });
     if (pairing.status !== 200) throw new CliError(1, "Failed to create a pairing credential.");
+
     if (options.json) await write(`${JSON.stringify(pairing.body, null, 2)}\n`);
     else await write(`Created pairing credential ${pairing.body.id}.\nCredential: ${pairing.body.credential}\n`);
+
     return;
   }
   if (group === "auth" && noun === "session" && verb === "list") {
@@ -84,17 +93,22 @@ async function main(argv) {
     const sessions = await admin(base, "GET", "cli/sessions");
     if (options.json) await write(`${JSON.stringify(sessions.body, null, 2)}\n`);
     else await write(sessions.body.map((session) => `${session.sessionId}  ${session.client.label}\n`).join(""));
+
     return;
   }
   if (group === "auth" && noun === "session" && verb === "revoke") {
     const options = parseOptions(rest, {});
     const sessionId = options._[0];
     if (!sessionId || options._.length > 1) throw new CliError(2, "Usage: t3 auth session revoke <sessionId>");
+
     const revoked = await admin(base, "POST", "cli/sessions/revoke", { sessionId });
     if (revoked.status !== 200) throw new CliError(1, `Session ${sessionId} was not found.`);
+
     await write(`Revoked session ${sessionId}.\n\n`);
+
     return;
   }
+
   throw new CliError(2, `Unknown command: t3 ${args.join(" ")}`);
 }
 

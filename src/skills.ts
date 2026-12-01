@@ -1,11 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve, sep } from "node:path";
-import {
-  loadSkills,
-  type Skill,
-  type LoadSkillsResult,
-} from "@earendil-works/pi-coding-agent";
+import { loadSkills, type Skill, type LoadSkillsResult } from "@earendil-works/pi-coding-agent";
 import type { ServerConfig } from "./config.js";
 import { canonicalTarget, expandHomePath, isPathInsideRoot } from "./roots.js";
 
@@ -47,19 +43,27 @@ export interface AutoloadedSkillDocument {
 export async function loadAutoloadSkillDocuments(config: ServerConfig): Promise<AutoloadedSkillDocument[]> {
   const names = config.autoLoadSkills ?? [];
   if (!config.skillsEnabled || names.length === 0) return [];
+
   const { skills } = loadWorkspaceSkills(config, config.agentDir);
   const documents: AutoloadedSkillDocument[] = [];
   for (const name of names) {
     const skill = skills.find((candidate) => candidate.name === name && !candidate.disableModelInvocation);
     if (!skill) continue;
+
     try {
       const file = await stat(skill.filePath);
       if (!file.isFile() || file.size > MAX_AUTOLOAD_SKILL_BYTES) continue;
-      documents.push({ name, path: formatPathForPrompt(skill.filePath), content: await readFile(skill.filePath, "utf8") });
+
+      documents.push({
+        name,
+        path: formatPathForPrompt(skill.filePath),
+        content: await readFile(skill.filePath, "utf8"),
+      });
     } catch {
       continue;
     }
   }
+
   return documents;
 }
 
@@ -104,10 +108,7 @@ export function resolveSkillReadPath(
   return undefined;
 }
 
-export function markSkillActivated(
-  activatedSkillDirs: Set<string>,
-  skill: Skill,
-): void {
+export function markSkillActivated(activatedSkillDirs: Set<string>, skill: Skill): void {
   activatedSkillDirs.add(canonicalTarget(resolve(skill.baseDir)));
 }
 
@@ -117,7 +118,10 @@ export function formatPathForPrompt(path: string): string {
 
   if (resolvedPath === home) return "~";
   if (resolvedPath.startsWith(`${home}${sep}`)) {
-    return `~/${resolvedPath.slice(home.length + 1).split(sep).join("/")}`;
+    return `~/${resolvedPath
+      .slice(home.length + 1)
+      .split(sep)
+      .join("/")}`;
   }
 
   return resolvedPath.split(sep).join("/");

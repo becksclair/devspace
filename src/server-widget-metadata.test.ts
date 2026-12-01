@@ -5,11 +5,7 @@ const workspaceAppUri = workspaceAppResourceUri({
   file: "assets/workspace-app-abc123.js",
   css: ["assets/workspace-app-def456.css"],
 });
-const fullMetadata = toolWidgetDescriptorMeta(
-  { widgets: "full" },
-  "search",
-  workspaceAppUri,
-)._meta;
+const fullMetadata = toolWidgetDescriptorMeta({ widgets: "full" }, "search", workspaceAppUri)._meta;
 
 assert.match(workspaceAppUri, /^ui:\/\/devspace\/workspace-app-[a-f0-9]{12}\.html$/);
 assert.equal(fullMetadata["openai/outputTemplate"], workspaceAppUri);
@@ -34,7 +30,6 @@ assert.notEqual(
   }),
 );
 
-
 const workspaceOpenMetadata = toolWidgetDescriptorMeta(
   { widgets: "workspace" },
   "workspace_open",
@@ -53,16 +48,9 @@ assert.deepEqual(toolWidgetDescriptorMeta({ widgets: "off" }, "search"), {
 assert.deepEqual(toolWidgetDescriptorMeta({ widgets: "changes" }, "search", workspaceAppUri), {
   _meta: {},
 });
-assert.throws(
-  () => toolWidgetDescriptorMeta({ widgets: "full" }, "search"),
-  /Widget resource URI is required/,
-);
+assert.throws(() => toolWidgetDescriptorMeta({ widgets: "full" }, "search"), /Widget resource URI is required/);
 
-const changesMetadata = toolWidgetDescriptorMeta(
-  { widgets: "changes" },
-  "show_changes",
-  workspaceAppUri,
-)._meta;
+const changesMetadata = toolWidgetDescriptorMeta({ widgets: "changes" }, "show_changes", workspaceAppUri)._meta;
 
 assert.equal(changesMetadata["openai/outputTemplate"], workspaceAppUri);
 assert.equal(changesMetadata.ui?.resourceUri, workspaceAppUri);

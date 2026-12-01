@@ -6,9 +6,18 @@
   /* Status text colours: the MCP Apps variable, the legacy name, then the hue mixed into the
      host's primary text colour, which keeps contrast on the host's background in either theme
      (and on the dark fallback backgrounds when the host sends no variables). */
-  --status-success: var(--color-text-success, var(--color-success-text, color-mix(in srgb, #16a34a 50%, var(--color-text-primary, #f5f5f6))));
-  --status-danger: var(--color-text-danger, var(--color-danger-text, color-mix(in srgb, #dc2626 50%, var(--color-text-primary, #f5f5f6))));
-  --status-info: var(--color-text-info, var(--color-accent-primary, color-mix(in srgb, #2563eb 50%, var(--color-text-primary, #f5f5f6))));
+  --status-success: var(
+    --color-text-success,
+    var(--color-success-text, color-mix(in srgb, #16a34a 50%, var(--color-text-primary, #f5f5f6)))
+  );
+  --status-danger: var(
+    --color-text-danger,
+    var(--color-danger-text, color-mix(in srgb, #dc2626 50%, var(--color-text-primary, #f5f5f6)))
+  );
+  --status-info: var(
+    --color-text-info,
+    var(--color-accent-primary, color-mix(in srgb, #2563eb 50%, var(--color-text-primary, #f5f5f6)))
+  );
 }
 
 * {
@@ -94,12 +103,11 @@ body {
   place-items: center;
   border: 1px solid color-mix(in srgb, var(--color-border-primary, #3a3a40) 55%, transparent);
   border-radius: 8px;
-  background:
-    linear-gradient(
-      180deg,
-      color-mix(in srgb, var(--color-background-tertiary, #3a3a42) 72%, transparent),
-      color-mix(in srgb, var(--color-background-primary, #17181c) 90%, transparent)
-    );
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--color-background-tertiary, #3a3a42) 72%, transparent),
+    color-mix(in srgb, var(--color-background-primary, #17181c) 90%, transparent)
+  );
   color: var(--color-text-primary, #f5f5f6);
 }
 
@@ -538,8 +546,14 @@ body {
 }
 
 @keyframes activity-pulse {
-  from { opacity: 0.42; transform: scale(0.78); }
-  to { opacity: 1; transform: scale(1); }
+  from {
+    opacity: 0.42;
+    transform: scale(0.78);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 .activity-main {

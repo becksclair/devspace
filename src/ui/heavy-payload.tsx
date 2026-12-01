@@ -5,33 +5,23 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { FileStream, getFiletypeFromFileName } from "@pierre/diffs";
 import type { FileStreamOptions } from "@pierre/diffs";
 import { PatchDiff } from "@pierre/diffs/react";
-import {
-  isEditTool,
-  isReadTool,
-  isWriteTool,
-  payloadText,
-  summaryNumber,
-  type ToolResultCard,
-} from "./card-types.js";
+import { isEditTool, isReadTool, isWriteTool, payloadText, summaryNumber, type ToolResultCard } from "./card-types.js";
 import { CODE_THEMES, useHighlighterFailure } from "./highlighter.js";
 import { PlainFallback, StatusLine, type ThemeType } from "./payload-fallback.js";
 import { PREFERRED_HIGHLIGHTER, renderFailureMessage } from "./render-fallback.js";
 
-export default function HeavyPayload({
-  card,
-  themeType,
-}: {
-  card: ToolResultCard;
-  themeType: ThemeType;
-}) {
+export default function HeavyPayload({ card, themeType }: { card: ToolResultCard; themeType: ThemeType }) {
   if (isEditTool(card.tool) || isWriteTool(card.tool)) {
     const patch = card.payload?.patch || card.payload?.diff;
     if (!patch) {
       // write_file results carry no diff; show the result message instead.
       const message = payloadText(card.payload);
-      return message
-        ? <pre className={`text-payload ${card.tool}`}>{message}</pre>
-        : <StatusLine message="Diff payload is not available." />;
+
+      return message ? (
+        <pre className={`text-payload ${card.tool}`}>{message}</pre>
+      ) : (
+        <StatusLine message="Diff payload is not available." />
+      );
     }
 
     return <DiffPayload patch={patch} path={card.path} tool={card.tool} themeType={themeType} />;
@@ -80,6 +70,7 @@ function FilePayload({
   useEffect(() => {
     const wrapper = wrapperRef.current;
     if (!wrapper) return;
+
     setFailure(null);
 
     const fileStream = new FileStream({
@@ -104,6 +95,7 @@ function FilePayload({
       },
       (error: unknown) => {
         if (disposed) return;
+
         fileStream.cleanUp();
         target.remove();
         setFailure(renderFailureMessage(error));
@@ -118,6 +110,7 @@ function FilePayload({
   }, [fileOptions, path, startLine, text]);
 
   if (failure) return <PlainFallback message={failure} text={text} tool="read_file" />;
+
   return <div ref={wrapperRef} className="pierre-file" />;
 }
 

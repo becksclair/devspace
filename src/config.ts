@@ -118,6 +118,7 @@ function parsePort(value: string | number | undefined): number {
 function parseAllowedRoots(value: string | string[] | undefined): string[] {
   if (Array.isArray(value)) {
     const roots = value.map((entry) => entry.trim()).filter(Boolean);
+
     return (roots.length > 0 ? roots : [process.cwd()]).map((root) => resolve(expandHomePath(root)));
   }
 
@@ -128,15 +129,24 @@ function parseAllowedRoots(value: string | string[] | undefined): string[] {
       .filter(Boolean) ?? [];
 
   const roots = rawRoots.length > 0 ? rawRoots : [process.cwd()];
+
   return roots.map((root) => resolve(expandHomePath(root)));
 }
 
-function parseRootPolicies(files: { roots?: RootPolicy[]; allowedRoots?: string[] }, env: NodeJS.ProcessEnv): NormalizedRootPolicy[] {
+function parseRootPolicies(
+  files: { roots?: RootPolicy[]; allowedRoots?: string[] },
+  env: NodeJS.ProcessEnv,
+): NormalizedRootPolicy[] {
   const envPolicies = Boolean(env.DEVSPACE_ROOTS);
   const envLegacy = Boolean(env.DEVSPACE_ALLOWED_ROOTS);
   const filePolicies = Boolean(files.roots);
   const fileLegacy = Boolean(files.allowedRoots);
-  if ((envPolicies && envLegacy) || (filePolicies && fileLegacy) || (envPolicies && fileLegacy) || (envLegacy && filePolicies)) {
+  if (
+    (envPolicies && envLegacy) ||
+    (filePolicies && fileLegacy) ||
+    (envPolicies && fileLegacy) ||
+    (envLegacy && filePolicies)
+  ) {
     throw new Error("Root configuration cannot mix policy roots with legacy allowedRoots");
   }
   if (env.DEVSPACE_ROOTS) {
@@ -147,12 +157,14 @@ function parseRootPolicies(files: { roots?: RootPolicy[]; allowedRoots?: string[
       throw new Error("DEVSPACE_ROOTS must be valid JSON", { cause: error });
     }
     if (!Array.isArray(parsed)) throw new Error("DEVSPACE_ROOTS must be a JSON array");
+
     return normalizeRootPolicies(parsed as RootPolicy[]);
   }
   if (env.DEVSPACE_ALLOWED_ROOTS) {
     return normalizeRootPolicies(rootPoliciesFromStrings(parseAllowedRoots(env.DEVSPACE_ALLOWED_ROOTS)));
   }
   if (files.roots) return normalizeRootPolicies(files.roots);
+
   return normalizeRootPolicies(rootPoliciesFromStrings(parseAllowedRoots(files.allowedRoots)));
 }
 
@@ -173,6 +185,7 @@ function parseAllowedHosts(value: string | string[] | undefined, derivedHosts: s
 function normalizeAllowedHosts(rawHosts: string[], derivedHosts: string[]): string[] {
   const hosts = rawHosts.length > 0 ? rawHosts : derivedHosts;
   if (hosts.includes("*")) return ["*"];
+
   return Array.from(new Set(hosts.map((host) => host.trim()).filter(Boolean)));
 }
 
@@ -187,6 +200,7 @@ function parseMinimalTools(env: NodeJS.ProcessEnv): boolean {
     throw new Error(`Invalid DEVSPACE_TOOL_MODE: ${env.DEVSPACE_TOOL_MODE}`);
   }
   if (env.DEVSPACE_MINIMAL_TOOLS !== undefined) return parseBoolean(env.DEVSPACE_MINIMAL_TOOLS);
+
   return true;
 }
 
@@ -209,6 +223,7 @@ function configStringList(value: unknown, name: string): string[] {
   if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {
     throw new Error(`Invalid ${name} in config.json: expected an array of strings`);
   }
+
   return value;
 }
 
@@ -249,6 +264,7 @@ function parsePositiveInteger(value: string | undefined, fallback: number, name:
 function parseShellMode(value: string | undefined): ShellConfig["mode"] {
   if (!value || value === "service") return "service";
   if (value === "login") return "login";
+
   throw new Error(`Invalid DEVSPACE_SHELL_MODE: ${value}`);
 }
 
@@ -282,16 +298,22 @@ function parseTrustProxy(value: string | undefined, host: string): boolean | "lo
   const normalized = value?.trim().toLowerCase() ?? "";
   if (normalized === "") return isLoopbackHost(host) ? "loopback" : false;
   if (normalized === "loopback") return "loopback";
+
   return parseBoolean(normalized);
 }
 
 function isLoopbackHost(host: string): boolean {
-  const normalized = host.trim().replace(/^\[|\]$/g, "").toLowerCase();
+  const normalized = host
+    .trim()
+    .replace(/^\[|\]$/g, "")
+    .toLowerCase();
+
   return normalized === "localhost" || normalized === "::1" || /^127(?:\.\d{1,3}){3}$/.test(normalized);
 }
 
 function parseTerminalBackend(value: string | undefined): TerminalConfig["backend"] {
   if (!value || value === "tmux") return "tmux";
+
   throw new Error(`Invalid DEVSPACE_TERMINAL_BACKEND: ${value}`);
 }
 
@@ -303,7 +325,12 @@ function parseWidgetMode(value: string | undefined): WidgetMode {
 }
 
 export function parseDisabledCapabilities(value: string | undefined): Set<string> {
-  const raw = value?.split(",").map((entry) => entry.trim().toLowerCase()).filter(Boolean) ?? [];
+  const raw =
+    value
+      ?.split(",")
+      .map((entry) => entry.trim().toLowerCase())
+      .filter(Boolean) ?? [];
+
   return new Set(raw);
 }
 
@@ -317,6 +344,7 @@ export function parseSkyCuaConfig(env: NodeJS.ProcessEnv): SkyCuaConfig {
     ? resolve(expandHomePath(env.DEVSPACE_SKY_CUA_BIN.trim()))
     : join(projectRoot, "bin/sky-cua-client");
   const serviceSocketPath = env.SKY_CUA_SERVICE_SOCKET_PATH?.trim() || undefined;
+
   return { projectRoot, binPath, serviceSocketPath };
 }
 
@@ -330,6 +358,7 @@ export function parseNodeReplConfig(env: NodeJS.ProcessEnv): NodeReplConfig {
         : join(resolve(expandHomePath("~/projects/sky-cua")), "bin/node_repl");
   const cwd = resolve(expandHomePath(env.DEVSPACE_NODE_REPL_CWD?.trim() || "~/.local/share/sky-cua"));
   const maxPerHost = parsePositiveInteger(env.DEVSPACE_NODE_REPL_MAX_PER_HOST, 12, "DEVSPACE_NODE_REPL_MAX_PER_HOST");
+
   return { binPath, cwd, maxPerHost };
 }
 
@@ -341,6 +370,7 @@ function parseRequiredSecret(value: string | undefined, name: string): string {
   if (secret.length < 16) {
     throw new Error(`${name} must be at least 16 characters long.`);
   }
+
   return secret;
 }
 
@@ -403,17 +433,23 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const disabledCapabilities = parseDisabledCapabilities(env.DISABLED_CAPABILITIES);
   const skyCua = parseSkyCuaConfig(env);
   const nodeRepl = parseNodeReplConfig(env);
-  const baseSkillPaths = env.DEVSPACE_SKILL_PATHS !== undefined
-    ? parsePathList(env.DEVSPACE_SKILL_PATHS)
-    : configStringList(files.config.skillPaths, "skillPaths").map((path) => resolve(expandHomePath(path)));
-  const autoLoadSkills = Array.from(new Set(
-    (env.DEVSPACE_AUTOLOAD_SKILLS !== undefined
-      ? env.DEVSPACE_AUTOLOAD_SKILLS.split(",")
-      : configStringList(files.config.autoLoadSkills, "autoLoadSkills")
-    ).map((name) => name.trim()).filter(Boolean),
-  ));
+  const baseSkillPaths =
+    env.DEVSPACE_SKILL_PATHS !== undefined
+      ? parsePathList(env.DEVSPACE_SKILL_PATHS)
+      : configStringList(files.config.skillPaths, "skillPaths").map((path) => resolve(expandHomePath(path)));
+  const autoLoadSkills = Array.from(
+    new Set(
+      (env.DEVSPACE_AUTOLOAD_SKILLS !== undefined
+        ? env.DEVSPACE_AUTOLOAD_SKILLS.split(",")
+        : configStringList(files.config.autoLoadSkills, "autoLoadSkills")
+      )
+        .map((name) => name.trim())
+        .filter(Boolean),
+    ),
+  );
   // Always wire sky-cua skills; per-session filtering via effectiveDisabled (global + X-Disabled-Capabilities header) decides visibility.
   const skillPaths = [...baseSkillPaths, join(skyCua.projectRoot, "skills")];
+
   return {
     host,
     port,
@@ -427,40 +463,93 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     widgets: parseWidgetMode(env.DEVSPACE_WIDGETS),
     annotationProfile: parseAnnotationProfile(env.DEVSPACE_ANNOTATION_PROFILE ?? files.config.annotationProfile),
     stateDir,
-    worktreeRoot: resolve(expandHomePath(env.DEVSPACE_WORKTREE_ROOT ?? files.config.worktreeRoot ?? defaultWorktreeRoot())),
+    worktreeRoot: resolve(
+      expandHomePath(env.DEVSPACE_WORKTREE_ROOT ?? files.config.worktreeRoot ?? defaultWorktreeRoot()),
+    ),
     skillsEnabled: env.DEVSPACE_SKILLS === undefined ? true : parseBoolean(env.DEVSPACE_SKILLS),
     skillPaths,
     autoLoadSkills,
     agentDir: resolve(expandHomePath(env.DEVSPACE_AGENT_DIR ?? files.config.agentDir ?? defaultAgentDir())),
-    globalInstructionsFile: resolve(expandHomePath(
-      env.DEVSPACE_GLOBAL_INSTRUCTIONS_FILE ?? files.config.globalInstructionsFile ?? defaultGlobalInstructionsFile(),
-    )),
+    globalInstructionsFile: resolve(
+      expandHomePath(
+        env.DEVSPACE_GLOBAL_INSTRUCTIONS_FILE ?? files.config.globalInstructionsFile ?? defaultGlobalInstructionsFile(),
+      ),
+    ),
     logging: parseLoggingConfig(env, host),
     shell: {
       path: env.DEVSPACE_SHELL_PATH ?? files.config.shell?.path,
       mode: parseShellMode(env.DEVSPACE_SHELL_MODE ?? files.config.shell?.mode),
       environment: files.config.shell?.environment,
     },
-    secretNames: Array.from(new Set(["DEVSPACE_OAUTH_OWNER_TOKEN", ...(env.DEVSPACE_INFRA_SECRET_NAMES ?? "").split(",").map((name) => name.trim()).filter(Boolean)])),
+    secretNames: Array.from(
+      new Set([
+        "DEVSPACE_OAUTH_OWNER_TOKEN",
+        ...(env.DEVSPACE_INFRA_SECRET_NAMES ?? "")
+          .split(",")
+          .map((name) => name.trim())
+          .filter(Boolean),
+      ]),
+    ),
     terminals: {
       backend: parseTerminalBackend(env.DEVSPACE_TERMINAL_BACKEND ?? files.config.terminals?.backend),
-      runtimeDir: resolve(expandHomePath(env.DEVSPACE_TERMINAL_RUNTIME_DIR ?? files.config.terminals?.runtimeDir ?? join(stateDir, "terminal-runtime"))),
-      maxPerWorkspace: parsePositiveInteger(env.DEVSPACE_TERMINAL_MAX_PER_WORKSPACE ?? stringValue(files.config.terminals?.maxPerWorkspace), 4, "DEVSPACE_TERMINAL_MAX_PER_WORKSPACE"),
-      maxTotal: parsePositiveInteger(env.DEVSPACE_TERMINAL_MAX_TOTAL ?? stringValue(files.config.terminals?.maxTotal), 12, "DEVSPACE_TERMINAL_MAX_TOTAL"),
-      idleTtlSeconds: parsePositiveInteger(env.DEVSPACE_TERMINAL_IDLE_TTL_SECONDS ?? stringValue(files.config.terminals?.idleTtlSeconds), 8 * 60 * 60, "DEVSPACE_TERMINAL_IDLE_TTL_SECONDS"),
-      useUserSystemd: env.DEVSPACE_TERMINAL_USER_SYSTEMD === undefined
-        ? files.config.terminals?.useUserSystemd ?? true
-        : parseBoolean(env.DEVSPACE_TERMINAL_USER_SYSTEMD),
+      runtimeDir: resolve(
+        expandHomePath(
+          env.DEVSPACE_TERMINAL_RUNTIME_DIR ?? files.config.terminals?.runtimeDir ?? join(stateDir, "terminal-runtime"),
+        ),
+      ),
+      maxPerWorkspace: parsePositiveInteger(
+        env.DEVSPACE_TERMINAL_MAX_PER_WORKSPACE ?? stringValue(files.config.terminals?.maxPerWorkspace),
+        4,
+        "DEVSPACE_TERMINAL_MAX_PER_WORKSPACE",
+      ),
+      maxTotal: parsePositiveInteger(
+        env.DEVSPACE_TERMINAL_MAX_TOTAL ?? stringValue(files.config.terminals?.maxTotal),
+        12,
+        "DEVSPACE_TERMINAL_MAX_TOTAL",
+      ),
+      idleTtlSeconds: parsePositiveInteger(
+        env.DEVSPACE_TERMINAL_IDLE_TTL_SECONDS ?? stringValue(files.config.terminals?.idleTtlSeconds),
+        8 * 60 * 60,
+        "DEVSPACE_TERMINAL_IDLE_TTL_SECONDS",
+      ),
+      useUserSystemd:
+        env.DEVSPACE_TERMINAL_USER_SYSTEMD === undefined
+          ? (files.config.terminals?.useUserSystemd ?? true)
+          : parseBoolean(env.DEVSPACE_TERMINAL_USER_SYSTEMD),
     },
     maintenance: {
-      intervalSeconds: parsePositiveInteger(env.DEVSPACE_MAINTENANCE_INTERVAL_SECONDS ?? stringValue(files.config.maintenance?.intervalSeconds), 3600, "DEVSPACE_MAINTENANCE_INTERVAL_SECONDS"),
-      closedSessionTtlSeconds: parsePositiveInteger(env.DEVSPACE_CLOSED_SESSION_TTL_SECONDS ?? stringValue(files.config.maintenance?.closedSessionTtlSeconds), 7 * 24 * 60 * 60, "DEVSPACE_CLOSED_SESSION_TTL_SECONDS"),
-      checkoutIdleTtlSeconds: parsePositiveInteger(env.DEVSPACE_CHECKOUT_IDLE_TTL_SECONDS ?? stringValue(files.config.maintenance?.checkoutIdleTtlSeconds), 30 * 24 * 60 * 60, "DEVSPACE_CHECKOUT_IDLE_TTL_SECONDS"),
-      isolatedIdleTtlSeconds: parsePositiveInteger(env.DEVSPACE_ISOLATED_IDLE_TTL_SECONDS ?? stringValue(files.config.maintenance?.isolatedIdleTtlSeconds), 7 * 24 * 60 * 60, "DEVSPACE_ISOLATED_IDLE_TTL_SECONDS"),
+      intervalSeconds: parsePositiveInteger(
+        env.DEVSPACE_MAINTENANCE_INTERVAL_SECONDS ?? stringValue(files.config.maintenance?.intervalSeconds),
+        3600,
+        "DEVSPACE_MAINTENANCE_INTERVAL_SECONDS",
+      ),
+      closedSessionTtlSeconds: parsePositiveInteger(
+        env.DEVSPACE_CLOSED_SESSION_TTL_SECONDS ?? stringValue(files.config.maintenance?.closedSessionTtlSeconds),
+        7 * 24 * 60 * 60,
+        "DEVSPACE_CLOSED_SESSION_TTL_SECONDS",
+      ),
+      checkoutIdleTtlSeconds: parsePositiveInteger(
+        env.DEVSPACE_CHECKOUT_IDLE_TTL_SECONDS ?? stringValue(files.config.maintenance?.checkoutIdleTtlSeconds),
+        30 * 24 * 60 * 60,
+        "DEVSPACE_CHECKOUT_IDLE_TTL_SECONDS",
+      ),
+      isolatedIdleTtlSeconds: parsePositiveInteger(
+        env.DEVSPACE_ISOLATED_IDLE_TTL_SECONDS ?? stringValue(files.config.maintenance?.isolatedIdleTtlSeconds),
+        7 * 24 * 60 * 60,
+        "DEVSPACE_ISOLATED_IDLE_TTL_SECONDS",
+      ),
     },
     sessions: {
-      idleTtlSeconds: parsePositiveInteger(env.DEVSPACE_SESSION_IDLE_TTL_SECONDS ?? stringValue(files.config.sessions?.idleTtlSeconds), 30 * 60, "DEVSPACE_SESSION_IDLE_TTL_SECONDS"),
-      sweepIntervalSeconds: parsePositiveInteger(env.DEVSPACE_SESSION_SWEEP_INTERVAL_SECONDS ?? stringValue(files.config.sessions?.sweepIntervalSeconds), 60, "DEVSPACE_SESSION_SWEEP_INTERVAL_SECONDS"),
+      idleTtlSeconds: parsePositiveInteger(
+        env.DEVSPACE_SESSION_IDLE_TTL_SECONDS ?? stringValue(files.config.sessions?.idleTtlSeconds),
+        30 * 60,
+        "DEVSPACE_SESSION_IDLE_TTL_SECONDS",
+      ),
+      sweepIntervalSeconds: parsePositiveInteger(
+        env.DEVSPACE_SESSION_SWEEP_INTERVAL_SECONDS ?? stringValue(files.config.sessions?.sweepIntervalSeconds),
+        60,
+        "DEVSPACE_SESSION_SWEEP_INTERVAL_SECONDS",
+      ),
     },
     disabledCapabilities,
     skyCua,
@@ -479,6 +568,7 @@ export function parseT3BridgeConfig(value: unknown): T3BridgeConfig {
   if (typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Invalid t3 in config.json: expected an object");
   }
+
   const raw = value as Record<string, unknown>;
   for (const key of Object.keys(raw)) {
     if (!["enabled", "cliPath", "runtimeFile", "url"].includes(key)) {
@@ -488,12 +578,14 @@ export function parseT3BridgeConfig(value: unknown): T3BridgeConfig {
   if (raw.enabled !== undefined && typeof raw.enabled !== "boolean") {
     throw new Error("Invalid t3.enabled in config.json: expected a boolean");
   }
+
   const path = (key: "cliPath" | "runtimeFile"): string => {
     const entry = raw[key];
     if (entry === undefined) return defaults[key];
     if (typeof entry !== "string" || entry.trim() === "") {
       throw new Error(`Invalid t3.${key} in config.json: expected a non-empty path`);
     }
+
     return resolve(expandHomePath(entry.trim()));
   };
   let url: string | undefined;
@@ -502,8 +594,10 @@ export function parseT3BridgeConfig(value: unknown): T3BridgeConfig {
     if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) {
       throw new Error("Invalid t3.url in config.json: expected an http(s) URL");
     }
+
     url = parsed.origin;
   }
+
   return {
     enabled: raw.enabled === true,
     cliPath: path("cliPath"),
@@ -517,13 +611,13 @@ function parsePublicBaseUrl(value: string): string {
   parsed.hash = "";
   parsed.search = "";
   parsed.pathname = parsed.pathname.replace(/\/+$/, "");
+
   return parsed.toString().replace(/\/$/, "");
 }
 
 function localPublicBaseUrl(host: string, port: number): string {
   const publicHost = host === "0.0.0.0" || host === "::" ? "127.0.0.1" : host;
-  const formattedHost = publicHost.includes(":") && !publicHost.startsWith("[")
-    ? `[${publicHost}]`
-    : publicHost;
+  const formattedHost = publicHost.includes(":") && !publicHost.startsWith("[") ? `[${publicHost}]` : publicHost;
+
   return `http://${formattedHost}:${port}`;
 }

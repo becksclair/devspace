@@ -1,24 +1,9 @@
-import {
-  existsSync,
-  mkdtempSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { inc, valid } from "semver";
 
-const RELEASE_MARKER_PATTERN =
-  /<!-- devspace-release: version=([^\s]+) commit=([0-9a-f]{40}) -->/;
-const RELEASE_METADATA_PATHS = new Set([
-  "CHANGELOG.md",
-  "package.json",
-  "package-lock.json",
-  "bun.lock",
-  "bun.lockb",
-]);
+const RELEASE_MARKER_PATTERN = /<!-- devspace-release: version=([^\s]+) commit=([0-9a-f]{40}) -->/;
+const RELEASE_METADATA_PATHS = new Set(["CHANGELOG.md", "package.json", "package-lock.json", "bun.lock", "bun.lockb"]);
 const BUILD_INPUT_PATHS = new Set([
   "CHANGELOG.md",
   "package.json",
@@ -44,6 +29,7 @@ export function parseBuildArgs(argv) {
       bump = argument.slice("--bump=".length);
       continue;
     }
+
     throw new Error(`Unknown build argument: ${argument}`);
   }
 
@@ -61,6 +47,7 @@ export function incrementVersion(currentVersion, bump) {
 
   const nextVersion = inc(currentVersion, bump);
   if (!nextVersion) throw new Error(`Could not apply ${bump} bump to ${currentVersion}`);
+
   return nextVersion;
 }
 
@@ -75,9 +62,7 @@ export function parseLatestRelease(changelog) {
 
 export function assertFirstParentReleaseMarker(firstParentCommits, marker) {
   if (!firstParentCommits.includes(marker)) {
-    throw new Error(
-      `Release marker commit ${marker} is not on HEAD's first-parent history`,
-    );
+    throw new Error(`Release marker commit ${marker} is not on HEAD's first-parent history`);
   }
 }
 
@@ -111,6 +96,7 @@ export function prependRelease(changelog, section) {
   }
 
   const existingBody = changelog.slice(heading.length).replace(/^\n/, "");
+
   return `${heading}\n${section}\n${existingBody}`;
 }
 
@@ -136,6 +122,7 @@ export function updatePackageVersions(packagePath, packageLockPath, version) {
     if (!packageLock.packages?.[""]) {
       throw new Error("package-lock.json is missing the root package metadata");
     }
+
     packageLock.packages[""].version = version;
   });
 }
@@ -146,6 +133,7 @@ export function resolveLockfilePath(repoRoot) {
     const full = join(repoRoot, candidate);
     if (existsSync(full)) return full;
   }
+
   return join(repoRoot, "bun.lock");
 }
 
@@ -178,6 +166,7 @@ export function withDirectoryRollback(directory, backupParent, action) {
   }
 
   removeBackupBestEffort(backupRoot);
+
   return result;
 }
 
@@ -199,9 +188,7 @@ function removeBackupBestEffort(path) {
     rmSync(path, { recursive: true, force: true });
   } catch (error) {
     console.warn(
-      `[devspace:build] Could not remove backup ${path}: ${
-        error instanceof Error ? error.message : String(error)
-      }`,
+      `[devspace:build] Could not remove backup ${path}: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
 }
@@ -209,9 +196,11 @@ function removeBackupBestEffort(path) {
 export function packageManagerCommand(args, { npmExecPath, execPath, platform, hasBunLock }) {
   if (npmExecPath) {
     if (/\.(c|m)?js$/i.test(npmExecPath)) return { command: execPath, args: [npmExecPath, ...args], shell: false };
+
     return { command: npmExecPath, args, shell: false };
   }
   if (hasBunLock) return { command: "bun", args, shell: false };
   if (platform === "win32") return { command: "npm.cmd", args, shell: true };
+
   return { command: "npm", args, shell: false };
 }

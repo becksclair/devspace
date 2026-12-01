@@ -43,9 +43,7 @@ export function PayloadBody({
 
   if (isTerminalTool(card.tool)) {
     return (
-      <pre className={`text-payload ${card.tool}`}>
-        {terminalPayloadText(card) || "No terminal details available."}
-      </pre>
+      <pre className={`text-payload ${card.tool}`}>{terminalPayloadText(card) || "No terminal details available."}</pre>
     );
   }
 
@@ -53,6 +51,7 @@ export function PayloadBody({
   if (heavy || isReviewTool(card.tool)) {
     // After ui/resource-teardown the renderers are unmounted and not loaded again.
     if (tornDown) return null;
+
     return (
       <PayloadErrorBoundary fallbackText={plainRenderText(card)} tool={card.tool}>
         {heavy ? (
@@ -70,5 +69,6 @@ export function PayloadBody({
 
   const text = payloadText(card.payload);
   if (!text) return <StatusLine message="No details available." />;
+
   return <pre className={`text-payload ${card.tool}`}>{text}</pre>;
 }

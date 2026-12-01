@@ -69,9 +69,11 @@ export function applyActivityPage(feed: ActivityFeed, page: WorkspaceActivityPag
     // page; advancing to this page's latestSeq would skip every event up to it.
     return { enabled: true, events: new Map(), cursor: 0, totalOperations: page.totalOperations, error: null };
   }
+
   const events = new Map(feed.events);
   for (const event of page.events) {
     if (!isToolName(event.tool)) continue;
+
     const existing = events.get(event.operationId);
     if (!existing || event.seq >= existing.seq) events.set(event.operationId, event);
   }
@@ -81,6 +83,7 @@ export function applyActivityPage(feed: ActivityFeed, page: WorkspaceActivityPag
       .slice(0, events.size - ACTIVITY_MAX_OPERATIONS);
     for (const event of oldest) events.delete(event.operationId);
   }
+
   return {
     enabled: true,
     events,
@@ -106,21 +109,29 @@ export function closesWorkspace(page: WorkspaceActivityPage): boolean {
 export function sortedOperations(feed: ActivityFeed): WorkspaceActivityEvent[] {
   return Array.from(feed.events.values()).sort((left, right) => {
     const byStart = Date.parse(left.startedAt) - Date.parse(right.startedAt);
+
     return byStart !== 0 ? byStart : left.seq - right.seq;
   });
 }
 
 export function isWorkspaceActivityPage(value: unknown): value is WorkspaceActivityPage {
   if (!value || typeof value !== "object") return false;
+
   const page = value as Partial<WorkspaceActivityPage>;
-  if (!Array.isArray(page.events) || typeof page.latestSeq !== "number" || typeof page.totalOperations !== "number") return false;
+  if (!Array.isArray(page.events) || typeof page.latestSeq !== "number" || typeof page.totalOperations !== "number")
+    return false;
+
   return page.events.every((event) => {
     if (!event || typeof event !== "object") return false;
+
     const candidate = event as Partial<WorkspaceActivityEvent>;
-    return typeof candidate.seq === "number"
-      && typeof candidate.operationId === "string"
-      && typeof candidate.tool === "string"
-      && (candidate.status === "running" || candidate.status === "success" || candidate.status === "error")
-      && typeof candidate.label === "string";
+
+    return (
+      typeof candidate.seq === "number" &&
+      typeof candidate.operationId === "string" &&
+      typeof candidate.tool === "string" &&
+      (candidate.status === "running" || candidate.status === "success" || candidate.status === "error") &&
+      typeof candidate.label === "string"
+    );
   });
 }

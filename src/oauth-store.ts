@@ -2,12 +2,7 @@ import { eq, and } from "drizzle-orm";
 import type { OAuthClientInformationFull } from "@modelcontextprotocol/server";
 import { OAuthClientInformationFullSchema } from "@modelcontextprotocol/core";
 import { openDatabase, type DatabaseHandle } from "./db/client.js";
-import {
-  oauthClients,
-  oauthTokens,
-  type OAuthClientRow,
-  type OAuthTokenRow,
-} from "./db/schema.js";
+import { oauthClients, oauthTokens, type OAuthClientRow, type OAuthTokenRow } from "./db/schema.js";
 
 export type OAuthTokenType = "access" | "refresh";
 
@@ -48,12 +43,15 @@ export class InMemoryOAuthStateStore implements OAuthStateStore {
 
   saveClientIfBelowLimit(client: OAuthClientInformationFull, maxClients: number): boolean {
     if (!this.clients.has(client.client_id) && this.clients.size >= maxClients) return false;
+
     this.saveClient(client);
+
     return true;
   }
 
   getToken(tokenHash: string, tokenType: OAuthTokenType): StoredOAuthToken | undefined {
     const token = this.tokens.get(tokenHash);
+
     return token?.tokenType === tokenType ? token : undefined;
   }
 
@@ -87,11 +85,7 @@ export class SqliteOAuthStateStore implements OAuthStateStore {
   }
 
   getClient(clientId: string): OAuthClientInformationFull | undefined {
-    const row = this.database.db
-      .select()
-      .from(oauthClients)
-      .where(eq(oauthClients.clientId, clientId))
-      .get();
+    const row = this.database.db.select().from(oauthClients).where(eq(oauthClients.clientId, clientId)).get();
 
     return row ? rowToOAuthClient(row) : undefined;
   }
@@ -118,16 +112,17 @@ export class SqliteOAuthStateStore implements OAuthStateStore {
 
   saveClientIfBelowLimit(client: OAuthClientInformationFull, maxClients: number): boolean {
     return this.database.sqlite.transaction(() => {
-      const existing = this.database.sqlite.prepare(
-        "select 1 from oauth_clients where client_id = ?",
-      ).get(client.client_id);
+      const existing = this.database.sqlite
+        .prepare("select 1 from oauth_clients where client_id = ?")
+        .get(client.client_id);
       if (!existing) {
-        const count = this.database.sqlite.prepare(
-          "select count(*) as count from oauth_clients",
-        ).get() as { count: number };
+        const count = this.database.sqlite.prepare("select count(*) as count from oauth_clients").get() as {
+          count: number;
+        };
         if (count.count >= maxClients) return false;
       }
       this.saveClient(client);
+
       return true;
     })();
   }
@@ -165,11 +160,7 @@ export class SqliteOAuthStateStore implements OAuthStateStore {
   }
 
   findToken(tokenHash: string): StoredOAuthToken | undefined {
-    const row = this.database.db
-      .select()
-      .from(oauthTokens)
-      .where(eq(oauthTokens.tokenHash, tokenHash))
-      .get();
+    const row = this.database.db.select().from(oauthTokens).where(eq(oauthTokens.tokenHash, tokenHash)).get();
 
     return row ? rowToOAuthToken(row) : undefined;
   }
@@ -226,6 +217,7 @@ function rowToOAuthClient(row: OAuthClientRow): OAuthClientInformationFull {
 
 function rowToOAuthToken(row: OAuthTokenRow): StoredOAuthToken {
   const tokenType = row.tokenType === "refresh" ? "refresh" : "access";
+
   return {
     tokenHash: row.tokenHash,
     tokenType,

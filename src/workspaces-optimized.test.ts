@@ -3,7 +3,14 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir, homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { loadConfig } from "./config.js";
-import { WorkspaceRegistry, ALWAYS_HEAVY_SKIPPED_DIRS, HOMEDIR_HEAVY_SKIPPED_DIRS, HOMEDIR_MAX_DEPTH, walkWorkspace, isHomedirWorkspaceRoot } from "./workspaces.js";
+import {
+  WorkspaceRegistry,
+  ALWAYS_HEAVY_SKIPPED_DIRS,
+  HOMEDIR_HEAVY_SKIPPED_DIRS,
+  HOMEDIR_MAX_DEPTH,
+  walkWorkspace,
+  isHomedirWorkspaceRoot,
+} from "./workspaces.js";
 
 const root = await mkdtemp(join(tmpdir(), "devspace-opt-test-"));
 
@@ -13,7 +20,15 @@ try {
   // helper: collect visited files for a directory
   async function collect(dir: string, opts?: { maxDepth?: number; extraSkippedDirs?: Set<string> }) {
     const files: string[] = [];
-    await walkWorkspace(dir, (p, e) => { if (e.isFile()) files.push(p); }, undefined, opts);
+    await walkWorkspace(
+      dir,
+      (p, e) => {
+        if (e.isFile()) files.push(p);
+      },
+      undefined,
+      opts,
+    );
+
     return files.sort();
   }
 
@@ -29,7 +44,11 @@ try {
   await writeFile(join(alwaysPrunedRoot, "keep", "sub", "AGENTS.md"), "sub\n");
   // without extraSkipped -> out/vendor WOULD be visited (control)
   const withoutExtra = await collect(alwaysPrunedRoot);
-  assert.ok(withoutExtra.includes(join(alwaysPrunedRoot, "out", "AGENTS.md")), "without extraSkipped, out/AGENTS.md should be visited");
+  assert.ok(
+    withoutExtra.includes(join(alwaysPrunedRoot, "out", "AGENTS.md")),
+    "without extraSkipped, out/AGENTS.md should be visited",
+  );
+
   // with ALWAYS_HEAVY pruned -> out/vendor not visited
   const withAlways = await collect(alwaysPrunedRoot, { extraSkippedDirs: ALWAYS_HEAVY_SKIPPED_DIRS });
   assert.equal(withAlways.includes(join(alwaysPrunedRoot, "out", "AGENTS.md")), false, "out/ pruned");
@@ -47,6 +66,7 @@ try {
   const withAlwaysSrc = await collect(srcRoot, { extraSkippedDirs: ALWAYS_HEAVY_SKIPPED_DIRS });
   assert.ok(withAlwaysSrc.includes(join(srcRoot, "src", "AGENTS.md")), "src NOT pruned with ALWAYS set");
   assert.ok(withAlwaysSrc.includes(join(srcRoot, "src", "deep", "AGENTS.md")), "src/deep NOT pruned with ALWAYS");
+
   const withHomedir = await collect(srcRoot, { extraSkippedDirs: HOMEDIR_HEAVY_SKIPPED_DIRS });
   assert.equal(withHomedir.includes(join(srcRoot, "src", "AGENTS.md")), false, "src pruned with HOMEDIR set");
   assert.equal(withHomedir.includes(join(srcRoot, "src", "deep", "AGENTS.md")), false, "src/deep pruned with HOMEDIR");
@@ -61,11 +81,19 @@ try {
   await writeFile(join(deepRoot, "a", "b", "c", "d", "e", "AGENTS.md"), "e\n"); // depth 5 -> should be capped at 4
   const uncapped = await collect(deepRoot);
   assert.ok(uncapped.includes(join(deepRoot, "a", "b", "c", "d", "e", "AGENTS.md")), "uncapped includes e");
+
   const capped = await collect(deepRoot, { maxDepth: HOMEDIR_MAX_DEPTH });
   assert.ok(capped.includes(join(deepRoot, "a", "AGENTS.md")));
   assert.ok(capped.includes(join(deepRoot, "a", "b", "c", "AGENTS.md")));
-  assert.ok(capped.includes(join(deepRoot, "a", "b", "c", "d", "AGENTS.md")), "d is at limit and files inside d are still visited");
-  assert.equal(capped.includes(join(deepRoot, "a", "b", "c", "d", "e", "AGENTS.md")), false, "e beyond maxDepth pruned");
+  assert.ok(
+    capped.includes(join(deepRoot, "a", "b", "c", "d", "AGENTS.md")),
+    "d is at limit and files inside d are still visited",
+  );
+  assert.equal(
+    capped.includes(join(deepRoot, "a", "b", "c", "d", "e", "AGENTS.md")),
+    false,
+    "e beyond maxDepth pruned",
+  );
 
   // 4) isHomedirWorkspaceRoot sanity
   assert.equal(isHomedirWorkspaceRoot(homedir()), true);
@@ -89,7 +117,11 @@ try {
   // Simulate what Registry does for non-homedir (ALWAYS skips out but not src)
   const projectFiles = await collect(projectRoot, { extraSkippedDirs: ALWAYS_HEAVY_SKIPPED_DIRS });
   assert.ok(projectFiles.includes(join(projectRoot, "src", "AGENTS.md")), "project src not pruned (non-homedir)");
-  assert.equal(projectFiles.includes(join(projectRoot, "out", "AGENTS.md")), false, "project out pruned even for non-homedir");
+  assert.equal(
+    projectFiles.includes(join(projectRoot, "out", "AGENTS.md")),
+    false,
+    "project out pruned even for non-homedir",
+  );
 
   // Also test actual Registry openWorkspace for this project (real integration)
   const agentDir = join(root, ".pi-agent");

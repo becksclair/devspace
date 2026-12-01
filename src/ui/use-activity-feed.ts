@@ -36,6 +36,7 @@ export function useActivityFeed(
 
   useEffect(() => {
     if (!app || !active || !workspaceId) return;
+
     const controller = new AbortController();
     const { signal } = controller;
     const publish = (feed: ActivityFeed) => {
@@ -51,13 +52,16 @@ export function useActivityFeed(
             { timeout: ACTIVITY_REQUEST_TIMEOUT_MS, signal },
           );
           if (signal.aborted) return;
+
           const page: unknown = result.structuredContent;
           if (result.isError || !isWorkspaceActivityPage(page)) throw new Error(ACTIVITY_UNAVAILABLE);
+
           feed = applyActivityPage(feed, page);
           publish(feed);
           if (closesWorkspace(page)) return;
         } catch (failure) {
           if (signal.aborted || !feed.enabled) return;
+
           feed = activityPollFailed(feed, failure);
           publish(feed);
           await abortableDelay(ACTIVITY_RETRY_DELAY_MS, signal);

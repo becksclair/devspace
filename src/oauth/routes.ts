@@ -31,9 +31,12 @@ export interface OAuthRoutesOptions {
  * RFC 8414 authorization-server metadata. It does not advertise RFC 9207
  * (`authorization_response_iss_parameter_supported`): no `iss` is sent on authorization responses.
  */
-export function authorizationServerMetadata(options: Pick<OAuthRoutesOptions, "issuerUrl" | "baseUrl" | "scopesSupported">): OAuthMetadata {
+export function authorizationServerMetadata(
+  options: Pick<OAuthRoutesOptions, "issuerUrl" | "baseUrl" | "scopesSupported">,
+): OAuthMetadata {
   // Endpoint paths are absolute, so they sit at the root of `baseUrl`'s origin whatever its path.
   const endpoint = (path: string): string => new URL(path, options.baseUrl).href;
+
   return {
     issuer: options.issuerUrl.href,
     authorization_endpoint: endpoint("/authorize"),
@@ -60,13 +63,16 @@ export function oauthRoutes(options: OAuthRoutesOptions): express.Router {
   // A request without `scope` is granted the first supported scope, the one `/mcp` requires.
   router.use("/authorize", authorizationEndpoint(options.provider, options.scopesSupported.slice(0, 1)));
   router.use("/token", tokenEndpoint(options.provider));
-  router.use(mcpAuthMetadataRouter({
-    oauthMetadata: authorizationServerMetadata(options),
-    resourceServerUrl: options.resourceServerUrl,
-    scopesSupported: options.scopesSupported,
-    resourceName: options.resourceName,
-  }));
+  router.use(
+    mcpAuthMetadataRouter({
+      oauthMetadata: authorizationServerMetadata(options),
+      resourceServerUrl: options.resourceServerUrl,
+      scopesSupported: options.scopesSupported,
+      resourceName: options.resourceName,
+    }),
+  );
   router.use("/register", registrationEndpoint(options.provider.clientsStore));
   router.use("/revoke", revocationEndpoint(options.provider));
+
   return router;
 }

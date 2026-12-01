@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import test from "node:test";
@@ -29,11 +40,13 @@ function appRootWith(...releases) {
     mkdirSync(join(appRoot, "releases", name, "dist"), { recursive: true });
     writeFileSync(join(appRoot, "releases", name, "dist", "cli.js"), "");
   }
+
   return appRoot;
 }
 
 function recorder(healthy = () => true) {
   const calls = { restart: 0, probes: [] };
+
   return {
     calls,
     restart: async () => {
@@ -41,6 +54,7 @@ function recorder(healthy = () => true) {
     },
     probe: async (commit) => {
       calls.probes.push(commit);
+
       return healthy(commit);
     },
   };
@@ -139,6 +153,7 @@ test("a dangling current is not a rollback target and does not displace previous
   pointLink(appRoot, "previous", "a");
   pointLink(appRoot, "current", "gone");
   assert.equal(linkedRelease(appRoot, "current"), undefined);
+
   const fake = recorder();
   const result = await activateRelease({ appRoot, commit: "c", restart: fake.restart, probe: fake.probe });
   assert.deepEqual(result, { commit: "c", previous: undefined });
@@ -166,6 +181,7 @@ test("a current link that leaves the releases directory is not a rollback target
   writeFileSync(join(appRoot, "elsewhere", "c", "dist", "cli.js"), "");
   symlinkSync(join("elsewhere", "c"), join(appRoot, "current"));
   assert.equal(linkedRelease(appRoot, "current"), undefined);
+
   const fake = recorder(() => false);
   await assert.rejects(
     activateRelease({ appRoot, commit: "c", restart: fake.restart, probe: fake.probe }),
@@ -180,6 +196,7 @@ test("an absolute current link into the releases directory is a rollback target"
   t.after(() => rmSync(appRoot, { recursive: true, force: true }));
   symlinkSync(`${join(appRoot, "releases", "a")}/`, join(appRoot, "current"));
   assert.equal(linkedRelease(appRoot, "current"), "a");
+
   const fake = recorder((commit) => commit === "a");
   await assert.rejects(
     activateRelease({ appRoot, commit: "b", restart: fake.restart, probe: fake.probe }),
@@ -188,25 +205,29 @@ test("an absolute current link into the releases directory is a rollback target"
   assert.equal(readlinkSync(join(appRoot, "current")), join("releases", "a"));
 });
 
-test("a prune failure after a healthy switch is reported without failing the activation", { skip: process.getuid?.() === 0 }, async (t) => {
-  const appRoot = appRootWith("a", "b", "c");
-  const stuck = join(appRoot, "releases", "a", "dist");
-  t.after(() => {
-    chmodSync(stuck, 0o755);
-    rmSync(appRoot, { recursive: true, force: true });
-  });
-  pointLink(appRoot, "current", "b");
-  // Entries of a read-only directory cannot be unlinked, so pruning `a` fails.
-  chmodSync(stuck, 0o555);
-  const fake = recorder();
-  const result = await activateRelease({ appRoot, commit: "c", restart: fake.restart, probe: fake.probe });
-  assert.equal(result.commit, "c");
-  assert.equal(result.previous, "b");
-  assert.ok(result.pruneFailure, "expected the prune failure to be reported");
-  assert.equal(currentRelease(appRoot), "c");
-  assert.equal(currentRelease(appRoot, "previous"), "b");
-  assert.equal(fake.calls.restart, 1);
-});
+test(
+  "a prune failure after a healthy switch is reported without failing the activation",
+  { skip: process.getuid?.() === 0 },
+  async (t) => {
+    const appRoot = appRootWith("a", "b", "c");
+    const stuck = join(appRoot, "releases", "a", "dist");
+    t.after(() => {
+      chmodSync(stuck, 0o755);
+      rmSync(appRoot, { recursive: true, force: true });
+    });
+    pointLink(appRoot, "current", "b");
+    // Entries of a read-only directory cannot be unlinked, so pruning `a` fails.
+    chmodSync(stuck, 0o555);
+    const fake = recorder();
+    const result = await activateRelease({ appRoot, commit: "c", restart: fake.restart, probe: fake.probe });
+    assert.equal(result.commit, "c");
+    assert.equal(result.previous, "b");
+    assert.ok(result.pruneFailure, "expected the prune failure to be reported");
+    assert.equal(currentRelease(appRoot), "c");
+    assert.equal(currentRelease(appRoot, "previous"), "b");
+    assert.equal(fake.calls.restart, 1);
+  },
+);
 
 test("re-activating the current release falls back to previous when it fails", async (t) => {
   const appRoot = appRootWith("a", "b");
@@ -235,6 +256,7 @@ test("a rollback whose restart fails still reports whether the old release is se
     },
     probe: async (commit) => {
       probes.push(commit);
+
       return commit === "a";
     },
   };
@@ -279,7 +301,10 @@ test("prepare removes stages left by runs that are no longer alive", (t) => {
   mkdirSync(join(appRoot, "releases", `.stage-${process.pid}`));
   mkdirSync(join(appRoot, "releases", ".stage-notes"));
   removeStaleStages(appRoot);
-  assert.deepEqual(readdirSync(join(appRoot, "releases")).sort(), [".stage-notes", `.stage-${process.pid}`, "a"].sort());
+  assert.deepEqual(
+    readdirSync(join(appRoot, "releases")).sort(),
+    [".stage-notes", `.stage-${process.pid}`, "a"].sort(),
+  );
 });
 
 test("child environments drop DevSpace control-plane secrets", () => {
@@ -299,6 +324,7 @@ test("child environments drop DevSpace control-plane secrets", () => {
     GH_TOKEN: "development credential, kept",
     DEVSPACE_INFRA_SECRET_NAMES: "TUNNEL_TOKEN, EXTRA_SECRET",
   });
+
   const pinned = releaseEnvironment("/pinned/bin", env);
   assert.equal(pinned.PATH, ["/pinned/bin", "/usr/bin"].join(delimiter));
   assert.equal("DEVSPACE_OAUTH_OWNER_TOKEN" in pinned, false);
@@ -335,8 +361,12 @@ test("an activation replaces a lock left by a dead process and releases its own 
   mkdirSync(join(appRoot, ".activate-lock"));
   writeFileSync(join(appRoot, ".activate-lock", "pid"), `${dead}\n`);
   const failing = recorder(() => false);
-  await assert.rejects(activateRelease({ appRoot, commit: "a", restart: failing.restart, probe: failing.probe }), /did not become healthy/);
+  await assert.rejects(
+    activateRelease({ appRoot, commit: "a", restart: failing.restart, probe: failing.probe }),
+    /did not become healthy/,
+  );
   assert.equal(existsSync(join(appRoot, ".activate-lock")), false);
+
   const fake = recorder();
   await activateRelease({ appRoot, commit: "a", restart: fake.restart, probe: fake.probe });
   assert.equal(existsSync(join(appRoot, ".activate-lock")), false);
@@ -368,7 +398,10 @@ test("release Node must be the launcher's major version", () => {
   assert.equal(parseNodeMajor(""), undefined);
   assert.equal(parseNodeMajor(undefined), undefined);
   assert.doesNotThrow(() => assertReleaseNodeVersion("v24.0.0", "/opt/node24/bin/node"));
-  assert.throws(() => assertReleaseNodeVersion("v26.13.1", "/usr/local/bin/node"), /\/usr\/local\/bin\/node is Node v26\.13\.1.*--node/);
+  assert.throws(
+    () => assertReleaseNodeVersion("v26.13.1", "/usr/local/bin/node"),
+    /\/usr\/local\/bin\/node is Node v26\.13\.1.*--node/,
+  );
   assert.throws(() => assertReleaseNodeVersion("v22.14.0", "node"), /Node 24/);
   assert.throws(() => assertReleaseNodeVersion("", "node"), /<unknown version>/);
 });
@@ -410,26 +443,36 @@ test("baked build metadata exports everything src imports from build-metadata", 
   const imported = new Set();
   for (const name of readdirSync(join(repoRoot, "src"), { recursive: true })) {
     if (!String(name).endsWith(".ts") || String(name).endsWith(".test.ts")) continue;
+
     const source = readFileSync(join(repoRoot, "src", String(name)), "utf8");
     for (const match of source.matchAll(/import\s*\{([^}]*)\}\s*from\s*"\.{1,2}\/(?:[\w-]+\/)*build-metadata\.js"/g)) {
       for (const specifier of match[1].split(",")) {
         const binding = specifier.trim();
         if (!binding || binding.startsWith("type ")) continue;
+
         imported.add(binding.split(/\s+as\s+/)[0].trim());
       }
     }
   }
   assert.ok(imported.size > 0, "expected src to import from build-metadata.js");
+
   for (const name of imported) assert.ok(name in baked, `baked build-metadata.js does not export ${name}`);
 });
 
 test("an empty --app-root is a usage error rather than the default root", () => {
   // The missing Node binary stops `prepare` before it builds anything if the check ever regresses.
-  for (const command of [["prepare", "--node", "/nonexistent/node"], ["activate", "HEAD", "--label", "test.label", "--health-url", "http://127.0.0.1:9/healthz"]]) {
-    const result = spawnSync(process.execPath, [join(repoRoot, "scripts/local-release.mjs"), ...command, "--app-root", ""], {
-      encoding: "utf8",
-      env: { ...process.env, DEVSPACE_APP_ROOT: join(tmpdir(), "devspace-local-release-unused") },
-    });
+  for (const command of [
+    ["prepare", "--node", "/nonexistent/node"],
+    ["activate", "HEAD", "--label", "test.label", "--health-url", "http://127.0.0.1:9/healthz"],
+  ]) {
+    const result = spawnSync(
+      process.execPath,
+      [join(repoRoot, "scripts/local-release.mjs"), ...command, "--app-root", ""],
+      {
+        encoding: "utf8",
+        env: { ...process.env, DEVSPACE_APP_ROOT: join(tmpdir(), "devspace-local-release-unused") },
+      },
+    );
     assert.equal(result.status, 1);
     assert.match(result.stderr, /\[devspace:release\] --app-root must not be empty/);
   }

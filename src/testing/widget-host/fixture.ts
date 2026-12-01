@@ -46,7 +46,8 @@ const COMMITS: Array<{ message: string; files: Record<string, string | Buffer> }
         "",
       ].join("\n"),
       "docs/notes.txt": "Release notes\n=============\n\n- First fixture release.\n",
-      "docs/mixed-endings.txt": "first line uses CRLF\r\nsecond line uses LF\nthird line uses CRLF\r\nfourth line uses LF\n",
+      "docs/mixed-endings.txt":
+        "first line uses CRLF\r\nsecond line uses LF\nthird line uses CRLF\r\nfourth line uses LF\n",
       "assets/logo.png": FIXTURE_PNG,
     },
   },

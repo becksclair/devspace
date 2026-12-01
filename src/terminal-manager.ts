@@ -5,7 +5,12 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { TerminalConfig } from "./config.js";
 import type { ShellRuntime } from "./shell-environment.js";
-import { currentShellEnvironment, prepareShellCommand, runConfiguredShell, sessionEnvironmentOverrides } from "./shell-environment.js";
+import {
+  currentShellEnvironment,
+  prepareShellCommand,
+  runConfiguredShell,
+  sessionEnvironmentOverrides,
+} from "./shell-environment.js";
 import { TerminalStore, type TerminalSession } from "./terminal-store.js";
 
 const execFileAsync = promisify(execFile);
@@ -67,6 +72,7 @@ export class TerminalManager {
     const command = input.command.trim();
     if (!command) throw new Error("terminal command is required");
     if (Buffer.byteLength(command) > MAX_TEXT_BYTES) throw new Error("terminal command is too large");
+
     await this.ensureRuntime();
     await this.reconcile();
 
@@ -86,15 +92,22 @@ export class TerminalManager {
     const tmux = await this.resolveTmux();
     // An existing tmux server keeps the environment it started with; pass the
     // live graphical-session variables explicitly so each new terminal sees them.
-    const sessionEnvironment = Object.entries(sessionEnvironmentOverrides(this.shellRuntime))
-      .flatMap(([name, value]) => ["-e", `${name}=${value}`]);
+    const sessionEnvironment = Object.entries(sessionEnvironmentOverrides(this.shellRuntime)).flatMap(
+      ([name, value]) => ["-e", `${name}=${value}`],
+    );
     const args = [
-      "-S", this.socketPath,
-      "new-session", "-d",
-      "-s", backendSessionName,
-      "-x", String(cols),
-      "-y", String(rows),
-      "-c", input.workingDirectory,
+      "-S",
+      this.socketPath,
+      "new-session",
+      "-d",
+      "-s",
+      backendSessionName,
+      "-x",
+      String(cols),
+      "-y",
+      String(rows),
+      "-c",
+      input.workingDirectory,
       ...sessionEnvironment,
       "--",
       this.shellRuntime.shellPath,
@@ -114,26 +127,41 @@ export class TerminalManager {
         rows,
         retainOnWorkspaceClose: input.retainOnWorkspaceClose === true,
       });
+
       return this.publicTerminal(session, persistent);
     } catch (error) {
       try {
         await this.killBackendSession(tmux, backendSessionName, true);
       } catch (cleanupError) {
-        throw new AggregateError([error, cleanupError], `Failed to persist terminal ${terminalId} and could not remove its tmux session`);
+        throw new AggregateError(
+          [error, cleanupError],
+          `Failed to persist terminal ${terminalId} and could not remove its tmux session`,
+        );
       }
       throw error;
     }
   }
 
-  async read(input: { workspaceId: string; terminalId: string; mode?: "screen" | "history"; lines?: number }): Promise<TerminalReadResult> {
+  async read(input: {
+    workspaceId: string;
+    terminalId: string;
+    mode?: "screen" | "history";
+    lines?: number;
+  }): Promise<TerminalReadResult> {
     const session = await this.requireSession(input.workspaceId, input.terminalId);
     const tmux = await this.resolveTmux();
-    const lines = boundedInteger(input.lines ?? (input.mode === "history" ? 500 : session.rows), 1, MAX_CAPTURE_LINES, "lines");
+    const lines = boundedInteger(
+      input.lines ?? (input.mode === "history" ? 500 : session.rows),
+      1,
+      MAX_CAPTURE_LINES,
+      "lines",
+    );
     const args = ["-S", this.socketPath, "capture-pane", "-p", "-J", "-t", session.backendSessionName];
     if (input.mode === "history") args.push("-S", `-${lines}`);
     const { stdout } = await this.exec(tmux, args);
     this.store.touch(session.id);
     const bounded = boundOutput(stdout, MAX_CAPTURE_BYTES);
+
     return {
       terminal: this.publicTerminal(this.store.get(session.id) ?? session, await this.persistentAcrossRestart()),
       output: bounded.output,
@@ -141,39 +169,77 @@ export class TerminalManager {
     };
   }
 
-  async write(input: { workspaceId: string; terminalId: string; text?: string; keys?: string[]; submit?: boolean }): Promise<PublicTerminal> {
+  async write(input: {
+    workspaceId: string;
+    terminalId: string;
+    text?: string;
+    keys?: string[];
+    submit?: boolean;
+  }): Promise<PublicTerminal> {
     const session = await this.requireSession(input.workspaceId, input.terminalId);
     const tmux = await this.resolveTmux();
     const text = input.text ?? "";
     if (Buffer.byteLength(text) > MAX_TEXT_BYTES) throw new Error("terminal input is too large");
+
     if (text) {
       const buffer = `dsp-${randomUUID().replaceAll("-", "")}`;
       await this.exec(tmux, ["-S", this.socketPath, "set-buffer", "-b", buffer, "--", text]);
-      await this.exec(tmux, ["-S", this.socketPath, "paste-buffer", "-b", buffer, "-t", session.backendSessionName, "-d"]);
+      await this.exec(tmux, [
+        "-S",
+        this.socketPath,
+        "paste-buffer",
+        "-b",
+        buffer,
+        "-t",
+        session.backendSessionName,
+        "-d",
+      ]);
     }
     if (input.keys?.length) {
       const keys = input.keys.map(validateKey);
       await this.exec(tmux, ["-S", this.socketPath, "send-keys", "-t", session.backendSessionName, ...keys]);
     }
-    if (input.submit) await this.exec(tmux, ["-S", this.socketPath, "send-keys", "-t", session.backendSessionName, "Enter"]);
+    if (input.submit)
+      await this.exec(tmux, ["-S", this.socketPath, "send-keys", "-t", session.backendSessionName, "Enter"]);
     this.store.touch(session.id);
+
     return this.publicTerminal(this.store.get(session.id) ?? session, await this.persistentAcrossRestart());
   }
 
-  async resize(input: { workspaceId: string; terminalId: string; cols: number; rows: number }): Promise<PublicTerminal> {
+  async resize(input: {
+    workspaceId: string;
+    terminalId: string;
+    cols: number;
+    rows: number;
+  }): Promise<PublicTerminal> {
     const session = await this.requireSession(input.workspaceId, input.terminalId);
     const cols = boundedInteger(input.cols, MIN_COLS, MAX_COLS, "cols");
     const rows = boundedInteger(input.rows, MIN_ROWS, MAX_ROWS, "rows");
     const tmux = await this.resolveTmux();
-    await this.exec(tmux, ["-S", this.socketPath, "resize-window", "-t", session.backendSessionName, "-x", String(cols), "-y", String(rows)]);
+    await this.exec(tmux, [
+      "-S",
+      this.socketPath,
+      "resize-window",
+      "-t",
+      session.backendSessionName,
+      "-x",
+      String(cols),
+      "-y",
+      String(rows),
+    ]);
     this.store.resize(session.id, cols, rows);
-    return this.publicTerminal(this.store.get(session.id) ?? { ...session, cols, rows }, await this.persistentAcrossRestart());
+
+    return this.publicTerminal(
+      this.store.get(session.id) ?? { ...session, cols, rows },
+      await this.persistentAcrossRestart(),
+    );
   }
 
   async status(workspaceId: string, terminalId?: string): Promise<PublicTerminal[]> {
     await this.reconcile();
     const persistence = await this.persistentAcrossRestart();
     if (terminalId) return [this.publicTerminal(await this.requireSession(workspaceId, terminalId), persistence)];
+
     return this.store.listForWorkspace(workspaceId).map((session) => this.publicTerminal(session, persistence));
   }
 
@@ -184,7 +250,11 @@ export class TerminalManager {
       await this.killBackendSession(tmux, session.backendSessionName, input.force === true);
       this.store.mark(session.id, "closed");
     }
-    return this.publicTerminal(this.store.get(session.id) ?? { ...session, status: "closed" }, await this.persistentAcrossRestart());
+
+    return this.publicTerminal(
+      this.store.get(session.id) ?? { ...session, status: "closed" },
+      await this.persistentAcrossRestart(),
+    );
   }
 
   async closeWorkspace(workspaceId: string): Promise<{ closed: string[]; retained: string[] }> {
@@ -195,9 +265,11 @@ export class TerminalManager {
         retained.push(terminal.id);
         continue;
       }
+
       await this.close({ workspaceId, terminalId: terminal.id, force: true });
       closed.push(terminal.id);
     }
+
     return { closed, retained };
   }
 
@@ -216,12 +288,16 @@ export class TerminalManager {
       }
       if (terminal.retainOnWorkspaceClose) continue;
       if (now - Date.parse(terminal.lastUsedAt) < this.config.idleTtlSeconds * 1000) continue;
+
       await this.close({ workspaceId: terminal.workspaceSessionId, terminalId: terminal.id, force: true });
       expired += 1;
     }
-    const activeWorkspaceIds = Array.from(new Set(this.store.listActive().map((terminal) => terminal.workspaceSessionId)));
+    const activeWorkspaceIds = Array.from(
+      new Set(this.store.listActive().map((terminal) => terminal.workspaceSessionId)),
+    );
     const cutoff = new Date(now - this.config.idleTtlSeconds * 1000).toISOString();
     const pruned = this.store.pruneInactiveBefore(cutoff);
+
     return { dead, expired, orphaned, pruned, activeWorkspaceIds };
   }
 
@@ -229,15 +305,22 @@ export class TerminalManager {
     this.store.close();
   }
 
-  private async requireSession(workspaceId: string, terminalId: string, requireActive = true): Promise<TerminalSession> {
+  private async requireSession(
+    workspaceId: string,
+    terminalId: string,
+    requireActive = true,
+  ): Promise<TerminalSession> {
     const session = this.store.get(terminalId);
-    if (!session || session.workspaceSessionId !== workspaceId) throw new Error(`Unknown terminalId for this workspace: ${terminalId}`);
+    if (!session || session.workspaceSessionId !== workspaceId)
+      throw new Error(`Unknown terminalId for this workspace: ${terminalId}`);
     if (requireActive && session.status !== "active") throw new Error(`Terminal is not active: ${terminalId}`);
     if (session.status === "active" && !(await this.sessionExists(session.backendSessionName))) {
       this.store.mark(session.id, "dead");
       if (requireActive) throw new Error(`Terminal process is no longer running: ${terminalId}`);
+
       return this.store.get(session.id) ?? { ...session, status: "dead" };
     }
+
     return session;
   }
 
@@ -245,23 +328,28 @@ export class TerminalManager {
     let dead = 0;
     for (const session of this.store.listActive()) {
       if (await this.sessionExists(session.backendSessionName)) continue;
+
       this.store.mark(session.id, "dead");
       dead += 1;
     }
+
     return dead;
   }
 
   private async sessionExists(name: string): Promise<boolean> {
     const tmux = await this.resolveTmux();
+
     return this.backendSessionExists(tmux, name);
   }
 
   private async backendSessionExists(tmux: string, name: string): Promise<boolean> {
     try {
       await this.exec(tmux, ["-S", this.socketPath, "has-session", "-t", name]);
+
       return true;
     } catch (error) {
       if (isTmuxMissingSession(error)) return false;
+
       throw error;
     }
   }
@@ -285,26 +373,33 @@ export class TerminalManager {
 
   private async resolveTmux(): Promise<string> {
     if (this.tmuxPath) return this.tmuxPath;
+
     const { stdout } = await runConfiguredShell(this.shellRuntime, "command -v tmux", process.cwd(), 5_000);
     const path = stdout.trim();
     if (!path) throw new Error("tmux is not available in the configured shell environment");
+
     this.tmuxPath = path;
+
     return path;
   }
 
   private async startTmux(tmux: string, args: string[], backendSessionName: string): Promise<boolean> {
     const persistent = await this.persistentAcrossRestart();
-    if (persistent && await this.tmuxServerExists(tmux)) {
+    if (persistent && (await this.tmuxServerExists(tmux))) {
       await this.exec(tmux, args);
+
       return true;
     }
+
     if (persistent) {
       const unit = `devspace-tmux-${createHash("sha256").update(this.socketPath).digest("hex").slice(0, 16)}`;
       const environmentPath = join(this.config.runtimeDir, `terminal-${process.pid}-${randomUUID()}.env`);
       await writeFile(environmentPath, systemdEnvironment(currentShellEnvironment(this.shellRuntime)), { mode: 0o600 });
       try {
         await this.exec("systemd-run", [
-          "--user", "--quiet", "--collect",
+          "--user",
+          "--quiet",
+          "--collect",
           `--unit=${unit}`,
           "--property=Type=forking",
           `--property=EnvironmentFile=${environmentPath}`,
@@ -312,6 +407,7 @@ export class TerminalManager {
           tmux,
           ...args,
         ]);
+
         return true;
       } catch (error) {
         try {
@@ -328,15 +424,18 @@ export class TerminalManager {
       }
     }
     await this.exec(tmux, args);
+
     return false;
   }
 
   private async tmuxServerExists(tmux: string): Promise<boolean> {
     try {
       await this.exec(tmux, ["-S", this.socketPath, "list-sessions"]);
+
       return true;
     } catch (error) {
       if (isTmuxMissingSession(error)) return false;
+
       throw error;
     }
   }
@@ -344,12 +443,14 @@ export class TerminalManager {
   private async persistentAcrossRestart(): Promise<boolean> {
     if (!this.config.useUserSystemd) return false;
     if (this.persistenceAvailable !== undefined) return this.persistenceAvailable;
+
     try {
       await runConfiguredShell(this.shellRuntime, "systemctl --user show-environment >/dev/null", process.cwd(), 5_000);
       this.persistenceAvailable = true;
     } catch {
       this.persistenceAvailable = false;
     }
+
     return this.persistenceAvailable;
   }
 
@@ -380,19 +481,21 @@ export class TerminalManager {
   }
 }
 
-
 function isTmuxMissingSession(error: unknown): boolean {
   return Boolean(error && typeof error === "object" && "code" in error && (error as { code?: unknown }).code === 1);
 }
 
 function boundedInteger(value: number, min: number, max: number, name: string): number {
-  if (!Number.isInteger(value) || value < min || value > max) throw new Error(`${name} must be an integer between ${min} and ${max}`);
+  if (!Number.isInteger(value) || value < min || value > max)
+    throw new Error(`${name} must be an integer between ${min} and ${max}`);
+
   return value;
 }
 
 function validateKey(value: string): string {
   const key = value.trim();
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(key)) throw new Error(`Invalid terminal key: ${value}`);
+
   return key;
 }
 
@@ -402,20 +505,27 @@ function summarizeCommand(command: string): string {
     normalized = normalized.replace(/^[A-Za-z_][A-Za-z0-9_]*=(?:'[^']*'|"[^"]*"|\S+)\s+/, "");
   }
   const executable = normalized.match(/^[^\s;&|]+/)?.[0] ?? "command";
+
   return normalized === executable ? executable.slice(0, 200) : `${executable.slice(0, 196)} ...`;
 }
 
 function boundOutput(output: string, maxBytes: number): { output: string; truncated: boolean } {
   const bytes = Buffer.from(output, "utf8");
   if (bytes.length <= maxBytes) return { output, truncated: false };
+
   return { output: bytes.subarray(bytes.length - maxBytes).toString("utf8"), truncated: true };
 }
 
 function systemdEnvironment(environment: NodeJS.ProcessEnv): string {
-  return Object.entries(environment)
-    .filter((entry): entry is [string, string] => typeof entry[1] === "string" && !entry[1].includes("\0") && !entry[1].includes("\n"))
-    .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
-    .join("\n") + "\n";
+  return (
+    Object.entries(environment)
+      .filter(
+        (entry): entry is [string, string] =>
+          typeof entry[1] === "string" && !entry[1].includes("\0") && !entry[1].includes("\n"),
+      )
+      .map(([key, value]) => `${key}=${JSON.stringify(value)}`)
+      .join("\n") + "\n"
+  );
 }
 
 function delay(ms: number): Promise<void> {

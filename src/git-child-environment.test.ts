@@ -24,13 +24,16 @@ const env = gitChildEnvironment({ GIT_DIR: "/tmp/shadow" }, base);
 assert.equal(env.PATH, "/usr/bin");
 assert.equal(env.GH_TOKEN, "development-credential", "development credentials are kept");
 assert.equal(env.GIT_DIR, "/tmp/shadow", "overrides are applied");
+
 for (const name of ["DEVSPACE_OAUTH_OWNER_TOKEN", "DEVSPACE_TEST_NODE_BEARER", "UNDEFINED_VALUE"]) {
   assert.equal(Object.hasOwn(env, name), false, `${name} must not reach git children`);
 }
 assert.throws(() => registerGitChildSecretNames(["BAD-NAME"]), /Invalid DevSpace infrastructure secret name/);
+
 // A caller that passes a whole environment as the overrides must not put the secrets back.
 const fromFullEnvironment = gitChildEnvironment({ ...base, GIT_DIR: "/tmp/shadow" }, base);
 assert.equal(fromFullEnvironment.GIT_DIR, "/tmp/shadow");
+
 for (const name of ["DEVSPACE_OAUTH_OWNER_TOKEN", "DEVSPACE_TEST_NODE_BEARER"]) {
   assert.equal(Object.hasOwn(fromFullEnvironment, name), false, `${name} must not return through overrides`);
 }
@@ -46,7 +49,12 @@ assert.doesNotThrow(() => {
   listedEnv = gitChildEnvironment({}, listedBase);
 }, "a malformed DEVSPACE_INFRA_SECRET_NAMES entry must not throw");
 assert.equal(listedEnv.PATH, "/usr/bin");
-assert.equal(Object.hasOwn(listedEnv, "DEVSPACE_TEST_UNREGISTERED_TUNNEL"), false, "listed names must not reach git children without registration");
+assert.equal(
+  Object.hasOwn(listedEnv, "DEVSPACE_TEST_UNREGISTERED_TUNNEL"),
+  false,
+  "listed names must not reach git children without registration",
+);
+
 // An override of the list variable must not unlist a name the base listed, and a name only
 // the override lists is stripped too.
 for (const override of ["", "DEVSPACE_TEST_OVERRIDE_LISTED"]) {
@@ -54,7 +62,11 @@ for (const override of ["", "DEVSPACE_TEST_OVERRIDE_LISTED"]) {
     { DEVSPACE_INFRA_SECRET_NAMES: override, DEVSPACE_TEST_OVERRIDE_LISTED: "placeholder" },
     listedBase,
   );
-  assert.equal(Object.hasOwn(overridden, "DEVSPACE_TEST_UNREGISTERED_TUNNEL"), false, "an override must not unlist a base-listed name");
+  assert.equal(
+    Object.hasOwn(overridden, "DEVSPACE_TEST_UNREGISTERED_TUNNEL"),
+    false,
+    "an override must not unlist a base-listed name",
+  );
   assert.equal(
     Object.hasOwn(overridden, "DEVSPACE_TEST_OVERRIDE_LISTED"),
     override === "",
@@ -91,7 +103,11 @@ for (const override of ["", "DEVSPACE_TEST_OVERRIDE_LISTED"]) {
     };
     gateway = createGatewayServer(roleConfig);
     const afterGateway = gitChildEnvironment({}, { PATH: "/usr/bin", DEVSPACE_TEST_REMOTE_NODE_TOKEN: "placeholder" });
-    assert.equal(Object.hasOwn(afterGateway, "DEVSPACE_TEST_REMOTE_NODE_TOKEN"), false, "a gateway with only remote machines registers its node bearer names");
+    assert.equal(
+      Object.hasOwn(afterGateway, "DEVSPACE_TEST_REMOTE_NODE_TOKEN"),
+      false,
+      "a gateway with only remote machines registers its node bearer names",
+    );
   } finally {
     gateway?.close?.();
     delete process.env.DEVSPACE_TEST_REMOTE_NODE_TOKEN;
@@ -145,17 +161,30 @@ try {
   const opened = await registry.openWorkspace({ path: source, mode: "isolated" });
   workspaceId = opened.workspace.id;
   assert.equal(opened.workspace.worktree?.strategy, "worktree");
+
   const names = (await readFile(hookOutput, "utf8")).split("\n");
   assert.ok(names.includes("PATH"), "the hook ran and saw the ordinary environment");
   assert.ok(names.includes("GH_TOKEN"), "development credentials still reach git children");
   assert.equal(names.includes("DEVSPACE_OAUTH_OWNER_TOKEN"), false, "owner token must not reach git hooks");
-  assert.equal(names.includes("DEVSPACE_TEST_GATEWAY_BEARER"), false, "configured secret names must not reach git hooks");
+  assert.equal(
+    names.includes("DEVSPACE_TEST_GATEWAY_BEARER"),
+    false,
+    "configured secret names must not reach git hooks",
+  );
 
   async function assertFilteredNames(file: string, path: string): Promise<void> {
     const seen = (await readFile(file, "utf8")).split("\n");
     assert.ok(seen.includes("PATH"), `${path}: the probe ran and saw the ordinary environment`);
-    assert.equal(seen.includes("DEVSPACE_OAUTH_OWNER_TOKEN"), false, `${path}: owner token must not reach git children`);
-    assert.equal(seen.includes("DEVSPACE_TEST_GATEWAY_BEARER"), false, `${path}: configured secret names must not reach git children`);
+    assert.equal(
+      seen.includes("DEVSPACE_OAUTH_OWNER_TOKEN"),
+      false,
+      `${path}: owner token must not reach git children`,
+    );
+    assert.equal(
+      seen.includes("DEVSPACE_TEST_GATEWAY_BEARER"),
+      false,
+      `${path}: configured secret names must not reach git children`,
+    );
   }
 
   // `git status` paths: an fsmonitor hook records the names it can see, then fails so git
