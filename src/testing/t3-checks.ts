@@ -1111,6 +1111,21 @@ export async function checkReading(call: T3Call, fake: FakeT3): Promise<void> {
   assert.equal(everything.earlierPosition, null, "nothing earlier than the first message");
   assert.equal(everything.note, undefined, "no note when nothing is cut off");
 
+  // A cut-off item that falls outside the returned tail leaves no note.
+  const cutBeforeTail = fake.addThread({
+    title: "Reading past a cut-off item",
+    messages: [
+      { role: "user", text: "z".repeat(2_000) },
+      { role: "assistant", text: "ok" },
+    ],
+  });
+  const tailOnly = await ok(call, "t3_thread_read", { threadId: cutBeforeTail.threadId, limit: 1 });
+  assert.deepEqual(
+    records(tailOnly.items).map((item) => item.text),
+    ["ok"],
+  );
+  assert.equal(tailOnly.note, undefined, "no note when the cut-off item is not returned");
+
   // A short thread starts at position 0; long items are cut at 1500 characters by default.
   const short = fake.addThread({
     title: "Reading short thread",

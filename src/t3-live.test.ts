@@ -636,6 +636,11 @@ async function httpFailureModes(origin: string, validToken: string): Promise<Jso
   const badToken = await post({ authorization: `Bearer invalid-${randomUUID()}` });
   const badDottedToken = await post({ authorization: `Bearer invalid.${randomUUID()}` });
   const staleSession = await post({ authorization: `Bearer ${validToken}`, "mcp-session-id": randomUUID() });
+  const staleGet = await fetch(`${origin}/mcp`, {
+    method: "GET",
+    headers: { accept: "text/event-stream", authorization: `Bearer ${validToken}`, "mcp-session-id": randomUUID() },
+    signal: AbortSignal.timeout(10_000),
+  });
   const bodyOf = async (response: Response) => parseJsonLoose(await response.text());
 
   return {
@@ -655,6 +660,7 @@ async function httpFailureModes(origin: string, validToken: string): Promise<Jso
       error: ((await bodyOf(badDottedToken)) as Json | undefined)?.error,
     },
     staleSession: { status: staleSession.status, body: await staleSession.text() },
+    staleGet: { status: staleGet.status, body: await staleGet.text() },
   };
 }
 
@@ -1058,6 +1064,7 @@ async function contractAssertions(options: {
     assert.deepEqual(fake, real);
     assert.equal((real.noToken as Json).status, 401);
     assert.equal((real.staleSession as Json).status, 404);
+    assert.equal((real.staleGet as Json).status, 405, "T3 refuses GET before looking up the session");
   });
 
   await check("contract: result shapes (list rows, read, search, projects, launch, wait)", async () => {
