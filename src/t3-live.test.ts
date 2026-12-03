@@ -1113,7 +1113,7 @@ async function contractAssertions(options: {
       ) as Json;
     assert.deepEqual(relative(fakePaging), relative(paging), "t3_thread_read paging: the fake must page like T3");
 
-    // T3 explains how to read the rest of cut-off items in `note`; the bridge forwards it.
+    // T3 explains how to read the rest of cut-off items in `note`, and the fake must say the same.
     const truncatedNote = async (call: T3Call, sample: ShapeSample): Promise<unknown> =>
       (await ok(call, "t3_thread_read", { threadId: sample.threadId, afterPosition: -1, maxCharsPerItem: 1 })).note;
     const realNote = await truncatedNote(realCall, real);

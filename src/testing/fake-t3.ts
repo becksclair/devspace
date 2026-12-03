@@ -1570,12 +1570,6 @@ export class FakeT3 {
 
       return;
     }
-    if (req.method === "GET") {
-      res.writeHead(405, { allow: "POST, DELETE" });
-      res.end();
-
-      return;
-    }
 
     sendJson(res, 400, {
       jsonrpc: "2.0",
@@ -2343,7 +2337,8 @@ export class FakeT3 {
     if (runId !== undefined && !run) throw new ToolFailure("not_found", `Run ${runId} was not found.`);
     if (!run) return { threadId: thread.threadId, runId: null, status: "idle", timedOut: false };
 
-    const timeoutMs = clamp(typeof args.timeoutMs === "number" ? args.timeoutMs : 30_000, 0, 600_000);
+    // T3 caps waits at 45 seconds (MAX_WAIT_TIMEOUT_MS).
+    const timeoutMs = clamp(typeof args.timeoutMs === "number" ? args.timeoutMs : 30_000, 0, 45_000);
     const timedOut = await this.waitForRun(run, timeoutMs, context.signal);
 
     // `untilOutput` also waits for the output a run owes; the fake submits it as the run completes.
