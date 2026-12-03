@@ -1,5 +1,5 @@
 {
-  "capturedFrom": "T3 Code v0.1.14-nightly.20261130.5479",
+  "capturedFrom": "T3 Code v0.1.14-nightly.20261203.5651",
   "notes": [
     "Captured 2026-11-19 from T3 Code v0.1.11 by an MCP client signed in from outside a thread with a full-access token, using scratch threads, projects, and scheduled tasks that the capture probe created and then archived or deleted; no user data.",
     "Thread-only tools (task_status, create_threads, preview_open) are not listed for MCP clients signed in from outside a thread (tools/list returns 62 tools in v0.1.11-nightly.20261119.4954); calling one fails with JSON-RPC -32602 \"Tool '<name>' not found\".",
@@ -35,7 +35,8 @@
     "Captured 2026-11-22 from T3 Code v0.1.12-nightly.20261121.5064: project records carry trackedFolders (an array of { path, name, discovered? }; [] when none, discovered true for nested repositories T3 found), which t3_project_create and t3_project_update also accept. t3_thread_launch and t3_thread_send accept outputSchema (a JSON Schema for a result the turn returns as data), and t3_thread_wait accepts untilOutput, which keeps the wait open until a completed run that owes such a result has submitted it; the wait result then carries output. t3_thread_launch also accepts generateTitle and workspaceStrategy.repositories. The tools/list names are unchanged (62).",
     "Read 2026-11-23 from T3 Code v0.1.12-nightly.20261123.5124 (tools/list and the bundled server source): tools/list adds t3_workflow (63 tools), which runs, signals, resumes, and cancels durable workflow runs and reads and writes their store and the URL paths (hooks) that start them. t3_thread_launch accepts workflowRun { environmentId, runId, workflow, step }, which only T3 sets, on the thread that is a workflow run's agent step. watch_pull_request and unwatch_pull_request results may carry checksState ('passing' | 'failing' | 'pending'): T3 adds it only to a watch that starts (the pull request was not watched yet) and only when the host reported a checks state at that read; a repeated watch and an unwatch never carry it. The contract watch target, octocat/Hello-World#37, has no checks, so the live results above are unchanged.",
     "Since T3 Code v0.1.14-nightly.20261128.5372 (first seen; it appears only on starred models) an orchestrator_capabilities model may carry favorite: true when the user starred it in the T3 app; other models omit the key. The sample omits it so it records no user preference; the fake marks one model as a favorite. DevSpace's orchestrator_capabilities keeps only id, label, and options.",
-    "Captured 2026-11-30 with T3 Code v0.1.14-nightly.20261130.5479: tools/list advertises an object for modelSelection.options on launch and configure, but the handlers also accept the returned array of { id, value } pairs and null. An outside client can see t3_thread_handoff but gets invalid_request without a calling thread. An idle thread without a run cannot fork from latest_stable."
+    "Captured 2026-11-30 with T3 Code v0.1.14-nightly.20261130.5479: tools/list advertises an object for modelSelection.options on launch and configure, but the handlers also accept the returned array of { id, value } pairs and null. An outside client can see t3_thread_handoff but gets invalid_request without a calling thread. An idle thread without a run cannot fork from latest_stable.",
+    "First seen in v0.1.14-nightly.20261203.5651 (absent in 20261202.5597): a request naming an unknown or expired MCP session answers HTTP 404 with a JSON-RPC error body (code -32600, id echoed from a single request, otherwise null) instead of an empty body; GET answers 405 before the session is looked up. t3_thread_read adds `note` (how to read the rest) only when a returned item is cut off (probed 2026-12-03)."
   ],
   "results": {
     "t3_thread_launch": {
@@ -1919,7 +1920,7 @@
       "status": 404,
       "wwwAuth": null,
       "sid": null,
-      "body": ""
+      "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32600,\"message\":\"Unknown or expired MCP-Session-Id; send initialize without an MCP-Session-Id header to start a new session\"}}"
     },
     "revokeStdout": "Revoked session 3bc1380f-5e26-46ff-9137-ecec8d939611.\n\n",
     "revokedTokenInit": {

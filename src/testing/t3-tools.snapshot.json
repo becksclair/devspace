@@ -1,6 +1,6 @@
 {
-  "capturedFrom": "T3 Code v0.1.14-nightly.20261130.5479",
-  "capturedAt": "2026-11-30",
+  "capturedFrom": "T3 Code v0.1.14-nightly.20261203.5651",
+  "capturedAt": "2026-12-03",
   "allToolNames": [
     "orchestrator_capabilities",
     "t3_workflow_stop",
@@ -2205,6 +2205,16 @@
                 "type": "null"
               }
             ]
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2227,7 +2237,7 @@
     {
       "name": "t3_thread_wait",
       "title": "Wait for a T3 thread",
-      "description": "Wait for a thread's run to finish. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again.",
+      "description": "Wait for a thread's run. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2241,7 +2251,8 @@
             "type": "string"
           },
           "timeoutMs": {
-            "type": "number"
+            "type": "number",
+            "description": "Default 30000, max 45000."
           },
           "untilDelegatedWorkSettled": {
             "type": "boolean",
@@ -3141,7 +3152,7 @@
                     "maximum": 3600
                   }
                 },
-                "description": "Replay and coalesce key templates. Window in seconds, default 120."
+                "description": "Key templates such as {{body.id}}. Window in seconds, default 120."
               },
               "filters": {
                 "type": "array",
@@ -3457,7 +3468,7 @@
                           }
                         },
                         "additionalProperties": true,
-                        "description": "Replay and coalesce key templates. Window in seconds, default 120."
+                        "description": "Key templates such as {{body.id}}. Window in seconds, default 120."
                       },
                       {
                         "type": "null"
@@ -3870,7 +3881,7 @@
                                 }
                               },
                               "additionalProperties": true,
-                              "description": "Replay and coalesce key templates. Window in seconds, default 120."
+                              "description": "Key templates such as {{body.id}}. Window in seconds, default 120."
                             },
                             {
                               "type": "null"
