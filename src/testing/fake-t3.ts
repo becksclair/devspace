@@ -296,7 +296,7 @@ interface CallContext {
   signal: AbortSignal;
 }
 
-const SERVER_INFO = { name: "T3 Code", version: "0.1.14-nightly.20261130.5479" };
+const SERVER_INFO = { name: "T3 Code", version: "0.1.14-nightly.20261203.5651" };
 const FULL_ACCESS_SCOPES = ["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"];
 const SUPPORTED_SCOPES = ["orchestration:read", "orchestration:operate"];
 const TOKEN_TTL_SECONDS = 2_592_000;
@@ -305,6 +305,10 @@ const CREDENTIAL_ERROR_BODY = JSON.stringify({
   error: "invalid_mcp_credential",
   message: "A valid T3 Code MCP credential is required.",
 });
+const THREAD_READ_TRUNCATED_NOTE =
+  "Some items are cut off (`textTruncated`). For the rest, raise `maxCharsPerItem`, or read again with that `itemId` and `textOffset=nextTextOffset`.";
+const STALE_SESSION_MESSAGE =
+  "Unknown or expired MCP-Session-Id; send initialize without an MCP-Session-Id header to start a new session";
 const NOT_IN_THREAD = "this MCP client is not running inside a T3 thread.";
 const OTHER_ENVIRONMENT_HINT =
   " Thread ids belong to one environment: for a thread on a linked one, find it with `t3_environment_links` and pass its `environmentId` to a tool that takes one.";
@@ -1514,19 +1518,26 @@ export class FakeT3 {
       }
     }
 
+    // T3 serves no standalone SSE stream, so GET is refused before the session is looked up.
+    if (req.method === "GET") {
+      res.writeHead(405, { allow: "POST, DELETE" });
+      res.end();
+
+      return;
+    }
+
     const sessionHeader = req.headers["mcp-session-id"];
     const mcpSessionId = Array.isArray(sessionHeader) ? sessionHeader[0] : sessionHeader;
     if (mcpSessionId) {
       const entry = this.mcpSessions.get(mcpSessionId);
       if (!entry) {
-        res.writeHead(404);
-        res.end();
-
-        return;
-      }
-      if (req.method === "GET") {
-        res.writeHead(405, { allow: "POST, DELETE" });
-        res.end();
+        // Like T3: a JSON-RPC error that echoes the id of a single request, otherwise null.
+        const id = isRecord(body) && (typeof body.id === "string" || typeof body.id === "number") ? body.id : null;
+        sendJson(res, 404, {
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32600, message: STALE_SESSION_MESSAGE },
+        });
 
         return;
       }
@@ -1556,12 +1567,6 @@ export class FakeT3 {
       };
       await server.connect(transport);
       await transport.handleRequest(req, res, body);
-
-      return;
-    }
-    if (req.method === "GET") {
-      res.writeHead(405, { allow: "POST, DELETE" });
-      res.end();
 
       return;
     }
@@ -2297,6 +2302,7 @@ export class FakeT3 {
     const last = page.at(-1)?.item.position;
     const positioned =
       args.afterPosition !== undefined || args.beforePosition !== undefined || args.itemId !== undefined;
+    const items = page.map(({ item, offset }) => this.renderItem(thread, item, offset, maxChars));
 
     return {
       thread: this.threadDetail(thread, positioned),
@@ -2314,11 +2320,12 @@ export class FakeT3 {
           startedAt: run.startedAt,
           completedAt: run.completedAt,
         })),
-      items: page.map(({ item, offset }) => this.renderItem(thread, item, offset, maxChars)),
+      items,
       nextPosition: last ?? optInt(args.afterPosition) ?? null,
       hasMore,
       // The first returned position while earlier items exist; pass it as `beforePosition`.
       earlierPosition: first !== undefined && visible.some((item) => item.position < first) ? first : null,
+      ...(items.some((item) => item.textTruncated === true) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
     };
   }
 
@@ -2330,7 +2337,8 @@ export class FakeT3 {
     if (runId !== undefined && !run) throw new ToolFailure("not_found", `Run ${runId} was not found.`);
     if (!run) return { threadId: thread.threadId, runId: null, status: "idle", timedOut: false };
 
-    const timeoutMs = clamp(typeof args.timeoutMs === "number" ? args.timeoutMs : 30_000, 0, 600_000);
+    // T3 caps waits at 45 seconds (MAX_WAIT_TIMEOUT_MS).
+    const timeoutMs = clamp(typeof args.timeoutMs === "number" ? args.timeoutMs : 30_000, 0, 45_000);
     const timedOut = await this.waitForRun(run, timeoutMs, context.signal);
 
     // `untilOutput` also waits for the output a run owes; the fake submits it as the run completes.

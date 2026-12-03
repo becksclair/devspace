@@ -381,6 +381,10 @@ export function checkCatalog(
       assert.match(until, /"merged": until the PR merges/, "watch_pull_request explains until");
       assert.doesNotMatch(until, /this thread|\byou\b/i, "watch_pull_request until must not use in-thread phrasing");
     }
+    if (tool.name === "t3_thread_wait") {
+      const timeout = (properties.timeoutMs as Json | undefined)?.description;
+      assert.equal(timeout, "Default 20000, max 25000.", "t3_thread_wait states the bridge's own timeout clamp");
+    }
   }
 }
 
@@ -1105,6 +1109,22 @@ export async function checkReading(call: T3Call, fake: FakeT3): Promise<void> {
   assert.equal(records(everything.items)[0]!.position, 0);
   assert.equal(everything.olderAvailable, false);
   assert.equal(everything.earlierPosition, null, "nothing earlier than the first message");
+  assert.equal(everything.note, undefined, "no note when nothing is cut off");
+
+  // A cut-off item that falls outside the returned tail leaves no note.
+  const cutBeforeTail = fake.addThread({
+    title: "Reading past a cut-off item",
+    messages: [
+      { role: "user", text: "z".repeat(2_000) },
+      { role: "assistant", text: "ok" },
+    ],
+  });
+  const tailOnly = await ok(call, "t3_thread_read", { threadId: cutBeforeTail.threadId, limit: 1 });
+  assert.deepEqual(
+    records(tailOnly.items).map((item) => item.text),
+    ["ok"],
+  );
+  assert.equal(tailOnly.note, undefined, "no note when the cut-off item is not returned");
 
   // A short thread starts at position 0; long items are cut at 1500 characters by default.
   const short = fake.addThread({
@@ -1124,19 +1144,18 @@ export async function checkReading(call: T3Call, fake: FakeT3): Promise<void> {
   assert.equal(String(shortItems[1]!.text).length, 1500);
   assert.equal(shortItems[1]!.textTruncated, true);
   assert.equal(shortItems[1]!.nextTextOffset, 1500);
+  assert.match(String(shortRead.note), /textOffset=nextTextOffset/, "a cut-off item carries T3's note");
 
   const unicode = fake.addThread({ title: "Reading Unicode", messages: [{ role: "user", text: "a😀b" }] });
   const [unicodeItem] = records((await ok(call, "t3_thread_read", { threadId: unicode.threadId })).items);
-  const [unicodePage] = records(
-    (
-      await ok(call, "t3_thread_read", {
-        threadId: unicode.threadId,
-        itemId: unicodeItem?.itemId,
-        textOffset: 2,
-        maxCharsPerItem: 1,
-      })
-    ).items,
-  );
+  const unicodeRead = await ok(call, "t3_thread_read", {
+    threadId: unicode.threadId,
+    itemId: unicodeItem?.itemId,
+    textOffset: 2,
+    maxCharsPerItem: 1,
+  });
+  const [unicodePage] = records(unicodeRead.items);
+  assert.match(String(unicodeRead.note), /textOffset=nextTextOffset/, "a positioned read forwards T3's note");
   assert.deepEqual(
     [unicodePage?.text, unicodePage?.nextTextOffset],
     ["😀", 3],

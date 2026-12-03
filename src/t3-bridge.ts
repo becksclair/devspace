@@ -53,6 +53,7 @@ const CONNECT_TIMEOUT_MS = 15_000;
 const CALL_TIMEOUT_MS = 120_000;
 const WAIT_DEFAULT_MS = 20_000;
 const WAIT_MAX_MS = 25_000;
+const WAIT_TIMEOUT_DESCRIPTION = `Default ${WAIT_DEFAULT_MS}, max ${WAIT_MAX_MS}.`;
 const READ_DEFAULT_LIMIT = 6;
 const READ_DEFAULT_MAX_CHARS = 1_500;
 const TAIL_INITIAL_WINDOW = 40;
@@ -1615,14 +1616,16 @@ export class T3Bridge {
       const thread = isRecord(data.thread) ? data.thread : {};
       await this.ensureProjectTitles([thread.projectId]);
       const earlierPosition = typeof data.earlierPosition === "number" ? data.earlierPosition : null;
+      const items = records(data.items).map(compactItem);
 
       return jsonResult({
         thread: this.compactThread(thread),
-        items: records(data.items).map(compactItem),
+        items,
         olderAvailable: earlierPosition !== null || (typeof args.afterPosition === "number" && args.afterPosition >= 0),
         earlierPosition,
         nextPosition: data.nextPosition ?? null,
         hasMore: data.hasMore === true,
+        ...truncationNote(items, data.note),
       });
     }
 
@@ -1635,12 +1638,14 @@ export class T3Bridge {
     await this.ensureProjectTitles([tail.thread.projectId]);
     // Like T3's `earlierPosition`: the first returned item's position while earlier items exist.
     const firstPosition = tail.items[0]?.position;
+    const items = tail.items.map(compactItem);
 
     return jsonResult({
       thread: this.compactThread(tail.thread),
-      items: tail.items.map(compactItem),
+      items,
       olderAvailable: tail.olderAvailable,
       earlierPosition: tail.olderAvailable && typeof firstPosition === "number" ? firstPosition : null,
+      ...truncationNote(items, tail.note),
     });
   }
 
@@ -1653,7 +1658,7 @@ export class T3Bridge {
     threadId: string,
     options: { limit: number; maxCharsPerItem: number; view: unknown },
     signal?: AbortSignal,
-  ): Promise<{ thread: Args; items: Args[]; olderAvailable: boolean }> {
+  ): Promise<{ thread: Args; items: Args[]; olderAvailable: boolean; note: unknown }> {
     const detail = await this.invokeData(label, "t3_thread_read", { threadId, limit: 1, maxCharsPerItem: 1 }, signal);
     const thread = isRecord(detail.thread) ? detail.thread : {};
     const itemCount = typeof thread.itemCount === "number" ? thread.itemCount : 0;
@@ -1663,13 +1668,19 @@ export class T3Bridge {
       // before that start; omit it to include position 0 when the window covers the thread.
       const start = itemCount - window;
       const afterPosition = start > 0 ? start - 1 : undefined;
-      const { items, total, earlierInView } = await this.collectAfter(label, threadId, afterPosition, options, signal);
+      const { items, total, earlierInView, note } = await this.collectAfter(
+        label,
+        threadId,
+        afterPosition,
+        options,
+        signal,
+      );
       if (total >= options.limit || afterPosition === undefined || widenings >= TAIL_MAX_WIDENINGS) {
         // Older items exist in this view when the scan found more than it kept, or T3 reports items
         // before the first one found. A window with nothing in view cannot tell, so it says yes.
         const olderAvailable = total > options.limit || earlierInView || (afterPosition !== undefined && total === 0);
 
-        return { thread, items, olderAvailable };
+        return { thread, items, olderAvailable, note };
       }
 
       window *= 4;
@@ -1682,10 +1693,12 @@ export class T3Bridge {
     afterPosition: number | undefined,
     options: { limit: number; maxCharsPerItem: number; view: unknown },
     signal?: AbortSignal,
-  ): Promise<{ items: Args[]; total: number; earlierInView: boolean }> {
+  ): Promise<{ items: Args[]; total: number; earlierInView: boolean; note: unknown }> {
     const items: Args[] = [];
     let total = 0;
     let earlierInView = false;
+    // T3 explains how to read the rest of cut-off items; any page that cut one off carries it.
+    let note: unknown;
     let cursor = afterPosition;
     for (let page = 0; page < TAIL_MAX_PAGES; page++) {
       const data = await this.invokeData(
@@ -1701,6 +1714,7 @@ export class T3Bridge {
         signal,
       );
       const pageItems = records(data.items);
+      note ??= data.note;
       // T3 sets `earlierPosition` when items in this view precede the first one it returned.
       if (page === 0) earlierInView = typeof data.earlierPosition === "number";
       for (const item of pageItems) {
@@ -1715,7 +1729,7 @@ export class T3Bridge {
       cursor = next;
     }
 
-    return { items, total, earlierInView };
+    return { items, total, earlierInView, note };
   }
 
   // -- inbox -----------------------------------------------------------------------------------
@@ -2473,6 +2487,12 @@ function trimSchema(name: string, schema: Record<string, unknown>): Record<strin
     case "watch_pull_request":
       if (isRecord(properties.until)) properties.until = { ...properties.until, description: WATCH_UNTIL_DESCRIPTION };
       break;
+    case "t3_thread_wait":
+      // T3 states its own default and cap; the bridge clamps to shorter ones.
+      if (isRecord(properties.timeoutMs)) {
+        properties.timeoutMs = { ...properties.timeoutMs, description: WAIT_TIMEOUT_DESCRIPTION };
+      }
+      break;
     case "schedule_task": {
       // `trimmed` is a deep copy, so the nested schedule schema is edited in place.
       delete properties.bindToCurrentThread;
@@ -2567,6 +2587,11 @@ function compactItem(item: Args): Record<string, unknown> {
     nextTextOffset: item.nextTextOffset ?? null,
     updatedAt: item.updatedAt,
   };
+}
+
+/** T3's `note` on reading the rest of cut-off items, kept only when a returned item is cut off. */
+function truncationNote(items: Array<Record<string, unknown>>, note: unknown): { note?: string } {
+  return typeof note === "string" && items.some((item) => item.textTruncated === true) ? { note } : {};
 }
 
 function rememberProject(titles: Map<string, string>, row: Args): void {

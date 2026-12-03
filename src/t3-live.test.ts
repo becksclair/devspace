@@ -636,6 +636,11 @@ async function httpFailureModes(origin: string, validToken: string): Promise<Jso
   const badToken = await post({ authorization: `Bearer invalid-${randomUUID()}` });
   const badDottedToken = await post({ authorization: `Bearer invalid.${randomUUID()}` });
   const staleSession = await post({ authorization: `Bearer ${validToken}`, "mcp-session-id": randomUUID() });
+  const staleGet = await fetch(`${origin}/mcp`, {
+    method: "GET",
+    headers: { accept: "text/event-stream", authorization: `Bearer ${validToken}`, "mcp-session-id": randomUUID() },
+    signal: AbortSignal.timeout(10_000),
+  });
   const bodyOf = async (response: Response) => parseJsonLoose(await response.text());
 
   return {
@@ -655,6 +660,7 @@ async function httpFailureModes(origin: string, validToken: string): Promise<Jso
       error: ((await bodyOf(badDottedToken)) as Json | undefined)?.error,
     },
     staleSession: { status: staleSession.status, body: await staleSession.text() },
+    staleGet: { status: staleGet.status, body: await staleGet.text() },
   };
 }
 
@@ -1058,6 +1064,7 @@ async function contractAssertions(options: {
     assert.deepEqual(fake, real);
     assert.equal((real.noToken as Json).status, 401);
     assert.equal((real.staleSession as Json).status, 404);
+    assert.equal((real.staleGet as Json).status, 405, "T3 refuses GET before looking up the session");
   });
 
   await check("contract: result shapes (list rows, read, search, projects, launch, wait)", async () => {
@@ -1069,7 +1076,8 @@ async function contractAssertions(options: {
     compareKeys("wait result", [real.wait], [fake.wait], BRIDGE_READS.waitResult);
     compareKeys("thread list envelope", [real.listEnvelope], [fake.listEnvelope], BRIDGE_READS.listEnvelope);
     compareKeys("thread list rows", real.listRows, fake.listRows, BRIDGE_READS.listRow);
-    compareKeys("thread read envelope", [real.read], [fake.read], BRIDGE_READS.readEnvelope);
+    // T3 adds `note` only when an item is cut off.
+    compareKeys("thread read envelope", [real.read], [fake.read], BRIDGE_READS.readEnvelope, ["note"]);
     compareKeys("thread read detail", [real.read.thread as Json], [fake.read.thread as Json], BRIDGE_READS.readThread);
     compareKeys("thread read items", records(real.read.items), records(fake.read.items), BRIDGE_READS.readItem);
     compareKeys("thread read runs", records(real.read.recentRuns), records(fake.read.recentRuns), []);
@@ -1111,6 +1119,13 @@ async function contractAssertions(options: {
         ),
       ) as Json;
     assert.deepEqual(relative(fakePaging), relative(paging), "t3_thread_read paging: the fake must page like T3");
+
+    // T3 explains how to read the rest of cut-off items in `note`, and the fake must say the same.
+    const truncatedNote = async (call: T3Call, sample: ShapeSample): Promise<unknown> =>
+      (await ok(call, "t3_thread_read", { threadId: sample.threadId, afterPosition: -1, maxCharsPerItem: 1 })).note;
+    const realNote = await truncatedNote(realCall, real);
+    assert.equal(typeof realNote, "string", "T3 notes a read with cut-off items");
+    assert.equal(await truncatedNote(fakeCall, fake), realNote, "the fake must note cut-off items like T3");
 
     await ok(realCall, "t3_thread_organize", { threadId: real.threadId, action: "settle" });
     await ok(realCall, "t3_thread_organize", { threadId: real.threadId, action: "archive" });
