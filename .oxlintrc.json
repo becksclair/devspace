@@ -4,12 +4,13 @@
   "categories": {
     "correctness": "error"
   },
-  "jsPlugins": ["./tools/lint/spacing-plugin.mjs", "@stylistic/eslint-plugin"],
+  "jsPlugins": ["./tools/lint/spacing-plugin.mjs", "./tools/lint/child-env-plugin.mjs", "@stylistic/eslint-plugin"],
   "rules": {
     "react/rules-of-hooks": "error",
     "react/exhaustive-deps": "error",
     "spacing/guard": "error",
     "spacing/assertions": "error",
+    "child-env/require-filtered": "off",
     "@stylistic/padding-line-between-statements": [
       "error",
       {
@@ -20,6 +21,18 @@
     ]
   },
   "overrides": [
+    {
+      "files": ["src/**/*.ts", "src/**/*.tsx"],
+      "rules": {
+        "child-env/require-filtered": "error"
+      }
+    },
+    {
+      "files": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/testing/**", "src/shell-environment.ts"],
+      "rules": {
+        "child-env/require-filtered": "off"
+      }
+    },
     {
       "files": ["src/roots.ts", "src/tool-contract.ts"],
       "rules": {

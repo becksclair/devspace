@@ -1,0 +1,119 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const oxlint = join(here, "../../node_modules/.bin/oxlint");
+const pluginPath = join(here, "child-env-plugin.mjs");
+
+function lintSource(source) {
+  const directory = mkdtempSync(join(tmpdir(), "child-env-plugin-"));
+  const configPath = join(directory, "oxlintrc.json");
+  const file = join(directory, "sample.ts");
+  try {
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        categories: { correctness: "off" },
+        jsPlugins: [pluginPath],
+        rules: { "child-env/require-filtered": "error" },
+      }),
+    );
+    writeFileSync(file, source);
+
+    return spawnSync(oxlint, ["-c", configPath, file], { encoding: "utf8" });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+const lines = (...rows) => `${rows.join("\n")}\n`;
+
+test("rejects child_process calls that omit env", () => {
+  const source = lines(
+    'import { execFile, execFileSync, spawn } from "node:child_process";',
+    'import { promisify } from "node:util";',
+    "const execFileAsync = promisify(execFile);",
+    'await execFileAsync("git", ["status"], { cwd: "." });',
+    'execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" });',
+    'spawn("git", ["status"]);',
+  );
+
+  const result = lintSource(source);
+  assert.notEqual(result.status, 0);
+  assert.equal((result.stdout.match(/child-env\(require-filtered\)/g) ?? []).length, 3);
+});
+
+test("rejects require('node:child_process') calls that omit env", () => {
+  const source = lines(
+    'const { execFileSync } = require("node:child_process") as typeof import("node:child_process");',
+    'execFileSync("git", ["--version"], { encoding: "utf8" });',
+  );
+
+  const result = lintSource(source);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /Pass an explicit filtered `env`/);
+});
+
+test("rejects passing or spreading raw process.env into child options", () => {
+  const source = lines(
+    'import { execFile } from "node:child_process";',
+    'import { promisify } from "node:util";',
+    "const execFileAsync = promisify(execFile);",
+    "const options: { env?: Record<string, string> } = {};",
+    'await execFileAsync("git", ["status"], { env: options.env ? { ...process.env, ...options.env } : process.env });',
+  );
+
+  const result = lintSource(source);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /Do not pass or copy raw process\.env/);
+});
+
+test("rejects StdioClientTransport without env or with raw process.env", () => {
+  const missing = lines(
+    'import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";',
+    'new StdioClientTransport({ command: "bin", args: [] });',
+  );
+  const raw = lines(
+    'import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";',
+    'new StdioClientTransport({ command: "bin", args: [], env: { ...process.env } });',
+  );
+
+  assert.notEqual(lintSource(missing).status, 0);
+  assert.notEqual(lintSource(raw).status, 0);
+});
+
+test("rejects direct Object.entries/keys/values/assign on process.env", () => {
+  const source = lines(
+    "const env: Record<string, string> = {};",
+    "for (const [k, v] of Object.entries(process.env)) {",
+    '  if (typeof v === "string") env[k] = v;',
+    "}",
+  );
+
+  const result = lintSource(source);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /Do not copy or enumerate process\.env directly/);
+});
+
+test("allows filtered environments from src/shell-environment.ts", () => {
+  const source = lines(
+    'import { execFile, execFileSync, spawn } from "node:child_process";',
+    'import { promisify } from "node:util";',
+    'import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";',
+    'import { bridgeChildEnvironment, currentShellEnvironment, gitChildEnvironment } from "./shell-environment.js";',
+    "const execFileAsync = promisify(execFile);",
+    'await execFileAsync("git", ["status"], { cwd: ".", env: gitChildEnvironment() });',
+    'execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", env: gitChildEnvironment() });',
+    'spawn("t3", [], { env: { ...bridgeChildEnvironment(process.env, []), ELECTRON_RUN_AS_NODE: "1" } });',
+    'new StdioClientTransport({ command: "bin", args: [], env: bridgeChildEnvironment(process.env, []) });',
+    'await execFileAsync("tmux", ["list-sessions"], { env: currentShellEnvironment(runtime) });',
+  );
+
+  const result = lintSource(source);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});
