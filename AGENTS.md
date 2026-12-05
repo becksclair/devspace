@@ -60,7 +60,7 @@ Run `bun run format`, then `bun run verify`, before handing back a change. Forma
 
 ## Tests
 
-- Tests under `src/` are standalone `tsx` scripts using `node:assert/strict`; `scripts/release-utils.test.mjs`, `scripts/local-release.test.mjs`, and `tools/lint/spacing-plugin.test.mjs` run under `node --test`.
+- Tests under `src/` are standalone `tsx` scripts using `node:assert/strict`; `scripts/release-utils.test.mjs`, `scripts/local-release.test.mjs`, and `tools/lint/*.test.mjs` run under `node --test`.
 - Append every new `src/*.test.ts` to the `"test"` script in `package.json` by hand, or it never runs.
 - `src/testing/` holds the fake T3 Code server and CLI, the captured T3 contract fixtures, and the T3 orchestrator scenarios and behavior checks shared by the T3 suites; `tsconfig.build.json` excludes it from the build.
   `src/testing/widget-host/` is the developer MCP Apps host for the workspace card (`bun run widget:host`, see `docs/widget-host.md`).

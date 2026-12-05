@@ -64,4 +64,4 @@ When a finding is a deliberate exception, suppress that one line and say why:
 // oxlint-disable-next-line react/exhaustive-deps -- compare the inset values; the host sends a new object each time
 ```
 
-Don't disable a rule for a whole file or the whole project to quiet one site.
+`bun run lint` enforces this with `suppression/require-scoped-reason` ([`tools/lint/suppression-plugin.mjs`](../tools/lint/suppression-plugin.mjs)) and fails on stale suppressions via `--report-unused-disable-directives`. Don't disable a rule for a whole file or the whole project to quiet one site.
