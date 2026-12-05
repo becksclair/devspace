@@ -30,3 +30,11 @@ test("machineDisplayName preserves standalone cards without a machine", () => {
 test("every canonical tool name is a known card tool", () => {
   for (const name of CANONICAL_TOOL_NAMES) assert.equal(isToolName(name), true, name);
 });
+
+test("isToolName rejects unknown strings and Object.prototype keys", () => {
+  assert.equal(isToolName("unknown_tool"), false);
+  assert.equal(isToolName("toString"), false);
+  assert.equal(isToolName("constructor"), false);
+  assert.equal(isToolName("__proto__"), false);
+  assert.equal(isToolName(null), false);
+});
