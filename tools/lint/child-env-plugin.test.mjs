@@ -123,6 +123,17 @@ test("rejects raw process.env bindings passed as child env", () => {
     "const env = { ...process.env };",
     'spawn("git", ["status"], { env });',
   );
+  const aliasSpread = lines(
+    'import { spawn } from "node:child_process";',
+    "const raw = process.env;",
+    "const env = { ...raw };",
+    'spawn("git", ["status"], { env });',
+  );
+  const inlineAliasSpread = lines(
+    'import { spawn } from "node:child_process";',
+    "const raw = process.env;",
+    'spawn("git", ["status"], { env: { ...raw } });',
+  );
   const copied = lines(
     "const raw = process.env;",
     "for (const [k, v] of Object.entries(raw)) {",
@@ -133,8 +144,22 @@ test("rejects raw process.env bindings passed as child env", () => {
 
   assert.notEqual(lintSource(alias).status, 0);
   assert.notEqual(lintSource(spread).status, 0);
+  assert.notEqual(lintSource(aliasSpread).status, 0);
+  assert.notEqual(lintSource(inlineAliasSpread).status, 0);
   assert.notEqual(lintSource(copied).status, 0);
   assert.match(lintSource(alias).stdout, /Do not pass or copy raw process\.env/);
+});
+
+test("rejects nullish env values that would inherit process.env", () => {
+  const withNull = lines('import { spawn } from "node:child_process";', 'spawn("git", ["status"], { env: null });');
+  const withUndefined = lines(
+    'import { spawn } from "node:child_process";',
+    'spawn("git", ["status"], { env: undefined });',
+  );
+
+  assert.notEqual(lintSource(withNull).status, 0);
+  assert.notEqual(lintSource(withUndefined).status, 0);
+  assert.match(lintSource(withNull).stdout, /Pass an explicit filtered `env`/);
 });
 
 test("allows filtered environments from src/shell-environment.ts", () => {

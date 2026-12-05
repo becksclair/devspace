@@ -37,19 +37,22 @@ function isProcessEnv(node) {
   );
 }
 
-function containsRawProcessEnv(node) {
+function containsRawProcessEnv(node, rawBindings = new Set()) {
   const expr = unwrap(node);
   if (!expr) return false;
   if (isProcessEnv(expr)) return true;
+  if (expr.type === "Identifier" && rawBindings.has(expr.name)) return true;
 
   if (expr.type === "ObjectExpression") {
-    return expr.properties.some((prop) => prop.type === "SpreadElement" && containsRawProcessEnv(prop.argument));
+    return expr.properties.some(
+      (prop) => prop.type === "SpreadElement" && containsRawProcessEnv(prop.argument, rawBindings),
+    );
   }
   if (expr.type === "ConditionalExpression") {
-    return containsRawProcessEnv(expr.consequent) || containsRawProcessEnv(expr.alternate);
+    return containsRawProcessEnv(expr.consequent, rawBindings) || containsRawProcessEnv(expr.alternate, rawBindings);
   }
   if (expr.type === "LogicalExpression") {
-    return containsRawProcessEnv(expr.left) || containsRawProcessEnv(expr.right);
+    return containsRawProcessEnv(expr.left, rawBindings) || containsRawProcessEnv(expr.right, rawBindings);
   }
 
   if (expr.type === "CallExpression") {
@@ -62,7 +65,7 @@ function containsRawProcessEnv(node) {
       callee.property?.type === "Identifier" &&
       callee.property.name === "assign"
     ) {
-      return expr.arguments.some((arg) => containsRawProcessEnv(arg));
+      return expr.arguments.some((arg) => containsRawProcessEnv(arg, rawBindings));
     }
   }
 
@@ -134,11 +137,16 @@ const requireFiltered = {
     const rawEnvBindings = new Set();
 
     function isRawEnvValue(node) {
+      return containsRawProcessEnv(node, rawEnvBindings);
+    }
+
+    function isNullishEnv(node) {
       const expr = unwrap(node);
       if (!expr) return false;
-      if (containsRawProcessEnv(expr)) return true;
+      if (expr.type === "Literal" && expr.value === null) return true;
+      if (expr.type === "Identifier" && expr.name === "undefined") return true;
 
-      return expr.type === "Identifier" && rawEnvBindings.has(expr.name);
+      return false;
     }
 
     function checkOptions(reportNode, optionsNode) {
@@ -152,6 +160,12 @@ const requireFiltered = {
       const envProp = findEnvProperty(opts);
       if (!envProp) {
         context.report({ node: reportNode, messageId: "missingEnv" });
+
+        return;
+      }
+
+      if (isNullishEnv(envProp.value)) {
+        context.report({ node: envProp.value, messageId: "missingEnv" });
 
         return;
       }
@@ -215,7 +229,7 @@ const requireFiltered = {
       VariableDeclarator(node) {
         if (!node.init) return;
 
-        if (node.id.type === "Identifier" && containsRawProcessEnv(node.init)) {
+        if (node.id.type === "Identifier" && containsRawProcessEnv(node.init, rawEnvBindings)) {
           rawEnvBindings.add(node.id.name);
         }
 
