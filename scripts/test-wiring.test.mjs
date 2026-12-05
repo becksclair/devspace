@@ -49,11 +49,27 @@ export function parseWiredTests(testScript) {
         if (!token.endsWith(".mjs")) runnerMismatch.push(`${token} (expected tsx, found under node --test)`);
       }
     } else if (tokens[0] === "tsx") {
-      for (const token of tokens.slice(1)) {
-        if (!TEST_FILE_PATTERN.test(token)) continue;
+      const testFlagIndex = tokens.indexOf("--test");
+      if (testFlagIndex >= 0) {
+        for (const token of tokens.slice(testFlagIndex + 1)) {
+          if (!TEST_FILE_PATTERN.test(token)) continue;
 
-        wired.push(token);
-        if (token.endsWith(".mjs")) runnerMismatch.push(`${token} (expected node --test, found under tsx)`);
+          wired.push(token);
+          if (token.endsWith(".mjs")) runnerMismatch.push(`${token} (expected node --test, found under tsx)`);
+        }
+      } else {
+        // Without --test, tsx executes only the first script argument; later *.test.* tokens are argv.
+        const scriptTokens = tokens.slice(1).filter((token) => TEST_FILE_PATTERN.test(token));
+        if (scriptTokens.length === 0) continue;
+
+        const [script, ...extras] = scriptTokens;
+        wired.push(script);
+        if (script.endsWith(".mjs")) runnerMismatch.push(`${script} (expected node --test, found under tsx)`);
+        for (const extra of extras) {
+          runnerMismatch.push(
+            `${extra} (tsx without --test only runs the first script; wire it as its own \`tsx\` command)`,
+          );
+        }
       }
     }
   }
@@ -121,4 +137,21 @@ test("checkTestWiring flags unwired, stale, duplicate, and mismatched runner ent
   assert.deepEqual(result.stale, ["src/gone.test.ts"]);
   assert.deepEqual(result.duplicates, ["src/b.test.ts"]);
   assert.deepEqual(result.runnerMismatch, []);
+});
+
+test("tsx without --test only counts the first script as wired", () => {
+  const script = "tsx src/a.test.ts src/b.test.ts && tsx --test src/c.test.ts src/d.test.ts";
+  const disk = ["src/a.test.ts", "src/b.test.ts", "src/c.test.ts", "src/d.test.ts"];
+  const result = checkTestWiring(script, disk);
+
+  assert.deepEqual(result.missing, ["src/b.test.ts"]);
+  assert.deepEqual(result.stale, []);
+  assert.deepEqual(result.duplicates, []);
+  assert.deepEqual(result.runnerMismatch, [
+    "src/b.test.ts (tsx without --test only runs the first script; wire it as its own `tsx` command)",
+  ]);
+  assert.ok(parseWiredTests(script).wired.includes("src/a.test.ts"));
+  assert.ok(parseWiredTests(script).wired.includes("src/c.test.ts"));
+  assert.ok(parseWiredTests(script).wired.includes("src/d.test.ts"));
+  assert.equal(parseWiredTests(script).wired.includes("src/b.test.ts"), false);
 });
