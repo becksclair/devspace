@@ -4,13 +4,19 @@
   "categories": {
     "correctness": "error"
   },
-  "jsPlugins": ["./tools/lint/spacing-plugin.mjs", "./tools/lint/child-env-plugin.mjs", "@stylistic/eslint-plugin"],
+  "jsPlugins": [
+    "./tools/lint/spacing-plugin.mjs",
+    "./tools/lint/child-env-plugin.mjs",
+    "./tools/lint/suppression-plugin.mjs",
+    "@stylistic/eslint-plugin"
+  ],
   "rules": {
     "react/rules-of-hooks": "error",
     "react/exhaustive-deps": "error",
     "spacing/guard": "error",
     "spacing/assertions": "error",
     "child-env/require-filtered": "off",
+    "suppression/require-scoped-reason": "error",
     "@stylistic/padding-line-between-statements": [
       "error",
       {
