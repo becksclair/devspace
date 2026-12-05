@@ -87,14 +87,25 @@ function findEnvProperty(objectNode) {
   return undefined;
 }
 
-function requireChildProcessModule(init) {
+function requireChildProcessCall(init) {
   const expr = unwrap(init);
-  if (expr?.type !== "CallExpression") return false;
-  if (expr.callee?.type !== "Identifier" || expr.callee.name !== "require") return false;
+  if (expr?.type !== "CallExpression") return undefined;
+  if (expr.callee?.type !== "Identifier" || expr.callee.name !== "require") return undefined;
 
   const first = expr.arguments[0];
+  if (first?.type === "Literal" && CHILD_PROCESS_MODULES.has(first.value)) return expr;
 
-  return first?.type === "Literal" && CHILD_PROCESS_MODULES.has(first.value);
+  return undefined;
+}
+
+/** `require("node:child_process").execFileSync` → `"execFileSync"`, else undefined. */
+function requireChildProcessMemberKind(node) {
+  const expr = unwrap(node);
+  if (expr?.type !== "MemberExpression" || expr.computed) return undefined;
+  if (expr.property?.type !== "Identifier" || !SPAWN_EXPORTS.has(expr.property.name)) return undefined;
+  if (!requireChildProcessCall(expr.object)) return undefined;
+
+  return expr.property.name;
 }
 
 const requireFiltered = {
@@ -119,6 +130,16 @@ const requireFiltered = {
     const childProcessNamespaces = new Set();
     const promisifyNames = new Set();
     const stdioTransportNames = new Set();
+    // Bindings whose initializer is raw process.env (or a spread/conditional of it).
+    const rawEnvBindings = new Set();
+
+    function isRawEnvValue(node) {
+      const expr = unwrap(node);
+      if (!expr) return false;
+      if (containsRawProcessEnv(expr)) return true;
+
+      return expr.type === "Identifier" && rawEnvBindings.has(expr.name);
+    }
 
     function checkOptions(reportNode, optionsNode) {
       const opts = unwrap(optionsNode);
@@ -135,7 +156,7 @@ const requireFiltered = {
         return;
       }
 
-      if (containsRawProcessEnv(envProp.value)) {
+      if (isRawEnvValue(envProp.value)) {
         context.report({ node: envProp.value, messageId: "rawEnv" });
       }
     }
@@ -152,6 +173,10 @@ const requireFiltered = {
       }
 
       return undefined;
+    }
+
+    function checkSpawnCall(node, kind) {
+      checkOptions(node, optionsArgForSpawn(kind, node.arguments));
     }
 
     return {
@@ -190,8 +215,12 @@ const requireFiltered = {
       VariableDeclarator(node) {
         if (!node.init) return;
 
+        if (node.id.type === "Identifier" && containsRawProcessEnv(node.init)) {
+          rawEnvBindings.add(node.id.name);
+        }
+
         // Track `const { execFileSync } = require("node:child_process")`.
-        if (requireChildProcessModule(node.init)) {
+        if (requireChildProcessCall(node.init)) {
           if (node.id.type === "ObjectPattern") {
             for (const prop of node.id.properties) {
               if (
@@ -206,6 +235,14 @@ const requireFiltered = {
           } else if (node.id.type === "Identifier") {
             childProcessNamespaces.add(node.id.name);
           }
+
+          return;
+        }
+
+        // Track `const execFileSync = require("node:child_process").execFileSync`.
+        const memberKind = requireChildProcessMemberKind(node.init);
+        if (node.id.type === "Identifier" && memberKind) {
+          spawnBindings.set(node.id.name, memberKind);
 
           return;
         }
@@ -246,7 +283,7 @@ const requireFiltered = {
           callee.object.name === "Object" &&
           callee.property?.type === "Identifier" &&
           OBJECT_COPY_METHODS.has(callee.property.name) &&
-          node.arguments.some((arg) => isProcessEnv(arg))
+          node.arguments.some((arg) => isRawEnvValue(arg))
         ) {
           context.report({ node, messageId: "copyProcessEnv" });
 
@@ -254,8 +291,14 @@ const requireFiltered = {
         }
 
         if (callee?.type === "Identifier" && spawnBindings.has(callee.name)) {
-          const kind = spawnBindings.get(callee.name);
-          checkOptions(node, optionsArgForSpawn(kind, node.arguments));
+          checkSpawnCall(node, spawnBindings.get(callee.name));
+
+          return;
+        }
+
+        const requireMemberKind = requireChildProcessMemberKind(callee);
+        if (requireMemberKind) {
+          checkSpawnCall(node, requireMemberKind);
 
           return;
         }
@@ -268,7 +311,7 @@ const requireFiltered = {
           callee.property?.type === "Identifier" &&
           SPAWN_EXPORTS.has(callee.property.name)
         ) {
-          checkOptions(node, optionsArgForSpawn(callee.property.name, node.arguments));
+          checkSpawnCall(node, callee.property.name);
         }
       },
 
