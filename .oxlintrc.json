@@ -4,12 +4,13 @@
   "categories": {
     "correctness": "error"
   },
-  "jsPlugins": ["./tools/lint/spacing-plugin.mjs", "@stylistic/eslint-plugin"],
+  "jsPlugins": ["./tools/lint/spacing-plugin.mjs", "./tools/lint/suppression-plugin.mjs", "@stylistic/eslint-plugin"],
   "rules": {
     "react/rules-of-hooks": "error",
     "react/exhaustive-deps": "error",
     "spacing/guard": "error",
     "spacing/assertions": "error",
+    "suppression/require-scoped-reason": "error",
     "@stylistic/padding-line-between-statements": [
       "error",
       {
