@@ -59,5 +59,5 @@ server.ts  →  executor.ts  →  workspaces.ts  →  roots.ts
 5. **Tests**:
    - Drive one success and one failure through the real `/mcp` endpoint. `src/server-multi-read.test.ts` is the pattern: one server, one tool with an `outputSchema`. The MCP SDK validates `structuredContent` only on results that are not errors, so the success case is what proves the schema.
    - Cover detailed behavior below the transport with `LocalExecutor`, as `src/executor-root-policy.test.ts` does.
-   - Append every new `src/*.test.ts` to the `test` script in `package.json`, or it never runs.
+   - Append every new test file to the `test` script in `package.json` (`scripts/test-wiring.test.mjs` fails `bun run test` if any test file is left unwired).
 6. Run `bun run format`, then `bun run verify`.
