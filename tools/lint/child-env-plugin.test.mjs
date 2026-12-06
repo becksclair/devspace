@@ -199,3 +199,19 @@ test("allows a filtered env binding that shadows an outer raw alias", () => {
   const result = lintSource(source);
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
+
+test("loop bindings do not clear an outer raw env alias", () => {
+  const source = lines(
+    'import { spawn } from "node:child_process";',
+    'import { bridgeChildEnvironment } from "./shell-environment.js";',
+    "const env = process.env;",
+    "for (const env of [bridgeChildEnvironment(process.env, [])]) {",
+    '  spawn("git", ["status"], { env });',
+    "}",
+    'spawn("git", ["status"], { env });',
+  );
+
+  const result = lintSource(source);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /Do not pass or copy raw process\.env/);
+});

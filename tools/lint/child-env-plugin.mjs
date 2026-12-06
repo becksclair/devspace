@@ -244,6 +244,16 @@ const requireFiltered = {
       "FunctionExpression:exit": popEnvScope,
       ArrowFunctionExpression: enterFunctionScope,
       "ArrowFunctionExpression:exit": popEnvScope,
+      // Loop/class heads bind outside the body block; give them their own scope so a
+      // non-raw loop binding cannot overwrite an outer raw process.env alias.
+      ForStatement: pushEnvScope,
+      "ForStatement:exit": popEnvScope,
+      ForInStatement: pushEnvScope,
+      "ForInStatement:exit": popEnvScope,
+      ForOfStatement: pushEnvScope,
+      "ForOfStatement:exit": popEnvScope,
+      StaticBlock: pushEnvScope,
+      "StaticBlock:exit": popEnvScope,
       CatchClause(node) {
         pushEnvScope();
         if (node.param?.type === "Identifier") declareEnvBinding(node.param.name, false);
