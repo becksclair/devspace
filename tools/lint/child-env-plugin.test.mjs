@@ -227,3 +227,37 @@ test("var loop bindings remain visible after the loop", () => {
   assert.notEqual(result.status, 0);
   assert.match(result.stdout, /Do not pass or copy raw process\.env/);
 });
+
+test("conditional filtered var does not clear an earlier raw var", () => {
+  const source = lines(
+    'import { spawn } from "node:child_process";',
+    'import { bridgeChildEnvironment } from "./shell-environment.js";',
+    "var env = process.env;",
+    "if (Math.random() > 1) {",
+    "  var env = bridgeChildEnvironment(process.env, []);",
+    "}",
+    'spawn("git", ["status"], { env });',
+  );
+
+  const result = lintSource(source);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /Do not pass or copy raw process\.env/);
+});
+
+test("static-block var does not leak into outer env aliases", () => {
+  const source = lines(
+    'import { spawn } from "node:child_process";',
+    'import { bridgeChildEnvironment } from "./shell-environment.js";',
+    "const env = bridgeChildEnvironment(process.env, []);",
+    "class C {",
+    "  static {",
+    "    var env = process.env;",
+    "    void env;",
+    "  }",
+    "}",
+    'spawn("git", ["status"], { env });',
+  );
+
+  const result = lintSource(source);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});

@@ -162,7 +162,10 @@ const requireFiltered = {
       if (declarationKind === "var") {
         for (let index = rawEnvScopes.length - 1; index >= 0; index -= 1) {
           if (rawEnvScopes[index].kind === "function") {
-            rawEnvScopes[index].bindings.set(name, isRaw);
+            // Once a var name is raw, keep it raw. A later conditional
+            // `var env = filtered()` must not clear an earlier process.env taint.
+            const existing = rawEnvScopes[index].bindings.get(name);
+            rawEnvScopes[index].bindings.set(name, existing === true ? true : isRaw);
 
             return;
           }
@@ -263,7 +266,10 @@ const requireFiltered = {
       "ForInStatement:exit": popEnvScope,
       ForOfStatement: pushEnvScope,
       "ForOfStatement:exit": popEnvScope,
-      StaticBlock: pushEnvScope,
+      // Static-block `var` is scoped to the block, so treat it as a var boundary.
+      StaticBlock() {
+        pushEnvScope("function");
+      },
       "StaticBlock:exit": popEnvScope,
       CatchClause(node) {
         pushEnvScope();
