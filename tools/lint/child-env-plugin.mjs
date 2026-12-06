@@ -37,22 +37,22 @@ function isProcessEnv(node) {
   );
 }
 
-function containsRawProcessEnv(node, rawBindings = new Set()) {
+function containsRawProcessEnv(node, isRawBinding = () => false) {
   const expr = unwrap(node);
   if (!expr) return false;
   if (isProcessEnv(expr)) return true;
-  if (expr.type === "Identifier" && rawBindings.has(expr.name)) return true;
+  if (expr.type === "Identifier" && isRawBinding(expr.name)) return true;
 
   if (expr.type === "ObjectExpression") {
     return expr.properties.some(
-      (prop) => prop.type === "SpreadElement" && containsRawProcessEnv(prop.argument, rawBindings),
+      (prop) => prop.type === "SpreadElement" && containsRawProcessEnv(prop.argument, isRawBinding),
     );
   }
   if (expr.type === "ConditionalExpression") {
-    return containsRawProcessEnv(expr.consequent, rawBindings) || containsRawProcessEnv(expr.alternate, rawBindings);
+    return containsRawProcessEnv(expr.consequent, isRawBinding) || containsRawProcessEnv(expr.alternate, isRawBinding);
   }
   if (expr.type === "LogicalExpression") {
-    return containsRawProcessEnv(expr.left, rawBindings) || containsRawProcessEnv(expr.right, rawBindings);
+    return containsRawProcessEnv(expr.left, isRawBinding) || containsRawProcessEnv(expr.right, isRawBinding);
   }
 
   if (expr.type === "CallExpression") {
@@ -65,11 +65,24 @@ function containsRawProcessEnv(node, rawBindings = new Set()) {
       callee.property?.type === "Identifier" &&
       callee.property.name === "assign"
     ) {
-      return expr.arguments.some((arg) => containsRawProcessEnv(arg, rawBindings));
+      return expr.arguments.some((arg) => containsRawProcessEnv(arg, isRawBinding));
     }
   }
 
   return false;
+}
+
+function isFunctionBodyBlock(node) {
+  const parent = node.parent;
+
+  return (
+    parent &&
+    (parent.type === "FunctionDeclaration" ||
+      parent.type === "FunctionExpression" ||
+      parent.type === "ArrowFunctionExpression" ||
+      parent.type === "CatchClause") &&
+    parent.body === node
+  );
 }
 
 function isStdioTransportModule(source) {
@@ -133,11 +146,42 @@ const requireFiltered = {
     const childProcessNamespaces = new Set();
     const promisifyNames = new Set();
     const stdioTransportNames = new Set();
-    // Bindings whose initializer is raw process.env (or a spread/conditional of it).
-    const rawEnvBindings = new Set();
+    // Scope stack of name -> whether that binding is a raw process.env alias.
+    const rawEnvScopes = [new Map()];
+
+    function pushEnvScope() {
+      rawEnvScopes.push(new Map());
+    }
+
+    function popEnvScope() {
+      rawEnvScopes.pop();
+    }
+
+    function declareEnvBinding(name, isRaw) {
+      rawEnvScopes[rawEnvScopes.length - 1].set(name, isRaw);
+    }
+
+    function isRawEnvBinding(name) {
+      for (let index = rawEnvScopes.length - 1; index >= 0; index -= 1) {
+        if (rawEnvScopes[index].has(name)) return rawEnvScopes[index].get(name);
+      }
+
+      return false;
+    }
+
+    function declareParams(params) {
+      for (const param of params ?? []) {
+        if (param.type === "Identifier") declareEnvBinding(param.name, false);
+      }
+    }
+
+    function enterFunctionScope(node) {
+      pushEnvScope();
+      declareParams(node.params);
+    }
 
     function isRawEnvValue(node) {
-      return containsRawProcessEnv(node, rawEnvBindings);
+      return containsRawProcessEnv(node, isRawEnvBinding);
     }
 
     function isNullishEnv(node) {
@@ -194,6 +238,28 @@ const requireFiltered = {
     }
 
     return {
+      FunctionDeclaration: enterFunctionScope,
+      "FunctionDeclaration:exit": popEnvScope,
+      FunctionExpression: enterFunctionScope,
+      "FunctionExpression:exit": popEnvScope,
+      ArrowFunctionExpression: enterFunctionScope,
+      "ArrowFunctionExpression:exit": popEnvScope,
+      CatchClause(node) {
+        pushEnvScope();
+        if (node.param?.type === "Identifier") declareEnvBinding(node.param.name, false);
+      },
+      "CatchClause:exit": popEnvScope,
+      BlockStatement(node) {
+        if (isFunctionBodyBlock(node)) return;
+
+        pushEnvScope();
+      },
+      "BlockStatement:exit"(node) {
+        if (isFunctionBodyBlock(node)) return;
+
+        popEnvScope();
+      },
+
       ImportDeclaration(node) {
         const source = node.source?.value;
         if (CHILD_PROCESS_MODULES.has(source)) {
@@ -229,8 +295,8 @@ const requireFiltered = {
       VariableDeclarator(node) {
         if (!node.init) return;
 
-        if (node.id.type === "Identifier" && containsRawProcessEnv(node.init, rawEnvBindings)) {
-          rawEnvBindings.add(node.id.name);
+        if (node.id.type === "Identifier") {
+          declareEnvBinding(node.id.name, containsRawProcessEnv(node.init, isRawEnvBinding));
         }
 
         // Track `const { execFileSync } = require("node:child_process")`.

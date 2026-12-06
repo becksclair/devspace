@@ -183,3 +183,19 @@ test("allows filtered environments from src/shell-environment.ts", () => {
   const result = lintSource(source);
   assert.equal(result.status, 0, result.stdout + result.stderr);
 });
+
+test("allows a filtered env binding that shadows an outer raw alias", () => {
+  const source = lines(
+    'import { spawn } from "node:child_process";',
+    'import { bridgeChildEnvironment } from "./shell-environment.js";',
+    "const env = process.env;",
+    "function launch() {",
+    "  const env = bridgeChildEnvironment(process.env, []);",
+    '  spawn("git", ["status"], { env });',
+    "}",
+    "launch();",
+  );
+
+  const result = lintSource(source);
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+});
