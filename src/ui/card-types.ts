@@ -1,31 +1,9 @@
 import type { App } from "@modelcontextprotocol/ext-apps";
+import type { ToolName as CanonicalToolName } from "../tool-contract.js";
 
-export type ToolName =
-  | "open_workspace"
-  | "workspace_status"
-  | "close_workspace"
-  | "read_file"
-  | "multi_read"
-  | "write_file"
-  | "edit_file"
-  | "grep_files"
-  | "find_files"
-  | "list_directory"
-  | "run_shell"
-  | "terminal_start"
-  | "terminal_read"
-  | "terminal_write"
-  | "terminal_resize"
-  | "terminal_status"
-  | "terminal_close"
-  | "show_changes"
-  | "read"
-  | "write"
-  | "edit"
-  | "grep"
-  | "glob"
-  | "ls"
-  | "bash";
+type ShortToolName = "read" | "write" | "edit" | "grep" | "glob" | "ls" | "bash";
+
+export type ToolName = CanonicalToolName | ShortToolName;
 
 export type HostContext = NonNullable<ReturnType<App["getHostContext"]>>;
 
@@ -93,34 +71,36 @@ export interface ToolPayload {
   patch?: string;
 }
 
+const KNOWN_TOOL_NAMES: Record<ToolName, true> = {
+  open_workspace: true,
+  workspace_status: true,
+  close_workspace: true,
+  read_file: true,
+  multi_read: true,
+  write_file: true,
+  edit_file: true,
+  grep_files: true,
+  find_files: true,
+  list_directory: true,
+  run_shell: true,
+  terminal_start: true,
+  terminal_read: true,
+  terminal_write: true,
+  terminal_resize: true,
+  terminal_status: true,
+  terminal_close: true,
+  show_changes: true,
+  read: true,
+  write: true,
+  edit: true,
+  grep: true,
+  glob: true,
+  ls: true,
+  bash: true,
+};
+
 export function isToolName(value: unknown): value is ToolName {
-  return (
-    value === "open_workspace" ||
-    value === "workspace_status" ||
-    value === "close_workspace" ||
-    value === "read_file" ||
-    value === "multi_read" ||
-    value === "write_file" ||
-    value === "edit_file" ||
-    value === "grep_files" ||
-    value === "find_files" ||
-    value === "list_directory" ||
-    value === "run_shell" ||
-    value === "terminal_start" ||
-    value === "terminal_read" ||
-    value === "terminal_write" ||
-    value === "terminal_resize" ||
-    value === "terminal_status" ||
-    value === "terminal_close" ||
-    value === "show_changes" ||
-    value === "read" ||
-    value === "write" ||
-    value === "edit" ||
-    value === "grep" ||
-    value === "glob" ||
-    value === "ls" ||
-    value === "bash"
-  );
+  return typeof value === "string" && Object.hasOwn(KNOWN_TOOL_NAMES, value);
 }
 
 export function isReadTool(tool: ToolName): boolean {
