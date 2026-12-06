@@ -55,7 +55,7 @@ server.ts  →  executor.ts  →  workspaces.ts  →  roots.ts
    - If the tool returns `structuredContent`, add an `outputSchema` and add the tool to the `structuredTools` set in `publicExecutorResult`.
    - Route the handler through `routeGatewayTool` when a gateway router exists, and through `routeStandaloneTool` otherwise.
    - A tool outside the minimal set goes inside the `if (!config.minimalTools)` block.
-4. **Widget card** (`src/ui/`): add the name to `ToolName` and `isToolName` in `card-types.ts`; `card-types.test.ts` checks that every canonical tool is a card tool. The exhaustive switches in `tool-display.ts` (`toolTitle`, `getToolDisplay`) then fail the typecheck until you give the tool a title and an icon. An activity label in `src/workspace-activity.ts` is optional; without one, the feed shows the tool's name.
+4. **Widget card** (`src/ui/`): `ToolName` in `card-types.ts` derives from `src/tool-contract.ts`, so `bun run typecheck` fails until you add the new tool to `KNOWN_TOOL_NAMES` in `card-types.ts` and to the exhaustive switches in `tool-display.ts` (`toolTitle`, `getToolDisplay`). An activity label in `src/workspace-activity.ts` is optional; without one, the feed shows the tool's name.
 5. **Tests**:
    - Drive one success and one failure through the real `/mcp` endpoint. `src/server-multi-read.test.ts` is the pattern: one server, one tool with an `outputSchema`. The MCP SDK validates `structuredContent` only on results that are not errors, so the success case is what proves the schema.
    - Cover detailed behavior below the transport with `LocalExecutor`, as `src/executor-root-policy.test.ts` does.
