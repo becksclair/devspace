@@ -60,12 +60,12 @@ Run `bun run format`, then `bun run verify`, before handing back a change. Forma
 
 ## Tests
 
-- Tests under `src/` are standalone `tsx` scripts using `node:assert/strict`; `scripts/release-utils.test.mjs`, `scripts/local-release.test.mjs`, and `tools/lint/*.test.mjs` run under `node --test`.
-- Append every new `src/*.test.ts` to the `"test"` script in `package.json` by hand, or it never runs.
+- Tests under `src/` are standalone `tsx` scripts using `node:assert/strict`; `scripts/*.test.mjs` and `tools/lint/*.test.mjs` run under `node --test`.
+- Append every new `src/*.test.ts` (or `.mjs` test) to the `"test"` script in `package.json`; `scripts/test-wiring.test.mjs` fails `bun run test` if a test file on disk is unwired.
 - `src/testing/` holds the fake T3 Code server and CLI, the captured T3 contract fixtures, and the T3 orchestrator scenarios and behavior checks shared by the T3 suites; `tsconfig.build.json` excludes it from the build.
   `src/testing/widget-host/` is the developer MCP Apps host for the workspace card (`bun run widget:host`, see `docs/widget-host.md`).
 - The widget (`src/ui/`) has no DOM test framework: test its logic as pure functions and its markup with `react-dom/server`. Its layout, and why it must not compile WebAssembly, are in `docs/widget-host.md`.
-- Any tool with an `outputSchema` in `src/server.ts` needs at least one MCP-level success-path test, because the MCP SDK validates `structuredContent` only on non-error results (pattern: `src/server-mcp-routing.test.ts`).
+- Any tool with an `outputSchema` in `src/server.ts` needs at least one MCP-level success-path test, because the MCP SDK validates `structuredContent` only on non-error results (pattern: `src/server-multi-read.test.ts`).
 
 ## Tool contract
 
