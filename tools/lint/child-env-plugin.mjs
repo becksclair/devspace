@@ -146,24 +146,35 @@ const requireFiltered = {
     const childProcessNamespaces = new Set();
     const promisifyNames = new Set();
     const stdioTransportNames = new Set();
-    // Scope stack of name -> whether that binding is a raw process.env alias.
-    const rawEnvScopes = [new Map()];
+    // Scope stack: each frame is { kind: "function" | "block", bindings: Map<name, isRaw> }.
+    // `var` lands on the nearest function frame so loop heads cannot drop it on exit.
+    const rawEnvScopes = [{ kind: "function", bindings: new Map() }];
 
-    function pushEnvScope() {
-      rawEnvScopes.push(new Map());
+    function pushEnvScope(kind = "block") {
+      rawEnvScopes.push({ kind, bindings: new Map() });
     }
 
     function popEnvScope() {
       rawEnvScopes.pop();
     }
 
-    function declareEnvBinding(name, isRaw) {
-      rawEnvScopes[rawEnvScopes.length - 1].set(name, isRaw);
+    function declareEnvBinding(name, isRaw, declarationKind = "let") {
+      if (declarationKind === "var") {
+        for (let index = rawEnvScopes.length - 1; index >= 0; index -= 1) {
+          if (rawEnvScopes[index].kind === "function") {
+            rawEnvScopes[index].bindings.set(name, isRaw);
+
+            return;
+          }
+        }
+      }
+
+      rawEnvScopes[rawEnvScopes.length - 1].bindings.set(name, isRaw);
     }
 
     function isRawEnvBinding(name) {
       for (let index = rawEnvScopes.length - 1; index >= 0; index -= 1) {
-        if (rawEnvScopes[index].has(name)) return rawEnvScopes[index].get(name);
+        if (rawEnvScopes[index].bindings.has(name)) return rawEnvScopes[index].bindings.get(name);
       }
 
       return false;
@@ -176,7 +187,7 @@ const requireFiltered = {
     }
 
     function enterFunctionScope(node) {
-      pushEnvScope();
+      pushEnvScope("function");
       declareParams(node.params);
     }
 
@@ -306,7 +317,8 @@ const requireFiltered = {
         if (!node.init) return;
 
         if (node.id.type === "Identifier") {
-          declareEnvBinding(node.id.name, containsRawProcessEnv(node.init, isRawEnvBinding));
+          const declarationKind = node.parent?.kind === "var" ? "var" : "let";
+          declareEnvBinding(node.id.name, containsRawProcessEnv(node.init, isRawEnvBinding), declarationKind);
         }
 
         // Track `const { execFileSync } = require("node:child_process")`.

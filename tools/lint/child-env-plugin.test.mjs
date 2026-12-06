@@ -215,3 +215,15 @@ test("loop bindings do not clear an outer raw env alias", () => {
   assert.notEqual(result.status, 0);
   assert.match(result.stdout, /Do not pass or copy raw process\.env/);
 });
+
+test("var loop bindings remain visible after the loop", () => {
+  const source = lines(
+    'import { spawn } from "node:child_process";',
+    "for (var env = process.env; false; ) {}",
+    'spawn("git", ["status"], { env });',
+  );
+
+  const result = lintSource(source);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stdout, /Do not pass or copy raw process\.env/);
+});
