@@ -808,6 +808,17 @@ async function sampleExpansionShapes(call: T3Call, title: string, modelSelection
       urls: [CONTRACT_PULL_REQUEST, CONTRACT_SECOND_PULL_REQUEST, "https://example.com/not-a-pull-request"],
     });
     const unlinkedOne = await ok(call, "unlink_pull_request", { threadId, url: CONTRACT_SECOND_PULL_REQUEST });
+    // Since v0.1.15 T3 keys a review URL of a forge it does not know by the URL's host and the
+    // explicit repository and number; the fake mirrors it.
+    const customReview = { threadId, url: "https://review.example.test/r/42", repository: "Team/Project", number: 42 };
+    for (const tool of ["unlink_pull_request", "unwatch_pull_request"]) {
+      const removed = await ok(call, tool, customReview);
+      assert.deepEqual(
+        [removed.host, removed.repository, removed.number],
+        ["review.example.test", "team/project", 42],
+        `${tool} keys a custom review URL by its host`,
+      );
+    }
     const listing = await poll(
       "T3 to read the linked pull request's state",
       async () => {

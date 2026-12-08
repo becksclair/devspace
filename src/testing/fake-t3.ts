@@ -296,7 +296,7 @@ interface CallContext {
   signal: AbortSignal;
 }
 
-const SERVER_INFO = { name: "T3 Code", version: "0.1.14-nightly.20261203.5651" };
+const SERVER_INFO = { name: "T3 Code", version: "0.1.15-nightly.20261207.5864" };
 const FULL_ACCESS_SCOPES = ["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"];
 const SUPPORTED_SCOPES = ["orchestration:read", "orchestration:operate"];
 const TOKEN_TTL_SECONDS = 2_592_000;
@@ -2710,16 +2710,30 @@ export class FakeT3 {
    */
   private pullRequestTarget(args: JsonObject, thread?: ThreadRecord): PullRequestTarget {
     const url = optString(args.url);
-    if (url !== undefined) {
-      const target = parsePullRequestUrl(url);
-      if (!target)
-        throw new TextFailure("This is not a recognised pull request URL. Pass repository and number instead.");
-
-      return target;
-    }
-
     const repository = optString(args.repository);
     const number = optInt(args.number);
+    if (url !== undefined) {
+      const target = parsePullRequestUrl(url);
+      if (target) return target;
+
+      // Since v0.1.15 T3 keeps a review URL of a forge it does not know, keyed by the URL's host and
+      // the explicit repository and number. A known forge's URLs all parse, so one that does not is
+      // refused; the fake models GitHub as the only known forge, as `repositoryIdentity` does.
+      const parsed = URL.parse(url);
+      if (
+        parsed === null ||
+        (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+        parsed.host.toLowerCase() === "github.com" ||
+        repository === undefined ||
+        number === undefined
+      )
+        throw new TextFailure(
+          "This is not a recognised pull request URL. For other HTTP(S) URLs, also pass repository and number.",
+        );
+
+      return { host: parsed.host.toLowerCase(), repository: repository.toLowerCase(), number, url };
+    }
+
     if (repository === undefined || number === undefined)
       throw new TextFailure("Pass either url, or both repository and number.");
 

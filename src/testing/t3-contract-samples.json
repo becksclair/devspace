@@ -1862,7 +1862,7 @@
     "callingThreadPullRequestTools.noThread": "Pass threadId: this MCP client is not running inside a T3 thread.",
     "watch_pull_request.repositoryWithoutHost": "This thread's project has no recognised remote. Pass host or url.",
     "watch_pull_request.noTarget": "Pass either url, or both repository and number.",
-    "watch_pull_request.notAPullRequestUrl": "This is not a recognised pull request URL. Pass repository and number instead.",
+    "watch_pull_request.notAPullRequestUrl": "This is not a recognised pull request URL. For other HTTP(S) URLs, also pass repository and number.",
     "unlink_pull_request.repositoryWithoutHost": "This thread's project has no recognised remote. Pass host or url.",
     "unlink_pull_request.noTarget": "Pass either url, or both repository and number.",
     "unlink_pull_request.noThread": "Pass threadId: this MCP client is not running inside a T3 thread.",

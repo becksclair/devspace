@@ -1,6 +1,6 @@
 {
-  "capturedFrom": "T3 Code v0.1.14-nightly.20261203.5651",
-  "capturedAt": "2026-12-03",
+  "capturedFrom": "T3 Code v0.1.15-nightly.20261207.5864",
+  "capturedAt": "2026-12-08",
   "allToolNames": [
     "orchestrator_capabilities",
     "t3_workflow_stop",
@@ -6727,8 +6727,7 @@
           },
           "number": {
             "type": "integer",
-            "minimum": 1,
-            "description": "With `repository`, when no `url`."
+            "minimum": 1
           },
           "host": {
             "type": "string"
@@ -6846,8 +6845,7 @@
           },
           "number": {
             "type": "integer",
-            "minimum": 1,
-            "description": "With `repository`, when no `url`."
+            "minimum": 1
           },
           "host": {
             "type": "string"
@@ -7407,8 +7405,7 @@
           },
           "number": {
             "type": "integer",
-            "minimum": 1,
-            "description": "With `repository`, when no `url`."
+            "minimum": 1
           },
           "host": {
             "type": "string"

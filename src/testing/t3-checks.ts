@@ -2087,6 +2087,20 @@ export async function checkPullRequests(call: T3Call, fake: FakeT3): Promise<voi
     "Pass either url, or both repository and number.",
   );
 
+  // A review URL of a forge T3 does not know is forwarded with its repository and number, and T3
+  // keys it by the URL's host; a known forge's URL that is not a pull request is still refused.
+  const customReview = { threadId, url: "https://review.example.test/r/42", repository: "Team/Project", number: 42 };
+  for (const tool of ["unlink_pull_request", "unwatch_pull_request"] as const) {
+    mark = fake.calls.length;
+    const removed = await ok(call, tool, customReview);
+    assert.deepEqual(forwarded(fake, tool, mark), [customReview]);
+    assert.deepEqual([removed.host, removed.repository, removed.number], ["review.example.test", "team/project", 42]);
+  }
+  assert.equal(
+    await fails(call, "unlink_pull_request", { ...customReview, url: PR_REPOSITORY }),
+    "This is not a recognised pull request URL. For other HTTP(S) URLs, also pass repository and number.",
+  );
+
   const scratch = fake.addThread({ title: "Pull request thread without a remote" });
   assert.match(
     await fails(call, "unlink_pull_request", {
