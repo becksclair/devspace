@@ -306,33 +306,35 @@ describe("headless OAuth minting", () => {
   });
 
   it("rejects invalid output destination combinations before OAuth side effects", async () => {
-    for (const args of [[], ["--output", "/tmp/devspace-unused.json", "--hermes-home", "/tmp/devspace-unused-home"]]) {
-      await assert.rejects(
-        () =>
-          execFileAsync(
-            process.execPath,
-            [
-              "--import",
-              "tsx",
-              "src/cli.ts",
-              "auth",
-              "mint",
-              "--owner-token",
-              "owner-secret",
-              "--url",
-              "http://127.0.0.1:1",
-              ...args,
-            ],
-            { cwd: process.cwd() },
-          ),
-        (error: Error & { stderr?: string }) => {
-          assert.match(error.stderr ?? "", /Specify exactly one of --output <file> or --hermes-home <directory>/);
-          assert.doesNotMatch(error.stderr ?? "", /fetch failed|ECONNREFUSED/);
+    await Promise.all(
+      [[], ["--output", "/tmp/devspace-unused.json", "--hermes-home", "/tmp/devspace-unused-home"]].map((args) =>
+        assert.rejects(
+          () =>
+            execFileAsync(
+              process.execPath,
+              [
+                "--import",
+                "tsx",
+                "src/cli.ts",
+                "auth",
+                "mint",
+                "--owner-token",
+                "owner-secret",
+                "--url",
+                "http://127.0.0.1:1",
+                ...args,
+              ],
+              { cwd: process.cwd() },
+            ),
+          (error: Error & { stderr?: string }) => {
+            assert.match(error.stderr ?? "", /Specify exactly one of --output <file> or --hermes-home <directory>/);
+            assert.doesNotMatch(error.stderr ?? "", /fetch failed|ECONNREFUSED/);
 
-          return true;
-        },
-      );
-    }
+            return true;
+          },
+        ),
+      ),
+    );
   });
 
   it("documents auth mint options in CLI help", async () => {
@@ -345,30 +347,34 @@ describe("headless OAuth minting", () => {
   });
 
   it("rejects duplicate options and invalid auth help before OAuth side effects", async () => {
-    for (const args of [
+    await Promise.all(
       [
-        "mint",
-        "--url",
-        "http://127.0.0.1:1",
-        "--owner-token",
-        "owner-secret",
-        "--output",
-        "/tmp/devspace-a.json",
-        "--output",
-        "/tmp/devspace-b.json",
-      ],
-      ["nope", "--help"],
-    ]) {
-      await assert.rejects(
-        () =>
-          execFileAsync(process.execPath, ["--import", "tsx", "src/cli.ts", "auth", ...args], { cwd: process.cwd() }),
-        (error: any) => {
-          assert.equal(error.code, 1);
-          assert.doesNotMatch(error.stderr, /fetch failed|ECONNREFUSED/);
+        [
+          "mint",
+          "--url",
+          "http://127.0.0.1:1",
+          "--owner-token",
+          "owner-secret",
+          "--output",
+          "/tmp/devspace-a.json",
+          "--output",
+          "/tmp/devspace-b.json",
+        ],
+        ["nope", "--help"],
+      ].map((args) =>
+        assert.rejects(
+          () =>
+            execFileAsync(process.execPath, ["--import", "tsx", "src/cli.ts", "auth", ...args], {
+              cwd: process.cwd(),
+            }),
+          (error: any) => {
+            assert.equal(error.code, 1);
+            assert.doesNotMatch(error.stderr, /fetch failed|ECONNREFUSED/);
 
-          return true;
-        },
-      );
-    }
+            return true;
+          },
+        ),
+      ),
+    );
   });
 });

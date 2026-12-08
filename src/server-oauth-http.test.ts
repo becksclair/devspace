@@ -13,7 +13,7 @@
 // Never print tokens, authorization codes, client secrets, CSRF tokens, or the owner token.
 
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
@@ -21,6 +21,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import type { ServerConfig } from "./config.js";
 import { mintHeadlessOAuth } from "./headless-auth.js";
 import { normalizeRootPolicies } from "./roots.js";
@@ -495,22 +496,31 @@ async function assertMcpRejected(
 // --- Static keys through the public CLI -------------------------------------------------------
 
 const cliPath = fileURLToPath(new URL("./cli.ts", import.meta.url));
+const execFileAsync = promisify(execFile);
 
-function runCli(args: string[], publicBaseUrl = origin): string {
-  const result = spawnSync(process.execPath, ["--import", "tsx", cliPath, "auth", ...args, "--state-dir", stateDir], {
-    cwd: process.cwd(),
-    encoding: "utf8",
-    env: {
-      PATH: process.env.PATH ?? "",
-      HOME: stateDir,
-      DEVSPACE_PUBLIC_BASE_URL: publicBaseUrl,
-      DEVSPACE_OAUTH_SCOPES: config.oauth.scopes.join(","),
-    },
-  });
-  // stdout carries the raw key; never include it in a failure message.
-  assert.equal(result.status, 0, `devspace auth ${args[0]} failed: ${result.stderr.slice(0, 300)}`);
+async function runCli(args: string[], publicBaseUrl = origin): Promise<string> {
+  try {
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      ["--import", "tsx", cliPath, "auth", ...args, "--state-dir", stateDir],
+      {
+        cwd: process.cwd(),
+        encoding: "utf8",
+        env: {
+          PATH: process.env.PATH ?? "",
+          HOME: stateDir,
+          DEVSPACE_PUBLIC_BASE_URL: publicBaseUrl,
+          DEVSPACE_OAUTH_SCOPES: config.oauth.scopes.join(","),
+        },
+      },
+    );
 
-  return result.stdout;
+    return stdout;
+  } catch (error) {
+    // stdout carries the raw key; never include it in a failure message.
+    const stderr = (error as { stderr?: string }).stderr ?? String(error);
+    assert.fail(`devspace auth ${args[0]} failed: ${stderr.slice(0, 300)}`);
+  }
 }
 
 interface MintedKey {
@@ -521,19 +531,21 @@ interface MintedKey {
   resource: string;
 }
 
-function mintStaticKey(options: { scope?: string; ttlSeconds?: number; publicBaseUrl?: string } = {}): MintedKey {
+async function mintStaticKey(
+  options: { scope?: string; ttlSeconds?: number; publicBaseUrl?: string } = {},
+): Promise<MintedKey> {
   const args = ["mint-key", "--json"];
   if (options.scope) args.push("--scope", options.scope);
   if (options.ttlSeconds) args.push("--ttl", String(options.ttlSeconds));
 
-  return JSON.parse(runCli(args, options.publicBaseUrl)) as MintedKey;
+  return JSON.parse(await runCli(args, options.publicBaseUrl)) as MintedKey;
 }
 
 // --- Tests ------------------------------------------------------------------------------------
 
 try {
   // Minted first so it has expired by the time the static-key cases run.
-  const shortLivedKey = mintStaticKey({ ttlSeconds: 1 });
+  const shortLivedKey = await mintStaticKey({ ttlSeconds: 1 });
 
   // 1. Discovery ------------------------------------------------------------------------------
 
@@ -1689,14 +1701,14 @@ try {
 
   // 6 (static-key half). /mcp with static API keys minted by `devspace auth mint-key` ----------
 
-  const staticKey = mintStaticKey();
+  const staticKey = await mintStaticKey();
   assert.deepEqual(staticKey.scopes, ["devspace"]);
   assert.equal(staticKey.resource, mcpUrl);
 
   assertSecretMatches(staticKey.raw_key, /^obsk_[A-Za-z0-9_-]{43}$/, "static key shape");
   await assertMcpAccepted(staticKey.raw_key, "static API key");
 
-  const auditOnlyKey = mintStaticKey({ scope: "audit" });
+  const auditOnlyKey = await mintStaticKey({ scope: "audit" });
   await assertMcpRejected(
     `Bearer ${auditOnlyKey.raw_key}`,
     403,
@@ -1707,7 +1719,7 @@ try {
 
   // A rejected static key is still tried as an OAuth access token, but the challenge reports the
   // static-key verifier's reason.
-  const foreignKey = mintStaticKey({ publicBaseUrl: "https://other.example" });
+  const foreignKey = await mintStaticKey({ publicBaseUrl: "https://other.example" });
   assert.equal(foreignKey.resource, "https://other.example/mcp");
 
   await assertMcpRejected(
@@ -1725,9 +1737,9 @@ try {
     "unknown static key",
   );
 
-  const revokedKey = mintStaticKey();
+  const revokedKey = await mintStaticKey();
   await assertMcpAccepted(revokedKey.raw_key, "static key before revocation");
-  runCli(["revoke-key", "--key-id", revokedKey.key_id]);
+  await runCli(["revoke-key", "--key-id", revokedKey.key_id]);
   await assertMcpRejected(
     `Bearer ${revokedKey.raw_key}`,
     401,

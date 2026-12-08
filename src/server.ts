@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { access, realpath } from "node:fs/promises";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import {
@@ -917,16 +918,16 @@ function assetBaseUrl(config: ServerConfig): string {
   return `${config.publicBaseUrl.replace(/\/+$/, "")}/mcp-app-assets`;
 }
 
-function uiManifestUrl(): URL {
-  return new URL("../dist/ui/.vite/manifest.json", import.meta.url);
+function uiManifestPath(uiDirectory: string): string {
+  return join(uiDirectory, ".vite", "manifest.json");
 }
 
-function readWorkspaceAppManifest(): WorkspaceAppManifest {
-  return JSON.parse(readFileSync(uiManifestUrl(), "utf8")) as WorkspaceAppManifest;
+function readWorkspaceAppManifest(uiDirectory: string): WorkspaceAppManifest {
+  return JSON.parse(readFileSync(uiManifestPath(uiDirectory), "utf8")) as WorkspaceAppManifest;
 }
 
-function getWorkspaceAppManifestEntry(): WorkspaceAppManifestEntry {
-  const manifest = readWorkspaceAppManifest();
+function getWorkspaceAppManifestEntry(uiDirectory: string): WorkspaceAppManifestEntry {
+  const manifest = readWorkspaceAppManifest(uiDirectory);
   const entry = manifest[WORKSPACE_APP_MANIFEST_ENTRY];
 
   if (!entry?.file) {
@@ -1070,10 +1071,8 @@ function setAssetHeaders(config: ServerConfig, res: Response): void {
   res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
 }
 
-async function assertWorkspaceAppAssets(entry: WorkspaceAppManifestEntry): Promise<void> {
-  const candidates = [entry.file, ...(entry.css ?? [])].map(
-    (assetPath) => new URL(`../dist/ui/${assetPath}`, import.meta.url),
-  );
+async function assertWorkspaceAppAssets(entry: WorkspaceAppManifestEntry, uiDirectory: string): Promise<void> {
+  const candidates = [entry.file, ...(entry.css ?? [])].map((assetPath) => join(uiDirectory, assetPath));
 
   for (const candidate of candidates) {
     await access(candidate);
@@ -1229,9 +1228,10 @@ function publicExecutorResult(
 async function createMcpServer(
   config: ServerConfig,
   executor: LocalExecutor | undefined,
-  gatewayRouter?: GatewayExecutionRouter,
-  effectiveDisabled?: Set<string>,
-  t3Bridge?: T3Bridge,
+  gatewayRouter: GatewayExecutionRouter | undefined,
+  effectiveDisabled: Set<string> | undefined,
+  t3Bridge: T3Bridge | undefined,
+  uiDirectory: string,
 ): Promise<McpServer> {
   const effective = effectiveDisabled ?? config.disabledCapabilities ?? new Set<string>();
   const toolNames = toolNamesFor(config);
@@ -1241,7 +1241,7 @@ async function createMcpServer(
     effective,
     config.skyCua?.projectRoot,
   ) as AutoloadedSkillDocument[];
-  const workspaceAppManifestEntry = config.widgets === "off" ? undefined : getWorkspaceAppManifestEntry();
+  const workspaceAppManifestEntry = config.widgets === "off" ? undefined : getWorkspaceAppManifestEntry(uiDirectory);
   const workspaceAppUri = workspaceAppManifestEntry ? workspaceAppResourceUri(workspaceAppManifestEntry) : undefined;
   const server = new McpServer(
     {
@@ -1271,7 +1271,7 @@ async function createMcpServer(
     };
     // The current bundle, answered under the address the caller asked for.
     const readWorkspaceApp = async (uri: string) => {
-      await assertWorkspaceAppAssets(workspaceAppManifestEntry);
+      await assertWorkspaceAppAssets(workspaceAppManifestEntry, uiDirectory);
 
       return {
         contents: [
@@ -2270,6 +2270,8 @@ interface CreateServerOptions {
   healthCheck?: () => void;
   /** T3 bridge to use instead of the process-wide `sharedT3Bridge(config)`. */
   t3Bridge?: T3Bridge;
+  /** Directory containing the built UI bundle (`.vite/manifest.json` and `assets/`). Defaults to `dist/ui`. */
+  uiDir?: string;
 }
 
 /**
@@ -2374,13 +2376,15 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
     res.sendStatus(204);
   });
 
+  const uiDirectory = options.uiDir ?? uiBuildDirectory();
+
   app.use("/mcp-app-assets", (req, res, next) => {
     if (config.widgets === "off" || (req.method !== "GET" && req.method !== "HEAD")) return next();
     if (!WORKSPACE_APP_ENTRY_ASSET_PATTERN.test(req.path)) return next();
 
     let current: string | undefined;
     try {
-      current = currentEntryAssetFor(req.path, getWorkspaceAppManifestEntry());
+      current = currentEntryAssetFor(req.path, getWorkspaceAppManifestEntry(uiDirectory));
     } catch {
       // No UI build: the static handler below answers as it always has.
     }
@@ -2389,12 +2393,12 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
     setAssetHeaders(config, res);
     // The name is another build's, so this response must not be cached under it.
     res.setHeader("Cache-Control", "no-cache");
-    sendUiBuildFile(res, uiBuildDirectory(), current, next);
+    sendUiBuildFile(res, uiDirectory, current, next);
   });
 
   app.use(
     "/mcp-app-assets",
-    express.static(uiBuildDirectory(), {
+    express.static(uiDirectory, {
       immutable: true,
       maxAge: "1y",
       fallthrough: false,
@@ -2598,6 +2602,7 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
           options.gatewayRouter,
           effectiveDisabled,
           options.t3Bridge,
+          uiDirectory,
         );
         serverForBridge = server;
         await server.connect(transport);
