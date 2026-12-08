@@ -333,7 +333,7 @@ const TOOL_SPECS: Record<string, ToolSpec> = {
     readOnly: false,
     summary:
       "Link one or more pull requests to a T3 Code thread by URL (`urls`). URLs that are not pull requests come back in `invalidUrls`.",
-    note: "`threadId` is required. T3 then shows each PR's state on the thread and settles the thread on merge. Returns `linked` and `alreadyLinked` (PR numbers by repository) and `linkedCount`. Linking wakes no one; use watch_pull_request to have the thread's agent react to PR activity.",
+    note: "`threadId` is required. T3 then shows each PR's state on the thread; it settles the thread on merge only when T3's Auto-settle merged threads setting is on (off by default). Returns `linked` and `alreadyLinked` (PR numbers by repository) and `linkedCount`. Linking wakes no one; use watch_pull_request to have the thread's agent react to PR activity.",
   },
   list_thread_pull_requests: {
     title: "List a T3 thread's pull requests",
