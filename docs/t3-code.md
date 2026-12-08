@@ -98,7 +98,7 @@ Such a pull request can still be linked, listed, and unlinked; only the watch is
 
 - T3 Code running on the same machine as the DevSpace process that serves the tools. In gateway mode that is the gateway host; remote nodes are not involved.
 - The T3 CLI at `~/.t3/bin/t3`. The defaults assume DevSpace runs as the OS user that runs T3 Code.
-- Verified against T3 Code `v0.1.14-nightly.20261203.5651` with Claude Haiku. T3 Code ships nightly; run the live suite after T3 updates that touch MCP or auth.
+- Verified against T3 Code `v0.1.15-nightly.20261207.5864` with Claude Haiku. T3 Code ships nightly; run the live suite after T3 updates that touch MCP or auth.
 
 ### Settings
 
