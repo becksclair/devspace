@@ -461,6 +461,33 @@ try {
     freshScoped,
   ]);
 
+  const { projectId: cappedProject } = fake.addProject({ title: "Capped durable inbox" });
+  const outcomes = Array.from({ length: 540 }, (_, index) =>
+    fake.addThread({
+      projectId: cappedProject,
+      title: `Failed ${index}`,
+      status: "failed",
+      updatedAt: new Date(now - 10_000 + index).toISOString(),
+    }),
+  );
+  for (let index = 0; index < 461; index++) {
+    fake.addThread({
+      projectId: cappedProject,
+      title: `Idle ${index}`,
+      updatedAt: new Date(now - 20_000).toISOString(),
+    });
+  }
+  const cappedArgs = { reader: "webhook", projectIds: [cappedProject], limit: 20 };
+  const reportedOutcomes = [];
+  for (let offset = 0; offset < outcomes.length; offset += cappedArgs.limit) {
+    const inbox = await reader(bridge, "oauth:scoped", cappedArgs);
+    assert.equal(inbox.needsYouIncomplete, true);
+
+    reportedOutcomes.push(...(inbox.new as Array<{ threadId: string }>).map(({ threadId }) => threadId));
+  }
+  assert.deepEqual(reportedOutcomes, outcomes.map(({ threadId }) => threadId).reverse());
+  assert.deepEqual((await reader(reopenedBridge, "oauth:scoped", cappedArgs)).new, []);
+
   // A stream that had no matches before DevSpace restarted still needs to replay its first wake.
   await follower.stop();
   store.close();

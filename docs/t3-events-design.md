@@ -147,7 +147,7 @@ Each authenticated request maps to a stable `principalKey`:
 | `t3_upstream_cursors` | Last processed T3 `epoch.seq` cursor and `last_gap_epoch` per upstream stream (6 rows max). |
 | `t3_recent_events` | Bounded log of ingested upstream milestones keyed by `milestone_id PRIMARY KEY` (pruned after 7 days). Serves both restart-safe deduplication (`INSERT OR IGNORE`) and `t3_inbox.recentEvents` (`pr.watch_wake`, resolutions). |
 | `t3_webhooks` | Unified native (`origin = 'mcp'`) and tool (`origin = 'tool'`) subscriptions with `UNIQUE(principal_key, event_name, url)`, filter JSON, `oauth_chain_id`, optional `expires_at`, and redacted last-delivery telemetry. |
-| `t3_inbox_cursors` | Per-`(principal_key, reader)` `cursor_ms` and bounded reported-key JSON replacing process-wide memory state. |
+| `t3_inbox_cursors` | Per-`(principal_key, reader)` `cursor_ms` and reported-key JSON. All-project keys are capped at 500. Project-scoped reads retain their keys until the cursor advances. |
 
 Every upstream milestone ingest runs inside one `better-sqlite3` `IMMEDIATE` transaction inserting into `t3_recent_events` (`INSERT OR IGNORE`) and updating `t3_upstream_cursors`. Coalescing timers (`1.5 s` quiet, `5 s` max, with an in-flight `dirty` flag) and 3-attempt exponential retries stay in memory inside `T3WebhookDispatcher`. On graceful shutdown, open coalesced timers flush or drop cleanly, while subscriptions and cursors survive every restart in SQLite and `t3_inbox` reconciles missed wakes.
 

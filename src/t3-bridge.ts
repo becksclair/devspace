@@ -2025,7 +2025,9 @@ export class T3Bridge {
         if (lastEvent && lastEvent.ingestedAtMs >= cursorMs) {
           reportedKeys.push(INBOX_EVENT_POSITION_PREFIX + formatInboxEventPosition(lastEvent));
         }
-        store.saveInboxCursor(cursorPrincipal, reader, { cursorMs, reportedKeys }, checkedAt);
+        store.saveInboxCursor(cursorPrincipal, reader, { cursorMs, reportedKeys }, checkedAt, {
+          keepAllReportedKeys: projectIds !== undefined,
+        });
       }
     } else if (outcomesDrained) {
       if (coversImplicit) {
@@ -2034,9 +2036,10 @@ export class T3Bridge {
     } else if (reported) {
       // Hold the cursor (pinning the 24-hour fallback) and remember what this check listed.
       for (const entry of shown) reported.add(entry.key);
+      const reportedKeys = [...reported];
       this.memoryInboxCursors.set(cursorPrincipal, {
         cursorMs: since,
-        reportedKeys: [...reported].slice(-INBOX_MAX_REPORTED),
+        reportedKeys: projectIds ? reportedKeys : reportedKeys.slice(-INBOX_MAX_REPORTED),
       });
     }
 

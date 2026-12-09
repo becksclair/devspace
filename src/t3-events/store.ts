@@ -350,11 +350,19 @@ export class T3EventStore {
     return row ? { cursorMs: row.cursorMs, reportedKeys: JSON.parse(row.reportedKeys) as string[] } : undefined;
   }
 
-  /** Saves the reader's cursor, keeping only the newest `MAX_INBOX_REPORTED_KEYS` reported keys. */
-  saveInboxCursor(principalKey: string, reader: string, cursor: T3InboxCursor, nowMs: number): void {
+  /** Scoped reads retain their reported keys until the cursor can advance. */
+  saveInboxCursor(
+    principalKey: string,
+    reader: string,
+    cursor: T3InboxCursor,
+    nowMs: number,
+    { keepAllReportedKeys = false }: { keepAllReportedKeys?: boolean } = {},
+  ): void {
     const fields = {
       cursorMs: cursor.cursorMs,
-      reportedKeys: JSON.stringify(cursor.reportedKeys.slice(-MAX_INBOX_REPORTED_KEYS)),
+      reportedKeys: JSON.stringify(
+        keepAllReportedKeys ? cursor.reportedKeys : cursor.reportedKeys.slice(-MAX_INBOX_REPORTED_KEYS),
+      ),
       updatedAtMs: nowMs,
     };
     this.database.db
