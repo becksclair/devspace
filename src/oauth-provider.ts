@@ -429,7 +429,12 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
 
     this.codes.delete(authorizationCode);
 
-    return this.issueTokens(client.client_id, record.params.scopes ?? this.config.scopes, record.params.resource);
+    return this.issueTokens(
+      client.client_id,
+      record.params.scopes ?? this.config.scopes,
+      record.params.resource,
+      randomUUID(),
+    );
   }
 
   async exchangeRefreshToken(
@@ -457,7 +462,13 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
 
     this.stateStore.deleteToken(hashedRefreshToken, "refresh");
 
-    return this.issueTokens(client.client_id, requestedScopes, resource ?? record.resource);
+    // A refresh token issued before grant chains existed starts a chain here.
+    return this.issueTokens(
+      client.client_id,
+      requestedScopes,
+      resource ?? record.resource,
+      record.chainId ?? randomUUID(),
+    );
   }
 
   async verifyAccessToken(token: string): Promise<AuthInfo> {
@@ -472,6 +483,7 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
       scopes: record.scopes,
       expiresAt: record.expiresAt,
       resource: record.resource,
+      ...(record.chainId ? { extra: { chainId: record.chainId } } : {}),
     };
   }
 
@@ -479,8 +491,8 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
    * Token revocation (RFC 7009). The token is looked up by hash whatever `token_type_hint` says.
    * An unknown token, or one issued to another client, is left alone and the caller still answers
    * 200, so the response does not reveal whether the token exists. Revoking an access token deletes
-   * only that token. Revoking a refresh token also deletes every access token of the same client:
-   * tokens record no link to the grant they came from, so this also ends the access tokens of the
+   * only that token. Revoking a refresh token revokes its whole grant chain (so `onChainRevoked`
+   * listeners run) and also deletes every access token of the same client, including those of the
    * client's other grants, whose refresh tokens survive and recover them.
    */
   async revokeToken(client: OAuthClientInformationFull, request: OAuthTokenRevocationRequest): Promise<void> {
@@ -489,6 +501,7 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
     if (!record || record.clientId !== client.client_id) return;
 
     if (record.tokenType === "refresh") {
+      if (record.chainId) this.stateStore.revokeChain(record.chainId, new Date().toISOString());
       this.stateStore.deleteRefreshTokenAndClientAccessTokens(hashed, client.client_id);
     } else {
       this.stateStore.deleteToken(hashed, "access");
@@ -504,7 +517,7 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
     return record;
   }
 
-  private issueTokens(clientId: string, scopes: string[], resource?: URL): OAuthTokens {
+  private issueTokens(clientId: string, scopes: string[], resource: URL | undefined, chainId: string): OAuthTokens {
     const now = Math.floor(Date.now() / 1000);
     const accessToken = randomToken();
     const refreshToken = randomToken();
@@ -518,6 +531,7 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
       scopes,
       expiresAt: accessExpiresAt,
       resource,
+      chainId,
     };
     const refreshRecord: StoredOAuthToken = {
       tokenHash: hashToken(refreshToken),
@@ -526,6 +540,7 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
       scopes,
       expiresAt: refreshExpiresAt,
       resource,
+      chainId,
     };
 
     this.stateStore.saveToken(accessRecord);
