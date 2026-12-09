@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { Response } from "express";
 import type { AuthorizationParams } from "./oauth/provider.js";
 import type { OAuthClientInformationFull } from "@modelcontextprotocol/server";
@@ -12,7 +12,7 @@ import {
   type OAuthConfig,
   CSRF_COOKIE_NAME,
 } from "./oauth-provider.js";
-import { SqliteOAuthStateStore, InMemoryOAuthStateStore } from "./oauth-store.js";
+import { SqliteOAuthStateStore, InMemoryOAuthStateStore, type OAuthStateStore } from "./oauth-store.js";
 import { OAuthHttpError } from "./oauth/errors.js";
 
 const stateDir = await mkdtemp(join(tmpdir(), "devspace-oauth-test-"));
@@ -94,6 +94,74 @@ try {
   );
 
   secondStore.close();
+
+  // --- Grant chains: one per authorization code exchange, kept across refresh rotation ---
+  const chainStores: Array<[string, OAuthStateStore]> = [
+    ["memory", new InMemoryOAuthStateStore()],
+    ["sqlite", new SqliteOAuthStateStore(join(stateDir, "chains"))],
+  ];
+  for (const [label, chainStore] of chainStores) {
+    const chainProvider = new SingleUserOAuthProvider(config, mcpUrl, chainStore);
+    const chainClient = await chainProvider.clientsStore.registerClient?.({
+      redirect_uris: ["https://chatgpt.com/mcp/oauth/callback"],
+      client_name: "ChatGPT",
+    });
+    assert.ok(chainClient);
+
+    const grant = async () => {
+      const redirect = await authorizeWithPassword(chainProvider, chainClient, params, config.ownerToken);
+      const grantCode = new URL(redirect).searchParams.get("code");
+      assert.ok(grantCode);
+
+      return chainProvider.exchangeAuthorizationCode(chainClient, grantCode, undefined, params.redirectUri, mcpUrl);
+    };
+    const chainOf = async (accessToken: string) =>
+      (await chainProvider.verifyAccessToken(accessToken)).extra?.chainId as string | undefined;
+    const revokedChains: string[] = [];
+    chainStore.onChainRevoked((chainId) => revokedChains.push(chainId));
+
+    const first = await grant();
+    const firstChain = await chainOf(first.access_token);
+    assert.match(firstChain ?? "", /^[0-9a-f-]{36}$/, `${label}: a code exchange starts a chain`);
+
+    const rotated = await chainProvider.exchangeRefreshToken(chainClient, first.refresh_token!, undefined, mcpUrl);
+    assert.equal(await chainOf(rotated.access_token), firstChain, `${label}: refresh rotation keeps the chain`);
+
+    const second = await grant();
+    const secondChain = await chainOf(second.access_token);
+    assert.ok(secondChain && secondChain !== firstChain, `${label}: each code exchange starts its own chain`);
+
+    const now = Math.floor(Date.now() / 1000);
+    assert.equal(chainStore.hasActiveRefreshChain(firstChain!, now), true);
+
+    await chainProvider.revokeToken(chainClient, { token: rotated.refresh_token! });
+    assert.deepEqual(revokedChains, [firstChain], `${label}: revoking a refresh token revokes its chain once`);
+    assert.equal(chainStore.hasActiveRefreshChain(firstChain!, now), false);
+    assert.equal(chainStore.hasActiveRefreshChain(secondChain, now), true, `${label}: other grants keep their chain`);
+
+    const legacyAccess = randomBytes(32).toString("base64url");
+    const legacyRefresh = randomBytes(32).toString("base64url");
+    for (const [token, tokenType] of [
+      [legacyAccess, "access"],
+      [legacyRefresh, "refresh"],
+    ] as const) {
+      chainStore.saveToken({
+        tokenHash: createHash("sha256").update(token).digest("base64url"),
+        tokenType,
+        clientId: chainClient.client_id,
+        scopes: ["devspace"],
+        expiresAt: now + 3600,
+      });
+    }
+    const legacyInfo = await chainProvider.verifyAccessToken(legacyAccess);
+    assert.equal("extra" in legacyInfo, false, `${label}: a token from before chains carries no extra`);
+
+    const adopted = await chainProvider.exchangeRefreshToken(chainClient, legacyRefresh, undefined, mcpUrl);
+    const adoptedChain = await chainOf(adopted.access_token);
+    assert.ok(adoptedChain && adoptedChain !== firstChain && adoptedChain !== secondChain);
+
+    chainStore.close?.();
+  }
 
   // --- CSRF tests ---
   const csrfStore = new InMemoryOAuthStateStore();

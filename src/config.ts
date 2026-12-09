@@ -40,7 +40,30 @@ export interface T3BridgeConfig {
   runtimeFile: string;
   /** Fixed T3 origin (for example `http://127.0.0.1:3773`); when set, `runtimeFile` is ignored. */
   url?: string;
+  /** Push events; absent means `DEFAULT_T3_EVENTS_CONFIG`, which is disabled. */
+  events?: T3EventsConfig;
 }
+
+/** T3 push event settings, read only from the `t3.events` block of config.json. */
+export interface T3EventsConfig {
+  enabled: boolean;
+  /** Quiet time after the last milestone before a coalesced webhook goes out. */
+  quietWindowMs: number;
+  /** Longest a coalesced webhook waits after its first milestone. */
+  maxCoalesceMs: number;
+  webhookTimeoutMs: number;
+  maxSubscriptionsPerPrincipal: number;
+  /** When set, the only callback hostnames accepted (lowercase, exact match). */
+  allowedWebhookHosts?: string[];
+}
+
+export const DEFAULT_T3_EVENTS_CONFIG: Readonly<T3EventsConfig> = Object.freeze({
+  enabled: false,
+  quietWindowMs: 1500,
+  maxCoalesceMs: 5000,
+  webhookTimeoutMs: 8000,
+  maxSubscriptionsPerPrincipal: 10,
+});
 
 export interface ServerConfig {
   host: string;
@@ -571,7 +594,7 @@ export function parseT3BridgeConfig(value: unknown): T3BridgeConfig {
 
   const raw = value as Record<string, unknown>;
   for (const key of Object.keys(raw)) {
-    if (!["enabled", "cliPath", "runtimeFile", "url"].includes(key)) {
+    if (!["enabled", "cliPath", "runtimeFile", "url", "events"].includes(key)) {
       throw new Error(`Invalid t3.${key} in config.json: unknown setting`);
     }
   }
@@ -603,7 +626,79 @@ export function parseT3BridgeConfig(value: unknown): T3BridgeConfig {
     cliPath: path("cliPath"),
     runtimeFile: path("runtimeFile"),
     ...(url ? { url } : {}),
+    ...(raw.events !== undefined && raw.events !== null ? { events: parseT3EventsConfig(raw.events) } : {}),
   };
+}
+
+const T3_EVENTS_INTEGER_BOUNDS = {
+  quietWindowMs: [100, 60_000],
+  maxCoalesceMs: [100, 300_000],
+  webhookTimeoutMs: [1000, 60_000],
+  maxSubscriptionsPerPrincipal: [1, 1000],
+} as const;
+
+type T3EventsIntegerKey = keyof typeof T3_EVENTS_INTEGER_BOUNDS;
+
+export function parseT3EventsConfig(value: unknown): T3EventsConfig {
+  if (value === undefined || value === null) return { ...DEFAULT_T3_EVENTS_CONFIG };
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("Invalid t3.events in config.json: expected an object");
+  }
+
+  const raw = value as Record<string, unknown>;
+  for (const key of Object.keys(raw)) {
+    if (key !== "enabled" && key !== "allowedWebhookHosts" && !(key in T3_EVENTS_INTEGER_BOUNDS)) {
+      throw new Error(`Invalid t3.events.${key} in config.json: unknown setting`);
+    }
+  }
+  if (raw.enabled !== undefined && typeof raw.enabled !== "boolean") {
+    throw new Error("Invalid t3.events.enabled in config.json: expected a boolean");
+  }
+
+  const integer = (key: T3EventsIntegerKey): number => {
+    const entry = raw[key];
+    if (entry === undefined) return DEFAULT_T3_EVENTS_CONFIG[key];
+
+    const [min, max] = T3_EVENTS_INTEGER_BOUNDS[key];
+    if (typeof entry !== "number" || !Number.isSafeInteger(entry) || entry < min || entry > max) {
+      throw new Error(`Invalid t3.events.${key} in config.json: expected an integer from ${min} to ${max}`);
+    }
+
+    return entry;
+  };
+  const quietWindowMs = integer("quietWindowMs");
+  const maxCoalesceMs = integer("maxCoalesceMs");
+  if (maxCoalesceMs < quietWindowMs) {
+    throw new Error("Invalid t3.events.maxCoalesceMs in config.json: must be at least t3.events.quietWindowMs");
+  }
+
+  const allowedWebhookHosts = parseAllowedWebhookHosts(raw.allowedWebhookHosts);
+
+  return {
+    enabled: raw.enabled === true,
+    quietWindowMs,
+    maxCoalesceMs,
+    webhookTimeoutMs: integer("webhookTimeoutMs"),
+    maxSubscriptionsPerPrincipal: integer("maxSubscriptionsPerPrincipal"),
+    ...(allowedWebhookHosts ? { allowedWebhookHosts } : {}),
+  };
+}
+
+/** Bare hostnames, lowercased without a trailing dot. An empty list would refuse every callback, so it is an error. */
+function parseAllowedWebhookHosts(value: unknown): string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error("Invalid t3.events.allowedWebhookHosts in config.json: expected a non-empty array of hostnames");
+  }
+
+  return value.map((entry) => {
+    const host = typeof entry === "string" ? entry.trim().toLowerCase().replace(/\.$/, "") : "";
+    if (!host || URL.parse(`https://${host}/`)?.hostname !== host) {
+      throw new Error(`Invalid t3.events.allowedWebhookHosts entry in config.json: ${JSON.stringify(entry)}`);
+    }
+
+    return host;
+  });
 }
 
 function parsePublicBaseUrl(value: string): string {

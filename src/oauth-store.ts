@@ -1,4 +1,4 @@
-import { eq, and } from "drizzle-orm";
+import { and, eq, gte, isNull } from "drizzle-orm";
 import type { OAuthClientInformationFull } from "@modelcontextprotocol/server";
 import { OAuthClientInformationFullSchema } from "@modelcontextprotocol/core";
 import { openDatabase, type DatabaseHandle } from "./db/client.js";
@@ -13,7 +13,11 @@ export interface StoredOAuthToken {
   scopes: string[];
   expiresAt: number;
   resource?: URL;
+  /** The grant chain the token belongs to; absent on tokens issued before chains existed. */
+  chainId?: string;
 }
+
+export type ChainRevokedListener = (chainId: string) => void;
 
 export interface OAuthStateStore {
   getClient(clientId: string): OAuthClientInformationFull | undefined;
@@ -24,14 +28,45 @@ export interface OAuthStateStore {
   deleteToken(tokenHash: string, tokenType: OAuthTokenType): void;
   /** The token with this hash, whatever its type. */
   findToken(tokenHash: string): StoredOAuthToken | undefined;
-  /** Deletes the refresh token and every access token of `clientId`, atomically. */
-  deleteRefreshTokenAndClientAccessTokens(tokenHash: string, clientId: string): void;
+  /**
+   * Revokes `chainId` (when given) and deletes the refresh token and every access token of
+   * `clientId`, atomically, then notifies the `onChainRevoked` listeners if the chain was revoked.
+   */
+  revokeRefreshToken(tokenHash: string, clientId: string, chainId: string | undefined, nowIso: string): void;
+  /**
+   * Marks every unrevoked token of the chain revoked, so lookups no longer find them, and then
+   * notifies the `onChainRevoked` listeners. Returns whether any token was revoked.
+   */
+  revokeChain(chainId: string, nowIso: string): boolean;
+  /** Whether the chain still holds an unrevoked refresh token that has not expired at `nowSeconds`. */
+  hasActiveRefreshChain(chainId: string, nowSeconds: number): boolean;
+  /** Registers a listener called after each `revokeChain` that revoked something. Returns its removal. */
+  onChainRevoked(listener: ChainRevokedListener): () => void;
   close?(): void;
+}
+
+/** Calls each listener, so one that throws neither stops the others nor fails the revocation. */
+function notifyChainRevoked(listeners: Set<ChainRevokedListener>, chainId: string): void {
+  for (const listener of listeners) {
+    try {
+      listener(chainId);
+    } catch {
+      // A listener's cleanup failure must not turn a completed revocation into an error.
+    }
+  }
+}
+
+function addListener(listeners: Set<ChainRevokedListener>, listener: ChainRevokedListener): () => void {
+  listeners.add(listener);
+
+  return () => listeners.delete(listener);
 }
 
 export class InMemoryOAuthStateStore implements OAuthStateStore {
   private readonly clients = new Map<string, OAuthClientInformationFull>();
   private readonly tokens = new Map<string, StoredOAuthToken>();
+  private readonly revokedTokenHashes = new Set<string>();
+  private readonly chainRevokedListeners = new Set<ChainRevokedListener>();
 
   getClient(clientId: string): OAuthClientInformationFull | undefined {
     return this.clients.get(clientId);
@@ -50,7 +85,7 @@ export class InMemoryOAuthStateStore implements OAuthStateStore {
   }
 
   getToken(tokenHash: string, tokenType: OAuthTokenType): StoredOAuthToken | undefined {
-    const token = this.tokens.get(tokenHash);
+    const token = this.findToken(tokenHash);
 
     return token?.tokenType === tokenType ? token : undefined;
   }
@@ -65,19 +100,62 @@ export class InMemoryOAuthStateStore implements OAuthStateStore {
   }
 
   findToken(tokenHash: string): StoredOAuthToken | undefined {
+    if (this.revokedTokenHashes.has(tokenHash)) return undefined;
+
     return this.tokens.get(tokenHash);
   }
 
-  deleteRefreshTokenAndClientAccessTokens(tokenHash: string, clientId: string): void {
+  revokeRefreshToken(tokenHash: string, clientId: string, chainId: string | undefined, _nowIso: string): void {
+    const revoked = chainId !== undefined && this.markChainRevoked(chainId);
     this.deleteToken(tokenHash, "refresh");
     for (const [hash, token] of this.tokens) {
       if (token.tokenType === "access" && token.clientId === clientId) this.tokens.delete(hash);
     }
+    if (revoked) notifyChainRevoked(this.chainRevokedListeners, chainId);
+  }
+
+  revokeChain(chainId: string, _nowIso: string): boolean {
+    const revoked = this.markChainRevoked(chainId);
+    if (revoked) notifyChainRevoked(this.chainRevokedListeners, chainId);
+
+    return revoked;
+  }
+
+  hasActiveRefreshChain(chainId: string, nowSeconds: number): boolean {
+    for (const [hash, token] of this.tokens) {
+      if (
+        token.chainId === chainId &&
+        token.tokenType === "refresh" &&
+        token.expiresAt >= nowSeconds &&
+        !this.revokedTokenHashes.has(hash)
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  onChainRevoked(listener: ChainRevokedListener): () => void {
+    return addListener(this.chainRevokedListeners, listener);
+  }
+
+  private markChainRevoked(chainId: string): boolean {
+    let revoked = false;
+    for (const [hash, token] of this.tokens) {
+      if (token.chainId !== chainId || this.revokedTokenHashes.has(hash)) continue;
+
+      this.revokedTokenHashes.add(hash);
+      revoked = true;
+    }
+
+    return revoked;
   }
 }
 
 export class SqliteOAuthStateStore implements OAuthStateStore {
   private readonly database: DatabaseHandle;
+  private readonly chainRevokedListeners = new Set<ChainRevokedListener>();
 
   constructor(stateDir: string) {
     this.database = openDatabase(stateDir);
@@ -131,7 +209,9 @@ export class SqliteOAuthStateStore implements OAuthStateStore {
     const row = this.database.db
       .select()
       .from(oauthTokens)
-      .where(and(eq(oauthTokens.tokenHash, tokenHash), eq(oauthTokens.tokenType, tokenType)))
+      .where(
+        and(eq(oauthTokens.tokenHash, tokenHash), eq(oauthTokens.tokenType, tokenType), isNull(oauthTokens.revokedAt)),
+      )
       .get();
 
     return row ? rowToOAuthToken(row) : undefined;
@@ -148,6 +228,7 @@ export class SqliteOAuthStateStore implements OAuthStateStore {
         expiresAt: token.expiresAt,
         resource: token.resource?.href ?? null,
         createdAt: new Date().toISOString(),
+        chainId: token.chainId ?? null,
       })
       .run();
   }
@@ -160,23 +241,69 @@ export class SqliteOAuthStateStore implements OAuthStateStore {
   }
 
   findToken(tokenHash: string): StoredOAuthToken | undefined {
-    const row = this.database.db.select().from(oauthTokens).where(eq(oauthTokens.tokenHash, tokenHash)).get();
+    const row = this.database.db
+      .select()
+      .from(oauthTokens)
+      .where(and(eq(oauthTokens.tokenHash, tokenHash), isNull(oauthTokens.revokedAt)))
+      .get();
 
     return row ? rowToOAuthToken(row) : undefined;
   }
 
-  deleteRefreshTokenAndClientAccessTokens(tokenHash: string, clientId: string): void {
-    this.database.sqlite.transaction(() => {
+  revokeRefreshToken(tokenHash: string, clientId: string, chainId: string | undefined, nowIso: string): void {
+    const revoked = this.database.sqlite.transaction(() => {
+      const chainRevoked = chainId !== undefined && this.markChainRevoked(chainId, nowIso);
       this.deleteToken(tokenHash, "refresh");
       this.database.db
         .delete(oauthTokens)
         .where(and(eq(oauthTokens.clientId, clientId), eq(oauthTokens.tokenType, "access")))
         .run();
+
+      return chainRevoked;
     })();
+    if (revoked && chainId) notifyChainRevoked(this.chainRevokedListeners, chainId);
+  }
+
+  revokeChain(chainId: string, nowIso: string): boolean {
+    const revoked = this.markChainRevoked(chainId, nowIso);
+    if (revoked) notifyChainRevoked(this.chainRevokedListeners, chainId);
+
+    return revoked;
+  }
+
+  hasActiveRefreshChain(chainId: string, nowSeconds: number): boolean {
+    const row = this.database.db
+      .select({ tokenHash: oauthTokens.tokenHash })
+      .from(oauthTokens)
+      .where(
+        and(
+          eq(oauthTokens.chainId, chainId),
+          eq(oauthTokens.tokenType, "refresh"),
+          gte(oauthTokens.expiresAt, nowSeconds),
+          isNull(oauthTokens.revokedAt),
+        ),
+      )
+      .get();
+
+    return row !== undefined;
+  }
+
+  onChainRevoked(listener: ChainRevokedListener): () => void {
+    return addListener(this.chainRevokedListeners, listener);
   }
 
   close(): void {
     this.database.close();
+  }
+
+  private markChainRevoked(chainId: string, nowIso: string): boolean {
+    const result = this.database.db
+      .update(oauthTokens)
+      .set({ revokedAt: nowIso })
+      .where(and(eq(oauthTokens.chainId, chainId), isNull(oauthTokens.revokedAt)))
+      .run();
+
+    return result.changes > 0;
   }
 
   private migrate(): void {
@@ -204,6 +331,16 @@ export class SqliteOAuthStateStore implements OAuthStateStore {
       create index if not exists oauth_tokens_type_expires_idx
         on oauth_tokens(token_type, expires_at);
     `);
+
+    // Databases created before grant chains lack these columns, and SQLite has no ADD COLUMN IF NOT EXISTS.
+    const columns = new Set(
+      (this.database.sqlite.prepare("pragma table_info(oauth_tokens)").all() as Array<{ name: string }>).map(
+        (column) => column.name,
+      ),
+    );
+    if (!columns.has("chain_id")) this.database.sqlite.exec("alter table oauth_tokens add column chain_id text");
+    if (!columns.has("revoked_at")) this.database.sqlite.exec("alter table oauth_tokens add column revoked_at text");
+    this.database.sqlite.exec("create index if not exists oauth_tokens_chain_idx on oauth_tokens(chain_id)");
   }
 }
 
@@ -225,5 +362,6 @@ function rowToOAuthToken(row: OAuthTokenRow): StoredOAuthToken {
     scopes: JSON.parse(row.scopes) as string[],
     expiresAt: row.expiresAt,
     resource: row.resource ? new URL(row.resource) : undefined,
+    ...(row.chainId ? { chainId: row.chainId } : {}),
   };
 }
