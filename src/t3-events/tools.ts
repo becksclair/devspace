@@ -3,12 +3,18 @@ import * as z from "zod/v4";
 import type { AnnotationProfile } from "../config.js";
 import { toolAnnotationsForProfile } from "../mcp-bridge-utils.js";
 import { CHAINLESS_WEBHOOK_REFUSAL, principalFromAuth } from "./principal.js";
-import type { T3EventStore, T3Webhook, T3WebhookFilter } from "./store.js";
+import type { T3EventStore, T3Webhook, T3WebhookEventName, T3WebhookFilter } from "./store.js";
 import { validateWebhookUrl, WebhookUrlError, type WebhookUrlPolicy } from "./url.js";
 import { webhookSecretProblem, type T3WebhookDispatcher } from "./webhooks.js";
 
 const MIN_TTL_MS = 60_000;
 const MAX_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+
+/** Runs `fn` after every earlier call with the same subscription tuple has settled. */
+export type T3SubscriptionLock = <T>(
+  tuple: { principalKey: string; eventName: T3WebhookEventName; url: string },
+  fn: () => Promise<T>,
+) => Promise<T>;
 
 export interface T3WebhookToolDeps {
   store: T3EventStore;
@@ -16,6 +22,22 @@ export interface T3WebhookToolDeps {
   policy: WebhookUrlPolicy;
   maxSubscriptionsPerPrincipal: number;
   now: () => number;
+  /** Shared by the tools and native events/subscribe, so one tuple never gets two ids. */
+  lock: T3SubscriptionLock;
+}
+
+export function createSubscriptionLock(): T3SubscriptionLock {
+  const tails = new Map<string, Promise<unknown>>();
+
+  return (tuple, fn) => {
+    const key = JSON.stringify([tuple.principalKey, tuple.eventName, tuple.url]);
+    const run = (tails.get(key) ?? Promise.resolve()).then(fn);
+    const tail = run.catch(() => undefined);
+    tails.set(key, tail);
+    void tail.then(() => tails.get(key) === tail && tails.delete(key));
+
+    return run;
+  };
 }
 
 const idList = (what: string) =>
@@ -112,26 +134,32 @@ export function registerT3WebhookTools(
         throw error;
       }
 
-      const now = deps.now();
       const filter: T3WebhookFilter = input.thread_ids
         ? { threadIds: input.thread_ids }
         : input.project_ids
           ? { projectIds: input.project_ids }
           : {};
-      const result = deps.store.upsertWebhook(
-        {
-          principalKey: principal.key,
-          eventName: input.thread_ids ? "t3.thread_activity" : "t3.inbox_activity",
-          url: url.href,
-          secret: input.secret,
-          origin: "tool",
-          filter,
-          ...(principal.kind === "oauth-chain" ? { oauthChainId: principal.oauthChainId } : {}),
-          ...(input.ttl_ms !== undefined ? { expiresAtMs: now + input.ttl_ms } : {}),
-        },
-        now,
-        deps.maxSubscriptionsPerPrincipal,
-      );
+      const tuple = {
+        principalKey: principal.key,
+        eventName: input.thread_ids ? ("t3.thread_activity" as const) : ("t3.inbox_activity" as const),
+        url: url.href,
+      };
+      const result = await deps.lock(tuple, async () => {
+        const now = deps.now();
+
+        return deps.store.upsertWebhook(
+          {
+            ...tuple,
+            secret: input.secret,
+            origin: "tool",
+            filter,
+            ...(principal.kind === "oauth-chain" ? { oauthChainId: principal.oauthChainId } : {}),
+            ...(input.ttl_ms !== undefined ? { expiresAtMs: now + input.ttl_ms } : {}),
+          },
+          now,
+          deps.maxSubscriptionsPerPrincipal,
+        );
+      });
       if (!result.ok) {
         return failure(
           `You already have ${deps.maxSubscriptionsPerPrincipal} active webhook subscriptions. Remove one with t3_unsubscribe_webhook first.`,

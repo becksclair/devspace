@@ -42,7 +42,7 @@ export function principalFromAuth(authInfo: AuthInfo | undefined): T3Principal |
 export function principalLiveness(stores: {
   oauth: Pick<OAuthStateStore, "hasActiveRefreshChain">;
   staticKeys: Pick<StaticKeyStore, "findById">;
-}): (webhook: T3Webhook, nowMs: number) => boolean {
+}): (webhook: Pick<T3Webhook, "principalKey" | "oauthChainId">, nowMs: number) => boolean {
   return (webhook, nowMs) => {
     const nowSeconds = Math.floor(nowMs / 1000);
     if (webhook.oauthChainId) return stores.oauth.hasActiveRefreshChain(webhook.oauthChainId, nowSeconds);

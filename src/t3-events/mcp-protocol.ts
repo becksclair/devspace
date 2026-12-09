@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 import { DEVSPACE_VERSION } from "../version.js";
 import { CHAINLESS_WEBHOOK_REFUSAL, type T3Principal } from "./principal.js";
-import type { T3EventStore, T3WebhookEventName, T3WebhookFilter } from "./store.js";
+import type { T3EventStore, T3Webhook, T3WebhookEventName, T3WebhookFilter } from "./store.js";
+import type { T3SubscriptionLock } from "./tools.js";
 import { validateWebhookUrl, WebhookUrlError, type WebhookUrlPolicy } from "./url.js";
 import { sendVerificationEcho, webhookSecretProblem, type T3WebhookDispatcher } from "./webhooks.js";
 
@@ -27,6 +28,8 @@ export interface T3EventsProtocolDeps {
   webhookTimeoutMs: number;
   maxSubscriptionsPerPrincipal: number;
   now: () => number;
+  lock: T3SubscriptionLock;
+  isPrincipalLive: (owner: Pick<T3Webhook, "principalKey" | "oauthChainId">, nowMs: number) => boolean;
 }
 
 /** Answers a stateless `/mcp` request: an event method here, anything else through `forward`. */
@@ -138,20 +141,8 @@ export function isStatelessEventsRequest(req: Request): boolean {
 }
 
 export function createT3EventsProtocol(deps: T3EventsProtocolDeps): T3EventsProtocolHandler {
-  const locks = new Map<string, Promise<unknown>>();
-
-  /** Runs `fn` after every earlier call with the same key has settled. */
-  function serialize<T>(key: string, fn: () => Promise<T>): Promise<T> {
-    const run = (locks.get(key) ?? Promise.resolve()).then(fn);
-    const tail = run.catch(() => undefined);
-    locks.set(key, tail);
-    void tail.then(() => locks.get(key) === tail && locks.delete(key));
-
-    return run;
-  }
-
   async function subscribe(req: Request, params: EventParams, principal: T3Principal | undefined) {
-    const { eventName, url, key, owner } = eventTarget(req, params, principal, deps.policy);
+    const { eventName, url, owner } = eventTarget(req, params, principal, deps.policy);
     const filter = eventFilter(eventName, params.arguments);
     const secret = params.delivery?.secret;
     if (params.delivery?.mode !== "webhook" || typeof secret !== "string") {
@@ -164,7 +155,7 @@ export function createT3EventsProtocol(deps: T3EventsProtocolDeps): T3EventsProt
     const ttl = typeof params.ttlMs === "number" && Number.isFinite(params.ttlMs) ? params.ttlMs : DEFAULT_TTL_MS;
     const ttlMs = Math.min(MAX_TTL_MS, Math.max(MIN_TTL_MS, ttl));
 
-    return serialize(key, async () => {
+    return deps.lock({ principalKey: owner.key, eventName, url }, async () => {
       const existing = deps.store.getWebhookByTuple(owner.key, eventName, url);
       const id = existing?.id ?? `whk_${randomUUID()}`;
       await sendVerificationEcho(url, id, secret, deps.policy, deps.webhookTimeoutMs).catch((error: unknown) => {
@@ -179,6 +170,19 @@ export function createT3EventsProtocol(deps: T3EventsProtocolDeps): T3EventsProt
       });
 
       const now = deps.now();
+      // The grant or key may have been revoked while the echo was in flight.
+      if (
+        !deps.isPrincipalLive(
+          { principalKey: owner.key, oauthChainId: owner.kind === "oauth-chain" ? owner.oauthChainId : undefined },
+          now,
+        )
+      ) {
+        throw new RpcError(
+          RPC_INVALID_PARAMS,
+          "Your authorization ended before the subscription was saved. Reconnect DevSpace and subscribe again.",
+        );
+      }
+
       const result = deps.store.upsertWebhook(
         {
           id,
@@ -212,9 +216,9 @@ export function createT3EventsProtocol(deps: T3EventsProtocolDeps): T3EventsProt
   }
 
   async function unsubscribe(req: Request, params: EventParams, principal: T3Principal | undefined) {
-    const { eventName, url, key, owner } = eventTarget(req, params, principal, deps.policy);
+    const { eventName, url, owner } = eventTarget(req, params, principal, deps.policy);
 
-    return serialize(key, async () => {
+    return deps.lock({ principalKey: owner.key, eventName, url }, async () => {
       const existing = deps.store.getWebhookByTuple(owner.key, eventName, url);
       if (existing && deps.store.deleteWebhookByTuple(owner.key, eventName, url)) {
         deps.dispatcher.cancel(existing.id);
@@ -271,7 +275,7 @@ function eventTarget(
   params: EventParams,
   principal: T3Principal | undefined,
   policy: WebhookUrlPolicy,
-): { eventName: T3WebhookEventName; url: string; key: string; owner: WebhookOwner } {
+): { eventName: T3WebhookEventName; url: string; owner: WebhookOwner } {
   const header = req.header("mcp-name");
   if (header !== undefined && header !== params.name) {
     throw new RpcError(RPC_NAME_MISMATCH, "Mcp-Name header does not match the event name.");
@@ -292,7 +296,7 @@ function eventTarget(
     throw new RpcError(RPC_INVALID_PARAMS, error instanceof WebhookUrlError ? error.message : "Invalid delivery.url.");
   }
 
-  return { eventName: params.name, url, key: `${principal.key}\n${params.name}\n${url}`, owner: principal };
+  return { eventName: params.name, url, owner: principal };
 }
 
 function eventFilter(eventName: T3WebhookEventName, args: unknown): T3WebhookFilter {

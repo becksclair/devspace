@@ -59,7 +59,7 @@ import {
 import { principalFromAuth, principalLiveness } from "./t3-events/principal.js";
 import { T3EventStore } from "./t3-events/store.js";
 import { T3EventStreamFollower } from "./t3-events/stream-follower.js";
-import { registerT3WebhookTools, type T3WebhookToolDeps } from "./t3-events/tools.js";
+import { createSubscriptionLock, registerT3WebhookTools, type T3WebhookToolDeps } from "./t3-events/tools.js";
 import type { WebhookUrlPolicy } from "./t3-events/url.js";
 import { T3WebhookDispatcher } from "./t3-events/webhooks.js";
 import { toolAnnotationsForProfile } from "./mcp-bridge-utils.js";
@@ -2340,10 +2340,11 @@ function startT3Events(
     ...(events.allowedWebhookHosts ? { allowedHosts: events.allowedWebhookHosts } : {}),
     ...(seams.allowLoopbackForTests ? { allowLoopbackForTests: true } : {}),
   };
+  const isPrincipalLive = principalLiveness({ oauth: oauthStore, staticKeys: staticKeyStore });
   const dispatcher = new T3WebhookDispatcher({
     store,
     isSelfAction: (requestId, principalKey) => bridge.isSelfAction(requestId, principalKey),
-    isPrincipalLive: principalLiveness({ oauth: oauthStore, staticKeys: staticKeyStore }),
+    isPrincipalLive,
     policy,
     quietWindowMs: seams.quietWindowMs ?? events.quietWindowMs,
     maxCoalesceMs: seams.maxCoalesceMs ?? events.maxCoalesceMs,
@@ -2377,12 +2378,13 @@ function startT3Events(
     policy,
     maxSubscriptionsPerPrincipal: events.maxSubscriptionsPerPrincipal,
     now: Date.now,
+    lock: createSubscriptionLock(),
   };
 
   return {
     bridge,
     tools,
-    protocol: createT3EventsProtocol({ ...tools, webhookTimeoutMs: events.webhookTimeoutMs }),
+    protocol: createT3EventsProtocol({ ...tools, isPrincipalLive, webhookTimeoutMs: events.webhookTimeoutMs }),
     health: () => ({
       t3EventsActiveSubscriptions: store.listActiveWebhooks(Date.now()).length,
       t3EventsPendingCoalescers: dispatcher.pendingCount(),

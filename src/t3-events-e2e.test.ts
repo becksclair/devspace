@@ -75,6 +75,8 @@ class Receivers {
   readonly statuses = new Map<string, number[]>();
   /** Paths that answer a verification without echoing the challenge. */
   readonly refuseEcho = new Set<string>();
+  /** Paths whose verification answer waits for this promise, to hold an echo in flight. */
+  readonly holdEcho = new Map<string, Promise<void>>();
   origin = "";
   private readonly server: HttpServer;
 
@@ -89,7 +91,9 @@ class Receivers {
         this.received.push({ path, headers: req.headers, body, json });
         if (json.type === "verification") {
           const echoed = this.refuseEcho.has(path) ? {} : { challenge: json.challenge };
-          res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(echoed));
+          void Promise.resolve(this.holdEcho.get(path)).then(() =>
+            res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(echoed)),
+          );
 
           return;
         }
@@ -179,7 +183,7 @@ interface Grant {
 }
 
 /** A real grant: dynamic registration, owner approval with the CSRF cookie, PKCE code exchange. */
-async function oauthGrant(origin: string): Promise<Grant> {
+async function oauthGrant(origin: string, ownerToken = OWNER_TOKEN): Promise<Grant> {
   const redirectUri = "http://127.0.0.1:43123/callback";
   const registered = await fetch(`${origin}/register`, {
     method: "POST",
@@ -214,7 +218,7 @@ async function oauthGrant(origin: string): Promise<Grant> {
     method: "POST",
     redirect: "manual",
     headers: { "content-type": "application/x-www-form-urlencoded", cookie: `devspace-csrf=${csrf}` },
-    body: new URLSearchParams({ ...params, owner_token: OWNER_TOKEN, csrf_token: csrf }).toString(),
+    body: new URLSearchParams({ ...params, owner_token: ownerToken, csrf_token: csrf }).toString(),
   });
   const code = new URL(approved.headers.get("location") ?? "http://invalid/").searchParams.get("code");
   assert.ok(code, "approval redirects with a code");
@@ -888,6 +892,49 @@ async function serveMode(): Promise<void> {
 
   progress("ok - serve: chainless tokens refused; a revoked grant chain sends nothing more");
 
+  // --- Races while a verification echo is in flight ----------------------------------------------
+  const subscriptionsBeforeRaces = (await health(origin)).t3EventsActiveSubscriptions;
+  let releaseRevokedEcho!: () => void;
+  hooks.holdEcho.set("/revoked-echo", new Promise((resolve) => (releaseRevokedEcho = resolve)));
+  const racedGrant = await oauthGrant(origin);
+  const racedSubscribe = rpc(
+    origin,
+    racedGrant.access,
+    "events/subscribe",
+    subscribeParams(hooks.url("/revoked-echo")),
+  );
+  await waitFor("echo in flight", () => hooks.verifications("/revoked-echo").length === 1);
+  const racedRevoke = await fetch(`${origin}/revoke`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ token: racedGrant.refresh, client_id: racedGrant.clientId }).toString(),
+  });
+  assert.equal(racedRevoke.status, 200);
+
+  releaseRevokedEcho();
+  assert.equal(rpcError(await racedSubscribe).code, -32602);
+  assert.equal((await health(origin)).t3EventsActiveSubscriptions, subscriptionsBeforeRaces);
+
+  let releaseSharedEcho!: () => void;
+  hooks.holdEcho.set("/shared", new Promise((resolve) => (releaseSharedEcho = resolve)));
+  const sharedGrant = await oauthGrant(origin);
+  const nativeShared = rpc(origin, sharedGrant.access, "events/subscribe", subscribeParams(hooks.url("/shared")));
+  await waitFor("shared echo in flight", () => hooks.verifications("/shared").length === 1);
+  const toolShared = statelessTool(origin, sharedGrant.access, "t3_subscribe_webhook", {
+    url: hooks.url("/shared"),
+    secret: HEX_SECRET,
+  });
+  await delay(100);
+  releaseSharedEcho();
+  const nativeId = result(await nativeShared).id;
+  const toolId = ((await toolShared).subscription as { id: string }).id;
+  assert.equal(hooks.verifications("/shared")[0].headers["x-mcp-subscription-id"], nativeId);
+  assert.equal(toolId, nativeId, "the tool upsert waits for the native subscribe and keeps its id");
+
+  await statelessTool(origin, sharedGrant.access, "t3_unsubscribe_webhook", { id: toolId });
+
+  progress("ok - serve: a grant revoked mid-echo saves nothing; native and tool subscribes share one id");
+
   // --- T3 restarts: one truncated wake per subscription --------------------------------------------
   const chatgptBefore = hooks.deliveries("/chatgpt").length;
   await fake.restart();
@@ -1053,8 +1100,10 @@ async function gatewayMode(): Promise<void> {
     { t3EventsActiveSubscriptions: 0, t3EventsPendingCoalescers: 0, t3EventsUpstreamConnected: 6 },
   );
 
-  const chatgpt = await oauthGrant(origin);
-  const grok = await oauthGrant(origin);
+  // The gateway reads process.env over auth.json, so CI's DEVSPACE_OAUTH_OWNER_TOKEN wins there.
+  const ownerToken = running.config.oauth.ownerToken;
+  const chatgpt = await oauthGrant(origin, ownerToken);
+  const grok = await oauthGrant(origin, ownerToken);
   assert.equal(
     (result(await rpc(origin, chatgpt.access, "server/discover")).capabilities as Record<string, unknown>).events !==
       undefined,
