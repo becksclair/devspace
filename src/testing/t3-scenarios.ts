@@ -910,6 +910,22 @@ async function editQueue(run: ScenarioRun): Promise<Record<string, unknown>> {
   assert.ok(later, "t3_queue list must show the second queued message");
   assert.equal(withLater.items.at(-1)?.queuedRunId, later.queuedRunId, "a queued message goes to the end");
 
+  // A target that is not another queued message is refused and leaves the queue as it was.
+  const refused = await callToolError(ctx, "t3_queue", {
+    action: "reorder",
+    threadId,
+    queuedRunId,
+    beforeRunId: queuedRunId,
+  });
+  assert.match(refused, /is not queued/, "reorder before itself must be refused as not queued");
+
+  const afterRefused = await callTool<QueueListResult>(ctx, "t3_queue", { action: "list", threadId });
+  assert.deepEqual(
+    afterRefused.items.map((item) => item.queuedRunId),
+    withLater.items.map((item) => item.queuedRunId),
+    "a refused reorder must leave the queue unchanged",
+  );
+
   await callTool<Record<string, unknown>>(ctx, "t3_queue", {
     action: "reorder",
     threadId,
