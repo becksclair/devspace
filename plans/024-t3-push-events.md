@@ -13,7 +13,7 @@
 
 ## Status
 
-- **State**: TODO
+- **State**: DONE (merged across PR #40 `db0efc1`, PR #41 `4ee7ef2`, and PR #42 `2f94d62`; deployed to Svartal and verified live on ChatGPT and Grok Bot on 2026-12-09)
 - **Priority**: P1
 - **Effort**: M (4 verifiable phases)
 - **Risk**: MEDIUM (adds outbound webhook delivery, stateless `2026-07-28` MCP routing, OAuth grant chain tracking, and 4 SQLite tables on the public Svartal gateway)
