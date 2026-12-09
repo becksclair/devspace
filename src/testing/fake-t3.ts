@@ -2657,10 +2657,16 @@ export class FakeT3 {
         break;
       case "reorder": {
         const before = optString(args.beforeRunId);
+        const previous = [...thread.queue];
         thread.queue = thread.queue.filter((runId) => runId !== run.runId);
         const index = before === undefined ? -1 : thread.queue.indexOf(before);
         if (index < 0) thread.queue.push(run.runId);
         else thread.queue.splice(index, 0, run.runId);
+
+        // T3 refuses a reorder that leaves the queue as it was.
+        if (thread.queue.every((runId, position) => runId === previous[position]))
+          throw new ToolFailure("orchestration_error", "Command produced no domain events.");
+
         break;
       }
       case "promote_to_steer": {
@@ -3545,7 +3551,6 @@ export class FakeT3 {
       snoozed: this.isSnoozed(thread),
       snoozedUntil: this.isSnoozed(thread) ? thread.snoozedUntil : null,
       pinned: thread.pinnedAt !== null,
-      group: null,
       blockedOnThreadWait: false,
       pendingBackgroundTasks: [],
       parentThreadId: thread.parentThreadId,
@@ -3591,7 +3596,6 @@ export class FakeT3 {
       snoozed: this.isSnoozed(thread),
       snoozedUntil: this.isSnoozed(thread) ? thread.snoozedUntil : null,
       pinned: thread.pinnedAt !== null,
-      group: null,
       blockedOnThreadWait: false,
       pendingBackgroundTasks: [],
       createdAt: thread.createdAt,
