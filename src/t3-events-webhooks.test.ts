@@ -197,6 +197,28 @@ try {
   handler = () => undefined;
   await assert.rejects(postWebhook(receiverUrl, "{}", {}, { policy: LOOPBACK, timeoutMs: 150 }));
 
+  // A hostname connects only to the addresses it resolved to when checked, never to a fresh DNS answer.
+  handler = (_req, _body, res) => res.writeHead(204).end();
+  const hostnameUrl = receiverUrl.replace("127.0.0.1", "localhost");
+  const pinnedTo = (address: string, family: 4 | 6) => async () => [{ address, family }];
+  const pinned = await postWebhook(
+    hostnameUrl,
+    "{}",
+    {},
+    {
+      policy: LOOPBACK,
+      timeoutMs: 2000,
+      resolveAll: pinnedTo("127.0.0.1", 4),
+    },
+  );
+  assert.equal(pinned.status, 204);
+
+  const elsewhereBefore = received.length;
+  await assert.rejects(
+    postWebhook(hostnameUrl, "{}", {}, { policy: LOOPBACK, timeoutMs: 2000, resolveAll: pinnedTo("::1", 6) }),
+  );
+  assert.equal(received.length, elsewhereBefore);
+
   // Without the test flag, loopback and plain http are refused before any connection.
   const refusedBefore = received.length;
   await assert.rejects(
