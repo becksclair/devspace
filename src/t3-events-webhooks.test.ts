@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { principalFromAuth, principalLiveness } from "./t3-events/principal.js";
+import { inboxProjectScope, principalFromAuth, principalLiveness } from "./t3-events/principal.js";
 import { T3EventStore, type T3Milestone, type T3Webhook, type T3WebhookInput } from "./t3-events/store.js";
 import { WebhookUrlError, type WebhookUrlPolicy } from "./t3-events/url.js";
 import {
@@ -531,6 +531,34 @@ async function dispatcherChecks(): Promise<void> {
   dispatcher.onMilestone(milestone("thread.run_settled", "thread:read"));
   await clock.advance(1500);
   assert.equal(posts.length, 1);
+
+  reset();
+  const principalKey = "oauth:scoped-reader";
+  const everyProject = "https://hooks.example/every-project";
+  const projectA = "https://hooks.example/a";
+  const projectB = "https://hooks.example/b";
+  subscribe({ principalKey, url: everyProject });
+  subscribe({ principalKey, url: projectA, filter: { projectIds: ["project:a", "project:a"] } });
+  subscribe({ principalKey, url: projectB, filter: { projectIds: ["project:b"] } });
+
+  const wakeBothProjects = () => {
+    dispatcher.onMilestone(milestone("thread.run_settled", "thread:a"));
+    dispatcher.onMilestone(milestone("thread.run_settled", "thread:b", { projectId: "project:b" }));
+    assert.equal(dispatcher.pendingCount(), 3);
+  };
+  wakeBothProjects();
+  await clock.advance(100);
+  const scopeA = inboxProjectScope(principalKey, ["project:a"]);
+  store.saveInboxCursor(scopeA.cursorPrincipal, "webhook", { cursorMs: clock.now(), reportedKeys: [] }, clock.now());
+  await clock.advance(1500);
+  assert.deepEqual(posts.map(({ url }) => url).sort(), [projectB, everyProject]);
+
+  posts.length = 0;
+  wakeBothProjects();
+  await clock.advance(100);
+  store.saveInboxCursor(principalKey, "webhook", { cursorMs: clock.now(), reportedKeys: [] }, clock.now());
+  await clock.advance(1500);
+  assert.equal(posts.length, 0);
 
   // A gap wakes every subscription with truncated set; cancel and close stop pending batches.
   reset();

@@ -2,6 +2,7 @@ import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
+import { inboxProjectScope } from "./principal.js";
 import type { T3EventStore, T3Milestone, T3Webhook, T3WebhookEventName } from "./store.js";
 import { pinnedLookup, resolveWebhookTarget, type ResolveAll, type WebhookUrlPolicy } from "./url.js";
 
@@ -478,9 +479,14 @@ export class T3WebhookDispatcher {
       }
 
       if (attempt === 0 && webhook.eventName === "t3.inbox_activity") {
-        const read = store.getInboxCursor(webhook.principalKey, "webhook");
-        // The webhook reader already called t3_inbox after the latest milestone in this batch.
-        if (read && read.cursorMs >= batch.lastAtMs) return;
+        const allProjects = store.getInboxCursor(webhook.principalKey, "webhook");
+        if (allProjects && allProjects.cursorMs >= batch.lastAtMs) return;
+
+        if (webhook.filter.projectIds) {
+          const scope = inboxProjectScope(webhook.principalKey, webhook.filter.projectIds);
+          const scopedRead = store.getInboxCursor(scope.cursorPrincipal, "webhook");
+          if (scopedRead && scopedRead.cursorMs >= batch.lastAtMs) return;
+        }
       }
 
       body ??= JSON.stringify(deliveryPayload(webhook, eventId, batch, now));

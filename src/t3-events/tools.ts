@@ -57,9 +57,11 @@ const subscriptionShape = z.object({
   url: z.string().describe("The callback's scheme and host only; the path is never shown."),
   project_ids: z.array(z.string()).optional(),
   thread_ids: z.array(z.string()).optional(),
+  created_at: z.iso.datetime().describe("ISO time the subscription was created."),
   expires_at: z.string().nullable().describe("ISO time, or null while your authorization lasts."),
   last_delivery_outcome: z.enum(["accepted", "failed"]).nullable(),
   last_delivery_event_id: z.string().nullable(),
+  last_delivery_at: z.iso.datetime().nullable().describe("ISO time of the last recorded delivery, or null."),
 });
 
 const subscribeOutput = z.object({ subscription: subscriptionShape, created: z.boolean() });
@@ -71,8 +73,8 @@ const SUBSCRIBE_DESCRIPTION = [
   "Without thread_ids it subscribes to t3.inbox_activity: one signed, coalesced notice when threads finish, need input, get a guest request, or a PR watch wakes (project_ids narrows it).",
   "With thread_ids it subscribes to t3.thread_activity for those threads.",
   "Calling again with the same url replaces the secret, filters, and expiry and keeps the id.",
-  'Deliveries carry only kinds and counts. On t3.inbox_activity call t3_inbox({ reader: "webhook" }), so your interactive chats keep their own inbox cursor; on t3.thread_activity call t3_thread_read.',
-  'Grok Bot: generate a 64-character hex secret locally, create the webhook routine with signatureHeader "Stripe-Signature" and that secret, then call this tool with the routine URL and the same secret.',
+  'On t3.inbox_activity call t3_inbox({ reader: "webhook" }). If the subscription uses project_ids, pass the same IDs as projectIds to t3_inbox. On t3.thread_activity call t3_thread_read.',
+  'For Grok Bot, first create the webhook routine. In a separate step, set its signature header to "Stripe-Signature" and set a locally generated 64-character hex secret. Then call this tool with the routine callback URL and that same secret.',
   "A whsec_ secret signs Standard Webhooks (Webhook-Signature) instead.",
 ].join(" ");
 
@@ -246,7 +248,7 @@ export function registerT3WebhookTools(
     {
       title: "List T3 webhooks",
       description:
-        "List your active T3 webhook subscriptions with their event, filters, expiry, and last delivery outcome. Secrets and callback paths are never shown.",
+        "List your active T3 webhook subscriptions with their event, filters, creation time, expiry, and last recorded delivery. Secrets and callback paths are never shown.",
       inputSchema: z.object({}),
       outputSchema: listOutput,
       annotations: toolAnnotationsForProfile(annotationProfile, {
@@ -282,9 +284,11 @@ function summarize(webhook: T3Webhook): z.infer<typeof subscriptionShape> {
     url: url ? `${url.protocol}//${url.host}/…` : "invalid",
     ...(webhook.filter.projectIds ? { project_ids: webhook.filter.projectIds } : {}),
     ...(webhook.filter.threadIds ? { thread_ids: webhook.filter.threadIds } : {}),
+    created_at: new Date(webhook.createdAtMs).toISOString(),
     expires_at: webhook.expiresAtMs === undefined ? null : new Date(webhook.expiresAtMs).toISOString(),
     last_delivery_outcome: webhook.lastDelivery?.outcome ?? null,
     last_delivery_event_id: webhook.lastDelivery?.eventId ?? null,
+    last_delivery_at: webhook.lastDelivery ? new Date(webhook.lastDelivery.atMs).toISOString() : null,
   };
 }
 

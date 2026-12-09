@@ -1049,6 +1049,95 @@ try {
   await checkInboxCompleteness(callerFor(newBridge(extraFake, "devspace-t3-bridge:unit-completeness")), extraFake);
   progress("ok - inbox needsYou inspects every active thread up to its cap (B18)");
 
+  const scopedFake = await startFake();
+  const scopedCall = callerFor(newBridge(scopedFake, "devspace-t3-bridge:unit-inbox-scope"));
+  const { projectId: p1 } = scopedFake.addProject({ title: "Inbox P1" });
+  const { projectId: p2 } = scopedFake.addProject({ title: "Inbox P2" });
+  const p1Done = scopedFake.addThread({
+    projectId: p1,
+    title: "P1 done",
+    updatedAt: new Date(Date.now() - 10_000).toISOString(),
+    messages: [{ role: "assistant", text: "P1 result" }],
+  });
+  const p2Done = scopedFake.addThread({
+    projectId: p2,
+    title: "P2 done",
+    messages: [{ role: "assistant", text: "P2 result" }],
+  });
+  const p1Asks = scopedFake.addThread({ projectId: p1, title: "P1 question", status: "running" });
+  const p2Asks = scopedFake.addThread({ projectId: p2, title: "P2 question", status: "running" });
+  for (const { threadId } of [p1Asks, p2Asks]) {
+    scopedFake.addQuestion(threadId, { question: "Proceed?", options: ["Yes", "No"] });
+  }
+
+  const mark = scopedFake.calls.length;
+  const scoped = await ok(scopedCall, "t3_inbox", { projectIds: [` ${p1} `, p1], limit: 1 });
+  assert.deepEqual(
+    rows(scoped, "new").map(({ threadId, projectId, project, preview }) => [threadId, projectId, project, preview]),
+    [[p1Done.threadId, p1, "Inbox P1", "P1 result"]],
+  );
+  assert.deepEqual(
+    rows(scoped, "needsYou").map(({ threadId, projectId, kind }) => [threadId, projectId, kind]),
+    [[p1Asks.threadId, p1, "question"]],
+  );
+  assert.equal(scoped.omitted, 0);
+  assert.deepEqual(
+    new Set(forwarded(scopedFake, "t3_thread_read", mark).map(({ threadId }) => threadId)),
+    new Set([p1Done.threadId, p1Asks.threadId]),
+  );
+  assert.deepEqual(
+    new Set(forwarded(scopedFake, "t3_pending_request", mark).map(({ threadId }) => threadId)),
+    new Set([p1Asks.threadId]),
+  );
+  assert.deepEqual((await ok(scopedCall, "t3_inbox", { projectIds: [p1] })).new, []);
+  assert.deepEqual(
+    rows(await ok(scopedCall, "t3_inbox"), "new").map(({ threadId }) => threadId),
+    [p2Done.threadId, p1Done.threadId],
+  );
+
+  for (const projectIds of [[], [p1, 42], [""], ["  "], p1, null]) {
+    assert.match(await fails(scopedCall, "t3_inbox", { projectIds }), /projectIds.*non-empty/);
+  }
+
+  for (let index = 0; index < 1_000; index++) {
+    scopedFake.addThread({ projectId: p2, title: `Unrelated thread ${index}` });
+  }
+  const crowded = await ok(scopedCall, "t3_inbox", {
+    projectIds: [p1],
+    since: new Date(Date.now() - 60_000).toISOString(),
+  });
+  assert.deepEqual(
+    rows(crowded, "new").map(({ threadId }) => threadId),
+    [p1Done.threadId],
+  );
+  assert.equal(crowded.needsYouIncomplete, false);
+
+  const { projectId: cappedProject } = scopedFake.addProject({ title: "Capped inbox project" });
+  const cappedOutcome = scopedFake.addThread({
+    projectId: cappedProject,
+    title: "Older outcome",
+    status: "failed",
+    updatedAt: new Date(Date.now() - 10_000).toISOString(),
+  });
+  const crowdedThreads = Array.from({ length: 1_000 }, (_, index) =>
+    scopedFake.addThread({ projectId: cappedProject, title: `Newer thread ${index}` }),
+  );
+  const cappedArgs = { projectIds: [cappedProject] };
+  const incomplete = await ok(scopedCall, "t3_inbox", cappedArgs);
+  assert.equal(incomplete.needsYouIncomplete, true);
+  assert.deepEqual(incomplete.new, []);
+
+  await ok(scopedCall, "t3_thread_organize", { action: "settle", threadId: crowdedThreads[0].threadId });
+  const recoveredInbox = await ok(scopedCall, "t3_inbox", cappedArgs);
+  assert.equal(recoveredInbox.since, incomplete.since);
+  assert.equal(recoveredInbox.needsYouIncomplete, false);
+  assert.deepEqual(
+    rows(recoveredInbox, "new").map(({ threadId }) => threadId),
+    [cappedOutcome.threadId],
+  );
+
+  progress("ok - project-scoped inbox filters before hydration and keeps its own in-memory cursor");
+
   // An unknown project id reloads the project list at most once a minute; its title stays null.
   let projectClock = Date.now();
   const projectCall = callerFor(
