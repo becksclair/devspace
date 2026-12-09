@@ -205,6 +205,32 @@ To enable it:
 
 To roll back, set `t3.enabled` to `false` in `~/.devspace/config.json`, restart the gateway with the same `launchctl kickstart` command, and refresh the connector. To remove the code as well, activate the previous release as described in [Routine deploy and rollback](#routine-deploy-and-rollback); before the cutover, restore the saved `dist` before restarting.
 
+### Push events
+
+[Push events](t3-code.md#push-events) deliver signed webhooks to ChatGPT and Grok Bot from the gateway. They need a release that includes them and the bridge enabled as above.
+
+1. Let Grok Bot register its OAuth client. `DEVSPACE_OAUTH_ALLOWED_REDIRECT_HOSTS` defaults to `chatgpt.com,localhost,127.0.0.1`, and neither the LaunchAgent nor the launcher set it, so add this line to `~/.config/devspace-svartal/node.env`, which the launcher loads (loopback hosts are always allowed):
+
+   ```bash
+   DEVSPACE_OAUTH_ALLOWED_REDIRECT_HOSTS=chatgpt.com,grok.com,console.x.ai
+   ```
+
+   Check it without printing the file's secrets: `grep -c '^DEVSPACE_OAUTH_ALLOWED_REDIRECT_HOSTS=' ~/.config/devspace-svartal/node.env` prints `1`.
+
+2. Add `"events": { "enabled": true }` inside the `t3` block of `~/.devspace/config.json` (the gateway reads it through `role-config-source/config.json`). The other keys keep their defaults; see [Configuration Reference](configuration.md#t3-push-events).
+3. Restart the gateway and check loopback health. `t3EventsUpstreamConnected` should reach 6 within a few seconds, and `t3EventsActiveSubscriptions` and `t3EventsPendingCoalescers` start at 0.
+
+   ```bash
+   launchctl kickstart -k gui/$(id -u)/com.rclair.devspace-gateway
+   curl -fsS http://127.0.0.1:7679/healthz
+   ```
+
+4. Refresh the DevSpace connector in ChatGPT and in each Grok Bot, so ChatGPT reads `server/discover` and `events/list` and Grok Bot lists `t3_subscribe_webhook`, `t3_unsubscribe_webhook`, and `t3_list_webhooks`.
+
+Subscriptions are rows in `t3_webhooks` in the gateway's `devspace.sqlite`, with `origin` `mcp` for ChatGPT and `tool` for Grok Bot. Deliveries are logged as `t3_webhook_delivered` with the subscription id, callback host, and outcome; removals as `t3_webhook_removed`. A `t3EventsUpstreamConnected` below 6 that stays there means DevSpace cannot follow T3's streams: check that T3 Code is running and look for bridge errors in `gateway.err.log`.
+
+To turn push events off, set `t3.events.enabled` to `false` and restart the gateway. Subscriptions stay in `devspace.sqlite` and resume when events are turned on again; delete them there, or revoke the clients' grants, to end them for good.
+
 ## Rollback to Asgard
 
 1. On Asgard, stop the private node before starting its old local gateway, since both use port 7679 and the same executor state.

@@ -196,14 +196,38 @@ The `t3` block in `config.json` controls the [T3 Code orchestration bridge](t3-c
 
 | Key | Default | Purpose and validation |
 | --- | --- | --- |
-| `enabled` | `false` | Expose the twelve T3 tools. Must be a boolean. |
+| `enabled` | `false` | Expose the T3 tools. Must be a boolean. |
 | `cliPath` | `~/.t3/bin/t3` | T3 CLI used to mint the bridge's credential. Must be a non-empty string; `~` is expanded and the path made absolute. |
 | `runtimeFile` | `~/.t3/userdata/server-runtime.json` | T3 runtime file whose `origin` locates the server, re-read on every reconnect. Same rules as `cliPath`. |
 | `url` | none | Fixed T3 origin, such as `http://127.0.0.1:3773`. Must be an `http` or `https` URL; only its origin is kept, and `null` counts as unset. When set, `runtimeFile` is ignored. |
 
 A `t3` value that is not an object, an unknown key, or a wrong type fails configuration loading with an `Invalid t3…` error, so DevSpace does not start. Settings are read at startup; restart DevSpace after changing them.
 
-The capability name is `t3`. Hide the tools for an instance with `DISABLED_CAPABILITIES=t3`, for one MCP session with `X-Disabled-Capabilities: t3` (or the query and `_meta` forms above), or on a gateway with `t3` in the local machine's `disabledCapabilities`. The bridge runs in the gateway process, so remote machine entries do not affect it.
+The capability name is `t3`. Hide the tools for an instance with `DISABLED_CAPABILITIES=t3`, for one MCP session with `X-Disabled-Capabilities: t3` (or the query and `_meta` forms above), or on a gateway with `t3` in the local machine's `disabledCapabilities`. The bridge runs in the gateway process, so remote machine entries do not affect it. Hiding `t3` for a request also hides the webhook tools and the native event methods; disabling it for the instance or the gateway's local machine also stops the event streams and deliveries.
+
+### T3 push events
+
+The `events` block inside `t3` turns on [push events](t3-code.md#push-events): signed webhooks to ChatGPT (native MCP `2026-07-28` Events) and Grok Bot (the `t3_subscribe_webhook` tools). Push events need `t3.enabled` too.
+
+```json
+{
+  "t3": {
+    "enabled": true,
+    "events": { "enabled": true }
+  }
+}
+```
+
+| Key | Default | Purpose and validation |
+| --- | --- | --- |
+| `enabled` | `false` | Follow T3's event streams, store subscriptions in `devspace.sqlite`, and deliver webhooks. Must be a boolean. |
+| `quietWindowMs` | `1500` | A coalesced delivery goes out this long after the last milestone. Integer from 100 to 60000. |
+| `maxCoalesceMs` | `5000` | The longest a coalesced delivery waits after its first milestone. Integer from 100 to 300000, and at least `quietWindowMs`. |
+| `webhookTimeoutMs` | `8000` | One deadline per POST (DNS, connect, and response), including the verification echo. Integer from 1000 to 60000. |
+| `maxSubscriptionsPerPrincipal` | `10` | Active subscriptions one OAuth grant or static API key may hold. Integer from 1 to 1000. |
+| `allowedWebhookHosts` | none | When set, the only callback hostnames accepted (lowercased, exact match). Must be a non-empty array of hostnames. |
+
+An unknown key or a value out of range fails configuration loading with an `Invalid t3.events…` error. Callback URLs must use `https`; no setting allows plain `http` or private addresses. With push events on, `/healthz` adds `t3EventsActiveSubscriptions`, `t3EventsPendingCoalescers`, and `t3EventsUpstreamConnected` (6 when every T3 event stream is connected).
 
 ## Logging
 

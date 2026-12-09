@@ -33,7 +33,7 @@ import {
 } from "./config.js";
 import { logEvent, requestIp, requestPath, sessionIdPrefix } from "./logger.js";
 import { SingleUserOAuthProvider } from "./oauth-provider.js";
-import { createOAuthStateStore } from "./oauth-store.js";
+import { createOAuthStateStore, type OAuthStateStore } from "./oauth-store.js";
 import { StaticKeyStore, StaticKeyVerifier, staticKeyFirstVerifier } from "./static-key-provider.js";
 import { DEVSPACE_VERSION } from "./version.js";
 import { GatewayExecutionRouter, type ExecutionTarget, type RoutedExecution } from "./gateway-router.js";
@@ -43,7 +43,25 @@ import { createGatewayWorkspaceStore } from "./gateway-workspace-store.js";
 import { LocalExecutor } from "./executor.js";
 import { RemoteNodeClient } from "./remote-node-client.js";
 import { envSecret, type GatewayRoleConfig } from "./role-config.js";
-import { closeSharedT3Bridges, registerT3Tools, sharedT3Bridge, T3_CAPABILITY, type T3Bridge } from "./t3-bridge.js";
+import {
+  closeSharedT3Bridges,
+  registerT3Tools,
+  sharedT3Bridge,
+  T3_CAPABILITY,
+  T3Bridge,
+  t3SessionLabel,
+} from "./t3-bridge.js";
+import {
+  createT3EventsProtocol,
+  isStatelessEventsRequest,
+  type T3EventsProtocolHandler,
+} from "./t3-events/mcp-protocol.js";
+import { principalFromAuth, principalLiveness } from "./t3-events/principal.js";
+import { T3EventStore } from "./t3-events/store.js";
+import { T3EventStreamFollower } from "./t3-events/stream-follower.js";
+import { createSubscriptionLock, registerT3WebhookTools, type T3WebhookToolDeps } from "./t3-events/tools.js";
+import type { WebhookUrlPolicy } from "./t3-events/url.js";
+import { T3WebhookDispatcher } from "./t3-events/webhooks.js";
 import { toolAnnotationsForProfile } from "./mcp-bridge-utils.js";
 import { loadAutoloadSkillDocuments, type AutoloadedSkillDocument } from "./skills.js";
 import { configuredLogicalRoots, normalizeRootPolicies, rootPoliciesFromStrings } from "./roots.js";
@@ -187,7 +205,7 @@ const READ_ONLY_TOOL_ANNOTATIONS = {
 interface RunningServer {
   app: express.Express;
   config: ServerConfig;
-  close?: () => void;
+  close?: () => Promise<void>;
 }
 
 type ToolContent = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
@@ -1232,6 +1250,7 @@ async function createMcpServer(
   effectiveDisabled: Set<string> | undefined,
   t3Bridge: T3Bridge | undefined,
   uiDirectory: string,
+  t3WebhookTools?: T3WebhookToolDeps,
 ): Promise<McpServer> {
   const effective = effectiveDisabled ?? config.disabledCapabilities ?? new Set<string>();
   const toolNames = toolNamesFor(config);
@@ -2259,17 +2278,139 @@ async function createMcpServer(
   if (config.t3?.enabled && !isCapabilityDisabled(effectiveSet, T3_CAPABILITY)) {
     const bridge = t3Bridge ?? sharedT3Bridge(config);
     if (bridge) await registerT3Tools(server, bridge, config.annotationProfile);
+    if (t3WebhookTools) registerT3WebhookTools(server, t3WebhookTools, config.annotationProfile);
   }
 
   return server;
+}
+
+/** Test seams for T3 push events; production takes every value from `t3.events`. */
+export interface T3EventsTestOptions {
+  /** Accept `http:` and loopback callbacks. No configuration setting maps to this. */
+  allowLoopbackForTests?: boolean;
+  retryDelaysMs?: number[];
+  quietWindowMs?: number;
+  maxCoalesceMs?: number;
+}
+
+/** The T3 push event pipeline one server owns: store, bridge, upstream follower, and dispatcher. */
+interface T3EventsRuntime {
+  bridge: T3Bridge;
+  tools: T3WebhookToolDeps;
+  protocol: T3EventsProtocolHandler;
+  health(): {
+    t3EventsActiveSubscriptions: number;
+    t3EventsPendingCoalescers: number;
+    t3EventsUpstreamConnected: number;
+  };
+  close(): Promise<void>;
+}
+
+const T3_EVENTS_PRUNE_INTERVAL_MS = 60 * 60 * 1000;
+
+/**
+ * Starts push events when `t3.enabled`, `t3.events.enabled`, and the `t3` capability allow them.
+ * The server then owns one bridge built with the event store, used for tools, the follower, and
+ * self-action checks alike, so no process-wide bridge mints a second credential for the label.
+ */
+function startT3Events(
+  config: ServerConfig,
+  oauthStore: OAuthStateStore,
+  staticKeyStore: StaticKeyStore,
+  options: CreateServerOptions,
+): T3EventsRuntime | undefined {
+  const t3 = config.t3;
+  const events = t3?.events;
+  if (!t3?.enabled || !events?.enabled) return undefined;
+  if (isCapabilityDisabled(config.disabledCapabilities ?? new Set<string>(), T3_CAPABILITY)) return undefined;
+
+  const seams = options.t3Events ?? {};
+  const store = new T3EventStore(config.stateDir);
+  const bridge =
+    options.createT3Bridge?.({ eventStore: store }) ??
+    new T3Bridge({
+      config: t3,
+      label: t3SessionLabel(config.stateDir),
+      secretNames: config.secretNames,
+      logging: config.logging,
+      eventStore: store,
+    });
+  const policy: WebhookUrlPolicy = {
+    publicBaseUrl: config.publicBaseUrl,
+    ...(events.allowedWebhookHosts ? { allowedHosts: events.allowedWebhookHosts } : {}),
+    ...(seams.allowLoopbackForTests ? { allowLoopbackForTests: true } : {}),
+  };
+  const isPrincipalLive = principalLiveness({ oauth: oauthStore, staticKeys: staticKeyStore });
+  const dispatcher = new T3WebhookDispatcher({
+    store,
+    isSelfAction: (requestId, principalKey) => bridge.isSelfAction(requestId, principalKey),
+    isPrincipalLive,
+    policy,
+    quietWindowMs: seams.quietWindowMs ?? events.quietWindowMs,
+    maxCoalesceMs: seams.maxCoalesceMs ?? events.maxCoalesceMs,
+    timeoutMs: events.webhookTimeoutMs,
+    ...(seams.retryDelaysMs ? { retryDelaysMs: seams.retryDelaysMs } : {}),
+    log: (level, event, fields) => logEvent(config.logging, level, event, fields),
+  });
+  const follower = new T3EventStreamFollower({
+    connection: bridge.eventStreamConnection(),
+    store,
+    onMilestone: (milestone) => dispatcher.onMilestone(milestone),
+    onGap: () => dispatcher.onGap(),
+  });
+  // A revoked grant loses its subscriptions at once; the dispatcher's liveness check covers the rest.
+  const stopListening = oauthStore.onChainRevoked((chainId) => {
+    const ids = store
+      .listActiveWebhooks(Date.now())
+      .filter((webhook) => webhook.oauthChainId === chainId)
+      .map((webhook) => webhook.id);
+    store.deleteWebhooksByChain(chainId);
+    for (const id of ids) dispatcher.cancel(id);
+  });
+  store.prune(Date.now());
+  const pruneTimer = setInterval(() => store.prune(Date.now()), T3_EVENTS_PRUNE_INTERVAL_MS);
+  pruneTimer.unref();
+  follower.start();
+
+  const tools: T3WebhookToolDeps = {
+    store,
+    dispatcher,
+    policy,
+    maxSubscriptionsPerPrincipal: events.maxSubscriptionsPerPrincipal,
+    now: Date.now,
+    lock: createSubscriptionLock(),
+    isPrincipalLive,
+  };
+
+  return {
+    bridge,
+    tools,
+    protocol: createT3EventsProtocol({ ...tools, webhookTimeoutMs: events.webhookTimeoutMs }),
+    health: () => ({
+      t3EventsActiveSubscriptions: store.listActiveWebhooks(Date.now()).length,
+      t3EventsPendingCoalescers: dispatcher.pendingCount(),
+      t3EventsUpstreamConnected: follower.connectedCount(),
+    }),
+    close: async () => {
+      clearInterval(pruneTimer);
+      await follower.stop();
+      dispatcher.close();
+      stopListening();
+      await bridge.close().catch(() => undefined);
+      store.close();
+    },
+  };
 }
 
 interface CreateServerOptions {
   gatewayRouter?: GatewayExecutionRouter;
   role?: "standalone" | "gateway";
   healthCheck?: () => void;
-  /** T3 bridge to use instead of the process-wide `sharedT3Bridge(config)`. */
+  /** T3 bridge to use instead of the process-wide `sharedT3Bridge(config)` while push events are off. */
   t3Bridge?: T3Bridge;
+  /** With push events on, builds the server's own bridge around its event store (tests inject a fake T3 here). */
+  createT3Bridge?: (deps: { eventStore?: T3EventStore }) => T3Bridge;
+  t3Events?: T3EventsTestOptions;
   /** Directory containing the built UI bundle (`.vite/manifest.json` and `assets/`). Defaults to `dist/ui`. */
   uiDir?: string;
 }
@@ -2323,6 +2464,8 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
     resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resourceServerUrl),
   });
   const executor = options.gatewayRouter ? undefined : new LocalExecutor({ config });
+  const t3Events = startT3Events(config, oauthStore, staticKeyStore, options);
+  const t3Bridge = t3Events?.bridge ?? options.t3Bridge;
 
   if (config.logging.trustProxy === true) {
     app.set("trust proxy", 1);
@@ -2417,16 +2560,47 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
           packageVersion: metadata.packageVersion,
           sourceCommit: metadata.sourceCommit,
           protocolMajor: metadata.protocolMajor,
+          ...t3Events?.health(),
         });
 
         return;
       }
 
-      res.json({ ok: true, name: "devspace", version: DEVSPACE_VERSION });
+      res.json({ ok: true, name: "devspace", version: DEVSPACE_VERSION, ...t3Events?.health() });
     } catch {
       res.status(503).json({ ok: false, role: options.role ?? "standalone" });
     }
   });
+
+  /** One request through a throwaway server and transport, as a stateless `2025-11-25` exchange. */
+  const handleStatelessRequest = async (req: Request, res: Response, effectiveDisabled: Set<string>) => {
+    const acceptsSse = req.header("accept")?.includes("text/event-stream") ?? false;
+    const server = await createMcpServer(
+      config,
+      executor,
+      options.gatewayRouter,
+      effectiveDisabled,
+      t3Bridge,
+      uiDirectory,
+      t3Events?.tools,
+    );
+    const transport = new NodeStreamableHTTPServerTransport({
+      sessionIdGenerator: undefined,
+      enableJsonResponse: !acceptsSse,
+    });
+    try {
+      await server.connect(transport);
+      // The SDK answers 2025-11-25 and wants both media types even when it replies with JSON only.
+      req.headers["mcp-protocol-version"] = "2025-11-25";
+      req.headers.accept = "application/json, text/event-stream";
+      await transport.handleRequest(req, res, req.body);
+    } finally {
+      await transport.close().catch(() => undefined);
+      // McpServer#close also closes a node_repl bridge this request started.
+      await server.close().catch(() => undefined);
+      serverNodeReplBridge.delete(server);
+    }
+  };
 
   app.all("/mcp", async (req, res) => {
     const requestId = res.locals.requestId as string | undefined;
@@ -2468,6 +2642,28 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
         isInitialize: initializeRequest,
         ...rpcTrace,
       });
+    }
+
+    // Session-less 2026-07-28 requests and server/discover: native T3 events, or one stateless
+    // tools/resources request. Stateful sessions and the 400 below are unchanged.
+    if (t3Events && !sessionId && isStatelessEventsRequest(req)) {
+      const effectiveDisabled = parseEffectiveDisabledFromRequest(req, config);
+      if (!isCapabilityDisabled(effectiveDisabled, T3_CAPABILITY)) {
+        try {
+          await t3Events.protocol(req, res, principalFromAuth(req.auth), () =>
+            handleStatelessRequest(req, res, effectiveDisabled),
+          );
+        } catch (error) {
+          logEvent(config.logging, "error", "mcp_request_error", {
+            requestId,
+            error: error instanceof Error ? error.message : String(error),
+            ...rpcTrace,
+          });
+          if (!res.headersSent) sendJsonRpcError(res, 500, -32603, "Internal server error");
+        }
+
+        return;
+      }
     }
 
     let newTransport: Transport | undefined;
@@ -2601,8 +2797,9 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
           executor,
           options.gatewayRouter,
           effectiveDisabled,
-          options.t3Bridge,
+          t3Bridge,
           uiDirectory,
+          t3Events?.tools,
         );
         serverForBridge = server;
         await server.connect(transport);
@@ -2703,8 +2900,15 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
   return {
     app,
     config,
-    close: () => {
+    close: async () => {
       clearInterval(sweepTimer);
+      try {
+        await t3Events?.close();
+      } catch (error) {
+        logEvent(config.logging, "error", "t3_events_close_error", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
       executor?.close();
       oauthStore.close?.();
       staticKeyStore.close();
@@ -2724,7 +2928,7 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
 
 export function createGatewayServer(
   roleConfig: GatewayRoleConfig,
-  options: { t3Bridge?: T3Bridge } = {},
+  options: Pick<CreateServerOptions, "t3Bridge" | "createT3Bridge" | "t3Events"> = {},
 ): RunningServer {
   const localMachine = roleConfig.machines.find((machine) => machine.kind === "local");
   const publicRootEnvironment = localMachine?.roots
@@ -2832,13 +3036,13 @@ export function createGatewayServer(
     gatewayRouter: router,
     role: "gateway",
     healthCheck: () => bindings.ping(),
-    t3Bridge: options.t3Bridge,
+    ...options,
   });
 
   return {
     ...running,
-    close: () => {
-      running.close?.();
+    close: async () => {
+      await running.close?.();
       router.close();
       for (const executor of localExecutors) executor.close();
       bindings.close();
@@ -2870,8 +3074,9 @@ if (await isMainModule()) {
   });
   const shutdown = () =>
     httpServer.close(() => {
-      close?.();
-      process.exit(0);
+      void Promise.resolve(close?.())
+        .catch(() => undefined)
+        .finally(() => process.exit(0));
     });
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);

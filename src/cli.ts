@@ -102,7 +102,10 @@ async function runGateway(args: string[]): Promise<void> {
   if (config.role !== "gateway") throw new Error("gateway requires a gateway role config");
 
   const serverModule = (await import("./server.js")) as typeof import("./server.js") & {
-    createGatewayServer?: (config: unknown) => { app: import("express").Express; close?: () => void };
+    createGatewayServer?: (config: unknown) => {
+      app: import("express").Express;
+      close?: () => void | Promise<void>;
+    };
   };
   if (!serverModule.createGatewayServer) throw new Error("Gateway server support is unavailable in this build");
 
@@ -128,13 +131,14 @@ function listenRole(
   port: number,
   host: string,
   role: "gateway" | "node",
-  close?: () => void,
+  close?: () => void | Promise<void>,
 ): void {
   const server = app.listen(port, host, () => console.log(`devspace ${role} listening on http://${host}:${port}`));
   const shutdown = () => {
     server.close(() => {
-      close?.();
-      process.exit(0);
+      void Promise.resolve(close?.())
+        .catch(() => undefined)
+        .finally(() => process.exit(0));
     });
     setTimeout(() => process.exit(1), 10_000).unref();
   };
@@ -372,8 +376,9 @@ async function serve(): Promise<void> {
 
   const shutdown = () => {
     httpServer.close(() => {
-      close?.();
-      process.exit(0);
+      void Promise.resolve(close?.())
+        .catch(() => undefined)
+        .finally(() => process.exit(0));
     });
   };
   process.once("SIGINT", shutdown);
