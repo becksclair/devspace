@@ -296,7 +296,7 @@ interface CallContext {
   signal: AbortSignal;
 }
 
-const SERVER_INFO = { name: "T3 Code", version: "0.1.15-nightly.20261207.5864" };
+const SERVER_INFO = { name: "T3 Code", version: "0.1.16-nightly.20261208.5941" };
 const FULL_ACCESS_SCOPES = ["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"];
 const SUPPORTED_SCOPES = ["orchestration:read", "orchestration:operate"];
 const TOKEN_TTL_SECONDS = 2_592_000;
@@ -3545,6 +3545,7 @@ export class FakeT3 {
       snoozed: this.isSnoozed(thread),
       snoozedUntil: this.isSnoozed(thread) ? thread.snoozedUntil : null,
       pinned: thread.pinnedAt !== null,
+      group: null,
       blockedOnThreadWait: false,
       pendingBackgroundTasks: [],
       parentThreadId: thread.parentThreadId,
@@ -3590,6 +3591,7 @@ export class FakeT3 {
       snoozed: this.isSnoozed(thread),
       snoozedUntil: this.isSnoozed(thread) ? thread.snoozedUntil : null,
       pinned: thread.pinnedAt !== null,
+      group: null,
       blockedOnThreadWait: false,
       pendingBackgroundTasks: [],
       createdAt: thread.createdAt,
