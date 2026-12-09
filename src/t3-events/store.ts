@@ -49,7 +49,10 @@ export interface T3Webhook {
 export type T3WebhookInput = Pick<
   T3Webhook,
   "principalKey" | "eventName" | "url" | "secret" | "origin" | "filter" | "oauthChainId" | "expiresAtMs"
->;
+> & {
+  /** The id a new subscription gets, such as one already sent in a verification echo. An existing one keeps its id. */
+  id?: string;
+};
 
 export type UpsertWebhookResult =
   | { ok: true; webhook: T3Webhook; created: boolean }
@@ -227,7 +230,7 @@ export class T3EventStore {
         const row = this.database.db
           .insert(t3Webhooks)
           .values({
-            id: `whk_${randomUUID()}`,
+            id: input.id ?? `whk_${randomUUID()}`,
             principalKey: input.principalKey,
             eventName: input.eventName,
             url: input.url,

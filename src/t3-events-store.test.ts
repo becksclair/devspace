@@ -307,6 +307,30 @@ try {
   assert.equal(refreshed.webhook.updatedAtMs, t0 + 10);
   assert.deepEqual(store.getWebhook(created.webhook.id), refreshed.webhook);
 
+  // A caller-chosen id names a new row only; a refresh of the tuple keeps the id it already has.
+  const echoed = store.upsertWebhook(
+    {
+      principalKey: grok,
+      eventName: "t3.inbox_activity",
+      url: "https://hooks.example.net/echoed",
+      secret: "whsec_echoed",
+      origin: "mcp",
+      filter: {},
+      id: "whk_echoed",
+    },
+    t0,
+    3,
+  );
+  assert.ok(echoed.ok && echoed.created);
+  assert.equal(echoed.webhook.id, "whk_echoed");
+
+  const keptId = store.upsertWebhook({ ...echoed.webhook, secret: "whsec_rotated", id: "whk_ignored" }, t0 + 1, 3);
+  assert.ok(keptId.ok && !keptId.created);
+  assert.equal(keptId.webhook.id, "whk_echoed");
+  assert.equal(keptId.webhook.secret, "whsec_rotated");
+  assert.equal(store.getWebhook("whk_ignored"), undefined);
+  assert.ok(store.deleteWebhookById("whk_echoed"));
+
   const toolInput = (principalKey: string, url: string) => ({
     principalKey,
     eventName: "t3.inbox_activity" as const,
