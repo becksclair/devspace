@@ -66,7 +66,7 @@ const PROJECT_MAX_PAGES = 20;
 const INBOX_DEFAULT_LIMIT = 8;
 const INBOX_MAX_LIMIT = 20;
 const INBOX_PAGE_SIZE = 100;
-/** At most 1000 unsettled top-level rows (10 pages) are read per inbox check. */
+/** At most 1000 unsettled top-level rows per listing (all projects or one selected project). */
 const INBOX_MAX_PAGES = 10;
 const INBOX_MAX_INSPECTED = 60;
 const INBOX_MAX_REPORTED = 1_000;
@@ -1918,14 +1918,12 @@ export class T3Bridge {
       limit = args.limit;
     }
 
-    const { rows: listed, truncated } = await this.inboxRows(signal);
-    const projects = projectIds && new Set(projectIds);
-    const rows = listed.filter(
-      (row) =>
-        (!projects || (typeof row.projectId === "string" && projects.has(row.projectId))) &&
-        row.snoozed !== true &&
-        row.settled !== true &&
-        row.archived !== true,
+    const listings = projectIds
+      ? await mapWithConcurrency(projectIds, INBOX_CONCURRENCY, (projectId) => this.inboxRows(projectId, signal))
+      : [await this.inboxRows(undefined, signal)];
+    const truncated = listings.some((listing) => listing.truncated);
+    const rows = listings.flatMap(({ rows }) =>
+      rows.filter((row) => row.snoozed !== true && row.settled !== true && row.archived !== true),
     );
     await this.ensureProjectTitles(rows.map((row) => row.projectId));
     const summary = (row: Args) => ({
@@ -1970,6 +1968,7 @@ export class T3Bridge {
     const unsettledBacklog = outcomes.length - fresh.length;
     const shown = fresh.slice(0, limit);
     const omitted = fresh.length - shown.length;
+    const outcomesDrained = omitted === 0 && (!projectIds || !truncated);
     const finished = shown.filter((entry) => entry.outcome === "finished");
     const previewed = finished.slice(0, INBOX_PREVIEW_COUNT);
     const previews = await mapWithConcurrency(previewed, INBOX_CONCURRENCY, (entry) => this.preview(entry.row, signal));
@@ -2016,7 +2015,7 @@ export class T3Bridge {
 
       // The inclusive implicit read also covers events that land in the same millisecond after
       // the previous call. An explicit since is exclusive, so equality cannot advance that cursor.
-      const canAdvance = omitted === 0 && drained && (!explicit || (!continuation && since < implicitSince));
+      const canAdvance = outcomesDrained && drained && (!explicit || (!continuation && since < implicitSince));
       if (!explicit || canAdvance) {
         const cursorMs = canAdvance ? checkedAt : since;
         const reportedKeys = canAdvance
@@ -2028,7 +2027,7 @@ export class T3Bridge {
         }
         store.saveInboxCursor(cursorPrincipal, reader, { cursorMs, reportedKeys }, checkedAt);
       }
-    } else if (omitted === 0) {
+    } else if (outcomesDrained) {
       if (coversImplicit) {
         this.memoryInboxCursors.set(cursorPrincipal, { cursorMs: checkedAt, reportedKeys: [] });
       }
@@ -2066,7 +2065,10 @@ export class T3Bridge {
   }
 
   /** Unsettled top-level rows, newest first, paged through `nextCursor` up to INBOX_MAX_PAGES pages. */
-  private async inboxRows(signal?: AbortSignal): Promise<{ rows: Args[]; truncated: boolean }> {
+  private async inboxRows(
+    projectId: string | undefined,
+    signal?: AbortSignal,
+  ): Promise<{ rows: Args[]; truncated: boolean }> {
     const rows: Args[] = [];
     const seen = new Set<unknown>();
     let cursor: number | undefined;
@@ -2075,7 +2077,7 @@ export class T3Bridge {
         T3_INBOX_TOOL,
         "t3_thread_list",
         {
-          allProjects: true,
+          ...(projectId === undefined ? { allProjects: true } : { projectId }),
           settled: false,
           includeSubagents: false,
           limit: INBOX_PAGE_SIZE,
@@ -2084,6 +2086,8 @@ export class T3Bridge {
         signal,
       );
       for (const row of records(data.threads)) {
+        if (projectId !== undefined && row.projectId !== projectId) continue;
+
         // Offset paging can repeat a row that moved up between pages.
         if (seen.has(row.threadId)) continue;
 
