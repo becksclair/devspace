@@ -2379,12 +2379,13 @@ function startT3Events(
     maxSubscriptionsPerPrincipal: events.maxSubscriptionsPerPrincipal,
     now: Date.now,
     lock: createSubscriptionLock(),
+    isPrincipalLive,
   };
 
   return {
     bridge,
     tools,
-    protocol: createT3EventsProtocol({ ...tools, isPrincipalLive, webhookTimeoutMs: events.webhookTimeoutMs }),
+    protocol: createT3EventsProtocol({ ...tools, webhookTimeoutMs: events.webhookTimeoutMs }),
     health: () => ({
       t3EventsActiveSubscriptions: store.listActiveWebhooks(Date.now()).length,
       t3EventsPendingCoalescers: dispatcher.pendingCount(),

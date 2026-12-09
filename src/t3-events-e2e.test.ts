@@ -933,6 +933,31 @@ async function serveMode(): Promise<void> {
 
   await statelessTool(origin, sharedGrant.access, "t3_unsubscribe_webhook", { id: toolId });
 
+  let releaseQueuedEcho!: () => void;
+  hooks.holdEcho.set("/queued", new Promise((resolve) => (releaseQueuedEcho = resolve)));
+  const queuedNative = rpc(origin, sharedGrant.access, "events/subscribe", subscribeParams(hooks.url("/queued")));
+  await waitFor("queued echo in flight", () => hooks.verifications("/queued").length === 1);
+  const queuedTool = rpc(origin, sharedGrant.access, "tools/call", {
+    name: "t3_subscribe_webhook",
+    arguments: { url: hooks.url("/queued"), secret: HEX_SECRET },
+  });
+  await delay(100);
+  const queuedRevoke = await fetch(`${origin}/revoke`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ token: sharedGrant.refresh, client_id: sharedGrant.clientId }).toString(),
+  });
+  assert.equal(queuedRevoke.status, 200);
+
+  releaseQueuedEcho();
+  assert.equal(rpcError(await queuedNative).code, -32602);
+  assert.equal(
+    (result(await queuedTool) as unknown as CallToolResult).isError,
+    true,
+    "a tool call queued behind the lock rechecks the grant",
+  );
+  assert.equal((await health(origin)).t3EventsActiveSubscriptions, subscriptionsBeforeRaces);
+
   progress("ok - serve: a grant revoked mid-echo saves nothing; native and tool subscribes share one id");
 
   // --- T3 restarts: one truncated wake per subscription --------------------------------------------

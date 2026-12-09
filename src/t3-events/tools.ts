@@ -24,6 +24,8 @@ export interface T3WebhookToolDeps {
   now: () => number;
   /** Shared by the tools and native events/subscribe, so one tuple never gets two ids. */
   lock: T3SubscriptionLock;
+  /** Whether the grant chain or static key behind a subscription still holds. */
+  isPrincipalLive: (owner: Pick<T3Webhook, "principalKey" | "oauthChainId">, nowMs: number) => boolean;
 }
 
 export function createSubscriptionLock(): T3SubscriptionLock {
@@ -146,6 +148,12 @@ export function registerT3WebhookTools(
       };
       const result = await deps.lock(tuple, async () => {
         const now = deps.now();
+        // The grant or key may have been revoked while this call waited on the lock.
+        const owner = {
+          principalKey: principal.key,
+          oauthChainId: principal.kind === "oauth-chain" ? principal.oauthChainId : undefined,
+        };
+        if (!deps.isPrincipalLive(owner, now)) return "revoked" as const;
 
         return deps.store.upsertWebhook(
           {
@@ -160,6 +168,10 @@ export function registerT3WebhookTools(
           deps.maxSubscriptionsPerPrincipal,
         );
       });
+      if (result === "revoked")
+        return failure(
+          "Your authorization ended before the subscription was saved. Reconnect DevSpace and subscribe again.",
+        );
       if (!result.ok) {
         return failure(
           `You already have ${deps.maxSubscriptionsPerPrincipal} active webhook subscriptions. Remove one with t3_unsubscribe_webhook first.`,
