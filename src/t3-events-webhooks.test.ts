@@ -5,6 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { principalFromAuth, principalLiveness } from "./t3-events/principal.js";
 import { T3EventStore, type T3Milestone, type T3Webhook, type T3WebhookInput } from "./t3-events/store.js";
 import { WebhookUrlError, type WebhookUrlPolicy } from "./t3-events/url.js";
 import {
@@ -40,6 +41,55 @@ assert.deepEqual(signWebhook({ ...golden, secret: HEX_SECRET }), {
   "X-MCP-Subscription-Id": "sub_1",
   "Stripe-Signature": "t=1700000000,v1=cec2757e0aa904089607bda3c97dce8b51adf379d79cf55145a4affb83d9d22d",
 });
+
+// --- principals ----------------------------------------------------------------------------------
+
+const auth = (clientId: string, extra?: Record<string, unknown>) => ({ token: "t", clientId, scopes: [], extra });
+assert.deepEqual(principalFromAuth(auth("static-key:k1", { authMethod: "static-key" })), {
+  kind: "static-key",
+  key: "key:k1",
+  keyId: "k1",
+});
+assert.deepEqual(principalFromAuth(auth("https://chatgpt.com/oauth/client.json", { chainId: "c1" })), {
+  kind: "oauth-chain",
+  key: "oauth:c1",
+  oauthChainId: "c1",
+});
+assert.deepEqual(principalFromAuth(auth("legacy")), { kind: "oauth-client", key: "client:legacy" });
+assert.deepEqual(principalFromAuth(auth("static-key:k1")), { kind: "oauth-client", key: "client:static-key:k1" });
+assert.equal(principalFromAuth(undefined), undefined);
+
+const nowMs = 1_800_000_000_000;
+const live = principalLiveness({
+  oauth: { hasActiveRefreshChain: (chainId, nowSeconds) => chainId === "live" && nowSeconds === nowMs / 1000 },
+  staticKeys: {
+    findById: (keyId) =>
+      keyId === "missing"
+        ? undefined
+        : {
+            keyId,
+            keyHash: "",
+            subject: "",
+            scopes: [],
+            resource: "",
+            createdAt: 0,
+            expiresAt: keyId === "old" ? 1 : 2e9,
+          },
+  },
+});
+const row = (principalKey: string, oauthChainId?: string) =>
+  ({ principalKey, ...(oauthChainId ? { oauthChainId } : {}) }) as T3Webhook;
+assert.deepEqual(
+  [
+    live(row("oauth:live", "live"), nowMs),
+    live(row("oauth:dead", "dead"), nowMs),
+    live(row("key:k1"), nowMs),
+    live(row("key:old"), nowMs),
+    live(row("key:missing"), nowMs),
+    live(row("client:legacy"), nowMs),
+  ],
+  [true, false, true, false, false, false],
+);
 
 // --- secrets -------------------------------------------------------------------------------------
 
