@@ -8,7 +8,7 @@ import { pinnedLookup, resolveWebhookTarget, type ResolveAll, type WebhookUrlPol
 /** Most response bytes read from a callback; the rest is discarded. */
 const MAX_RESPONSE_BYTES = 64 * 1024;
 /** Delays before each retry of a 429, 5xx, or network failure. One initial attempt plus one retry per entry. */
-export const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [5_000, 30_000, 120_000];
+const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [5_000, 30_000, 120_000];
 /** Milestones kept per coalesced delivery; more are counted but not listed. */
 const MAX_COALESCED_ENTRIES = 1_000;
 const MIN_WHSEC_BYTES = 24;
@@ -591,6 +591,6 @@ function deliveryPayload(webhook: T3Webhook, eventId: string, batch: Batch, nowM
 }
 
 /** The callback's host, for logs and listings; never its path or query. */
-export function callbackHost(url: string): string {
+function callbackHost(url: string): string {
   return URL.parse(url)?.host ?? "invalid";
 }

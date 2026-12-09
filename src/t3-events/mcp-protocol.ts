@@ -7,7 +7,7 @@ import { validateWebhookUrl, WebhookUrlError, type WebhookUrlPolicy } from "./ur
 import { sendVerificationEcho, webhookSecretProblem, type T3WebhookDispatcher } from "./webhooks.js";
 
 /** The MCP revision whose stateless requests and Events extension DevSpace serves on `/mcp`. */
-export const EVENTS_PROTOCOL_VERSION = "2026-07-28";
+const EVENTS_PROTOCOL_VERSION = "2026-07-28";
 
 const MIN_TTL_MS = 60_000;
 const MAX_TTL_MS = 7 * 24 * 60 * 60 * 1000;

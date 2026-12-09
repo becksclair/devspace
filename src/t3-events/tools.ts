@@ -7,8 +7,6 @@ import type { T3EventStore, T3Webhook, T3WebhookFilter } from "./store.js";
 import { validateWebhookUrl, WebhookUrlError, type WebhookUrlPolicy } from "./url.js";
 import { webhookSecretProblem, type T3WebhookDispatcher } from "./webhooks.js";
 
-export const T3_WEBHOOK_TOOL_NAMES = ["t3_subscribe_webhook", "t3_unsubscribe_webhook", "t3_list_webhooks"] as const;
-
 const MIN_TTL_MS = 60_000;
 const MAX_TTL_MS = 365 * 24 * 60 * 60 * 1000;
 
