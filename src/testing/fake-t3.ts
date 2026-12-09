@@ -549,8 +549,9 @@ function checkTree(schema: JsonSchema, value: unknown, path: string, nested: boo
 
 /**
  * Mirrors T3's argument decoding: required keys, types, and enums, recursively through nested
- * objects and array items. Unknown keys are ignored, and `null` on an optional key is accepted
- * (`t3_queue` documents `beforeRunId: null`).
+ * objects and array items. Unknown keys are ignored, and `null` on an optional key is accepted.
+ * `anyOf` is not checked, so `t3_queue`'s nullable `beforeRunId` takes any value here; DevSpace's
+ * own schema refuses a wrong type before a call reaches T3.
  */
 function validateArguments(tool: SnapshotTool, args: JsonObject): string | undefined {
   const selection = args.modelSelection;
