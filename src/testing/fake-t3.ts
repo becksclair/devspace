@@ -2657,17 +2657,22 @@ export class FakeT3 {
         this.removeQueued(thread, run.runId);
         break;
       case "reorder": {
-        const before = optString(args.beforeRunId);
-        const previous = [...thread.queue];
-        thread.queue = thread.queue.filter((runId) => runId !== run.runId);
-        const index = before === undefined ? -1 : thread.queue.indexOf(before);
-        if (index < 0) thread.queue.push(run.runId);
-        else thread.queue.splice(index, 0, run.runId);
+        // Like T3: the key is required, `null` means the end, and any other target must be another
+        // queued message. Nothing changes when the call is refused.
+        if (args.beforeRunId === undefined)
+          throw new ToolFailure("invalid_request", "This action needs `beforeRunId`.");
 
-        // T3 refuses a reorder that leaves the queue as it was.
-        if (thread.queue.every((runId, position) => runId === previous[position]))
+        const before = args.beforeRunId;
+        const others = thread.queue.filter((runId) => runId !== run.runId);
+        const index = before === null ? others.length : typeof before === "string" ? others.indexOf(before) : -1;
+        if (index < 0) throw new ToolFailure("orchestration_error", `Queue target ${String(before)} is not queued.`);
+
+        const reordered = [...others.slice(0, index), run.runId, ...others.slice(index)];
+        // T3 refuses a reorder that changes no queue position.
+        if (reordered.every((runId, position) => runId === thread.queue[position]))
           throw new ToolFailure("orchestration_error", "Command produced no domain events.");
 
+        thread.queue = reordered;
         break;
       }
       case "promote_to_steer": {
