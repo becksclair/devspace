@@ -19,6 +19,7 @@ import type { AnnotationProfile, ServerConfig, T3BridgeConfig } from "./config.j
 import { logEvent, type LoggingConfig } from "./logger.js";
 import { toolAnnotationsForProfile } from "./mcp-bridge-utils.js";
 import { bridgeChildEnvironment } from "./shell-environment.js";
+import type { T3EventStore, T3InboxCursor, T3RecentEventPosition } from "./t3-events/store.js";
 import { DEVSPACE_VERSION } from "./version.js";
 
 export const T3_CAPABILITY = "t3";
@@ -70,6 +71,10 @@ const INBOX_MAX_REPORTED = 1_000;
 const INBOX_CONCURRENCY = 4;
 const INBOX_PREVIEW_COUNT = 5;
 const INBOX_PREVIEW_CHARS = 300;
+const INBOX_RECENT_EVENT_LIMIT = 100;
+const SELF_ACTION_TTL_MS = 10 * 60 * 1000;
+const DEFAULT_T3_PRINCIPAL = "default";
+const INBOX_EVENT_POSITION_PREFIX = "event:";
 
 const T3_GUIDANCE =
   "Find threads with t3_thread_search or t3_thread_list; never ask the user for IDs. Refer to threads by title and project, and give the thread link when the user may want to open it in the T3 app. Threads you launch always run in full-access mode.";
@@ -520,6 +525,18 @@ export interface T3TokenProvider {
   revokeOwnSessions(): Promise<number>;
 }
 
+/** Internal credential and origin access for the loopback event follower. */
+export interface T3EventStreamConnection {
+  resolveOrigin(): Promise<string>;
+  getToken(): Promise<string>;
+  refreshRejectedToken(rejectedToken: string): Promise<string>;
+}
+
+export interface T3BridgeCallContext {
+  /** Authenticated identity supplied by the gateway. */
+  principalKey?: string;
+}
+
 export interface T3ToolDefinition {
   name: string;
   title: string;
@@ -536,6 +553,8 @@ export interface T3BridgeOptions {
   label: string;
   secretNames: string[];
   tokenProvider?: T3TokenProvider;
+  /** Inject when push events are enabled. The caller owns the store's lifecycle. */
+  eventStore?: T3EventStore;
   resolveOrigin?: () => Promise<string>;
   now?: () => number;
   catalogTimeoutMs?: number;
@@ -917,6 +936,10 @@ interface LiveTool {
 
 export class T3Bridge {
   private readonly tokenProvider: T3TokenProvider;
+  private readonly eventStore?: T3EventStore;
+  private credentialRefresh?: Promise<string>;
+  private readonly selfActions = new Map<string, number>();
+  private readonly inboxReads = new Map<string, Promise<CallToolResult>>();
   private readonly resolveOrigin: () => Promise<string>;
   private readonly now: () => number;
   private readonly catalogTimeoutMs: number;
@@ -940,6 +963,7 @@ export class T3Bridge {
 
   constructor(options: T3BridgeOptions) {
     this.now = options.now ?? Date.now;
+    this.eventStore = options.eventStore;
     this.resolveOrigin = options.resolveOrigin ?? createT3OriginResolver(options.config);
     this.tokenProvider =
       options.tokenProvider ??
@@ -952,6 +976,20 @@ export class T3Bridge {
     this.catalogTimeoutMs = options.catalogTimeoutMs ?? DEFAULT_CATALOG_TIMEOUT_MS;
     this.callTimeoutMs = options.callTimeoutMs ?? CALL_TIMEOUT_MS;
     this.logging = options.logging;
+  }
+
+  eventStreamConnection(): T3EventStreamConnection {
+    return {
+      resolveOrigin: this.resolveOrigin,
+      getToken: () => this.tokenProvider.getToken(),
+      refreshRejectedToken: (token) => this.refreshRejectedToken(token),
+    };
+  }
+
+  isSelfAction(requestId: string, principalKey = DEFAULT_T3_PRINCIPAL): boolean {
+    const expiresAt = this.selfActions.get(JSON.stringify([principalKey, requestId]));
+
+    return expiresAt !== undefined && expiresAt > this.now();
   }
 
   /**
@@ -980,7 +1018,7 @@ export class T3Bridge {
    * Never throws: failures are `isError` results. T3's own `isError` results pass through, except
    * that its advice to reach a thread through `environmentId` is replaced (`withLocalThreadHint`).
    */
-  async call(name: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<CallToolResult> {
+  async call(name: string, args: Args, signal?: AbortSignal, context?: T3BridgeCallContext): Promise<CallToolResult> {
     try {
       const input = isRecord(args) ? args : {};
       if (name !== T3_INBOX_TOOL && !FORWARDED.has(name)) return errorResult(`${name} is not a DevSpace T3 tool.`);
@@ -989,7 +1027,7 @@ export class T3Bridge {
       if (input.environmentId !== undefined && input.environmentId !== null)
         return errorResult(T3_ENVIRONMENT_REJECTED_MESSAGE);
 
-      return withLocalThreadHint(await this.route(name, input, signal));
+      return withLocalThreadHint(await this.route(name, input, signal, context?.principalKey ?? DEFAULT_T3_PRINCIPAL));
     } catch (error) {
       if (error instanceof T3ToolError) return withLocalThreadHint(error.result);
       if (error instanceof T3CallError) return errorResult(error.message);
@@ -1000,8 +1038,13 @@ export class T3Bridge {
     }
   }
 
-  private async route(name: string, input: Args, signal?: AbortSignal): Promise<CallToolResult> {
-    if (name === T3_INBOX_TOOL) return await this.inbox(input, signal);
+  private async route(
+    name: string,
+    input: Args,
+    signal: AbortSignal | undefined,
+    principalKey: string,
+  ): Promise<CallToolResult> {
+    if (name === T3_INBOX_TOOL) return await this.readInbox(input, signal, principalKey);
 
     const shaped = shapeArguments(name, input);
     if (typeof shaped === "string") return errorResult(shaped);
@@ -1009,6 +1052,14 @@ export class T3Bridge {
     switch (name) {
       case "t3_thread_read":
         return await this.readThread(shaped, signal);
+      case "t3_pending_request": {
+        const result = await this.invoke(name, name, shaped, signal);
+        if (this.eventStore && !result.isError && shaped.action === "respond" && nonEmptyString(shaped.requestId)) {
+          this.recordSelfAction(shaped.requestId, principalKey);
+        }
+
+        return result;
+      }
       case "t3_project_list":
       case "t3_thread_list":
       case "t3_thread_search":
@@ -1120,11 +1171,25 @@ export class T3Bridge {
   private definition(name: string): T3ToolDefinition {
     const spec = TOOL_SPECS[name]!;
     if (name === T3_INBOX_TOOL) {
+      const inputSchema = structuredClone(INBOX_INPUT_SCHEMA);
+      if (this.eventStore && isRecord(inputSchema.properties)) {
+        inputSchema.properties.reader = {
+          type: "string",
+          minLength: 1,
+          description: 'Name of this inbox cursor. Defaults to "default".',
+        };
+        inputSchema.properties.recentEventsCursor = {
+          type: "string",
+          description:
+            "For explicit since reads, continue recentEvents using the cursor returned by the previous page.",
+        };
+      }
+
       return {
         name,
         title: spec.title,
         description: describeTool(name, undefined),
-        inputSchema: structuredClone(INBOX_INPUT_SCHEMA),
+        inputSchema,
         readOnly: spec.readOnly,
         live: this.liveTools !== undefined,
       };
@@ -1346,14 +1411,40 @@ export class T3Bridge {
 
   private async renewTokenOrFail(failedToken: string): Promise<void> {
     try {
-      const current = await this.tokenProvider.getToken();
-      if (current !== failedToken) return; // another caller already renewed it
-
-      this.log("info", "t3_bridge_credential_refresh", {});
-      await this.tokenProvider.refresh();
+      await this.refreshRejectedToken(failedToken);
     } catch (error) {
       throw this.connectFailure(error);
     }
+  }
+
+  private refreshRejectedToken(rejectedToken: string): Promise<string> {
+    this.credentialRefresh ??= this.tokenProvider
+      .getToken()
+      .then((current) => {
+        if (current !== rejectedToken) return current;
+
+        this.log("info", "t3_bridge_credential_refresh", {});
+
+        return this.tokenProvider.refresh();
+      })
+      .finally(() => {
+        this.credentialRefresh = undefined;
+      });
+
+    return this.credentialRefresh;
+  }
+
+  private recordSelfAction(requestId: string, principalKey: string): void {
+    const now = this.now();
+    for (const [key, expiresAt] of this.selfActions) {
+      if (expiresAt > now) break;
+
+      this.selfActions.delete(key);
+    }
+
+    const key = JSON.stringify([principalKey, requestId]);
+    this.selfActions.delete(key);
+    this.selfActions.set(key, now + SELF_ACTION_TTL_MS);
   }
 
   private connectFailure(error: unknown): T3CallError {
@@ -1734,14 +1825,42 @@ export class T3Bridge {
 
   // -- inbox -----------------------------------------------------------------------------------
 
+  private async readInbox(args: Args, signal: AbortSignal | undefined, principalKey: string): Promise<CallToolResult> {
+    const store = this.eventStore;
+    if (!store) return await this.inbox(args, signal);
+
+    const reader = args.reader ?? "default";
+    if (!nonEmptyString(reader)) return errorResult("reader must be a non-empty string.");
+
+    // Two simultaneous checks of the same reader must not read and overwrite the same cursor.
+    const key = JSON.stringify([principalKey, reader]);
+    const previous = this.inboxReads.get(key);
+    const read = Promise.resolve(previous)
+      .catch(() => undefined)
+      .then(() => this.inbox(args, signal, { store, principalKey, reader }));
+    this.inboxReads.set(key, read);
+
+    try {
+      return await read;
+    } finally {
+      if (this.inboxReads.get(key) === read) this.inboxReads.delete(key);
+    }
+  }
+
   /**
    * DevSpace-native inbox. With the implicit cursor, outcomes left out by `limit` are not lost: the
    * cursor stays where it was and the outcomes already listed are remembered, so the next check
    * lists the rest. The cursor moves to `checkedAt` only once nothing was omitted, and an explicit
    * `since` moves it only when it reached back at least as far as the implicit cursor.
    */
-  private async inbox(args: Args, signal?: AbortSignal): Promise<CallToolResult> {
+  private async inbox(
+    args: Args,
+    signal?: AbortSignal,
+    persistent?: { store: T3EventStore; principalKey: string; reader: string },
+  ): Promise<CallToolResult> {
     const checkedAt = this.now();
+    const saved = persistent?.store.getInboxCursor(persistent.principalKey, persistent.reader);
+    const implicitSince = (persistent ? saved?.cursorMs : this.inboxCursor) ?? checkedAt - DAY_MS;
     const explicit = args.since !== undefined && args.since !== null;
     let since: number;
     if (explicit) {
@@ -1751,8 +1870,19 @@ export class T3Bridge {
 
       since = parsed;
     } else {
-      since = this.inboxCursor ?? checkedAt - DAY_MS;
+      since = implicitSince;
     }
+    let continuation: T3RecentEventPosition | undefined;
+    if (persistent && args.recentEventsCursor !== undefined) {
+      const prefix = `${since}/`;
+      if (typeof args.recentEventsCursor === "string" && args.recentEventsCursor.startsWith(prefix)) {
+        continuation = parseInboxEventPosition(args.recentEventsCursor.slice(prefix.length));
+      }
+      if (!continuation || !explicit || continuation.ingestedAtMs <= since) {
+        return errorResult("recentEventsCursor must come from a previous page with the same explicit since.");
+      }
+    }
+
     let limit = INBOX_DEFAULT_LIMIT;
     if (args.limit !== undefined && args.limit !== null) {
       if (
@@ -1796,7 +1926,7 @@ export class T3Bridge {
     const needsYouIncomplete = uninspected > 0 || truncated;
 
     // With the implicit cursor, outcomes already listed after the held-back cursor are skipped.
-    const reported = explicit ? undefined : this.inboxReported;
+    const reported = explicit ? undefined : persistent ? new Set(saved?.reportedKeys) : this.inboxReported;
     const outcomes = rows.flatMap((row) => {
       const outcome = OUTCOME_BY_STATUS[String(row.status)];
       if (!outcome) return [];
@@ -1811,14 +1941,65 @@ export class T3Bridge {
     const unsettledBacklog = outcomes.length - fresh.length;
     const shown = fresh.slice(0, limit);
     const omitted = fresh.length - shown.length;
-    const previewed = shown.filter((entry) => entry.outcome === "finished").slice(0, INBOX_PREVIEW_COUNT);
+    const finished = shown.filter((entry) => entry.outcome === "finished");
+    const previewed = finished.slice(0, INBOX_PREVIEW_COUNT);
     const previews = await mapWithConcurrency(previewed, INBOX_CONCURRENCY, (entry) => this.preview(entry.row, signal));
     const previewByEntry = new Map(previewed.map((entry, index) => [entry, previews[index]]));
 
     // An explicit `since` later than the implicit cursor did not list what lies between the two
     // (including outcomes held back by an earlier check), so it leaves the implicit state alone.
-    const coversImplicit = !explicit || since <= (this.inboxCursor ?? checkedAt - DAY_MS);
-    if (omitted === 0) {
+    const coversImplicit = !explicit || since <= implicitSince;
+    let eventFields: Args = {};
+    let updatesByEntry = new Map<(typeof shown)[number], string[]>();
+    if (persistent) {
+      const updates = await mapWithConcurrency(finished, INBOX_CONCURRENCY, (entry) =>
+        this.inboxUpdates(entry.row, since, !explicit, signal),
+      );
+      updatesByEntry = new Map(finished.map((entry, index) => [entry, updates[index]]));
+      const { store, principalKey, reader } = persistent;
+      const after = explicit ? continuation : inboxEventPosition(saved);
+      const page = store.listRecentEventsPage(
+        explicit ? since + 1 : since,
+        checkedAt,
+        INBOX_RECENT_EVENT_LIMIT + 1,
+        after,
+      );
+      const drained = page.length <= INBOX_RECENT_EVENT_LIMIT;
+      const scanned = page.slice(0, INBOX_RECENT_EVENT_LIMIT);
+      const lastEvent = scanned.at(-1) ?? after;
+      const recentEvents = scanned
+        .map(({ milestone }) => milestone)
+        .filter(
+          (milestone) =>
+            !(
+              milestone.type === "thread.input_resolved" &&
+              typeof milestone.requestId === "string" &&
+              this.isSelfAction(milestone.requestId, principalKey)
+            ),
+        );
+      eventFields = {
+        recentEvents,
+        ...(!drained ? { recentEventsOmitted: true } : {}),
+        ...(!drained && explicit && lastEvent
+          ? { recentEventsCursor: `${since}/${formatInboxEventPosition(lastEvent)}` }
+          : {}),
+      };
+
+      // The inclusive implicit read also covers events that land in the same millisecond after
+      // the previous call. An explicit since is exclusive, so equality cannot advance that cursor.
+      const canAdvance = omitted === 0 && drained && (!explicit || (!continuation && since < implicitSince));
+      if (!explicit || canAdvance) {
+        const cursorMs = canAdvance ? checkedAt : since;
+        const reportedKeys = canAdvance
+          ? []
+          : [...(reported ?? [])].filter((key) => !key.startsWith(INBOX_EVENT_POSITION_PREFIX));
+        if (!canAdvance) reportedKeys.push(...shown.map((entry) => entry.key));
+        if (lastEvent && lastEvent.ingestedAtMs >= cursorMs) {
+          reportedKeys.push(INBOX_EVENT_POSITION_PREFIX + formatInboxEventPosition(lastEvent));
+        }
+        store.saveInboxCursor(principalKey, reader, { cursorMs, reportedKeys }, checkedAt);
+      }
+    } else if (omitted === 0) {
       if (coversImplicit) {
         this.inboxCursor = checkedAt;
         this.inboxReported.clear();
@@ -1840,18 +2021,21 @@ export class T3Bridge {
       ...(needsYouIncomplete ? { uninspected } : {}),
       new: shown.map((entry) => {
         const preview = previewByEntry.get(entry);
+        const updates = updatesByEntry.get(entry);
 
         return {
           ...summary(entry.row),
           outcome: entry.outcome,
           updatedAt: entry.row.updatedAt,
           ...(preview !== undefined ? { preview } : {}),
+          ...(updates !== undefined ? { updates } : {}),
         };
       }),
       omitted,
       counts: { running, unsettledBacklog },
       since: new Date(since).toISOString(),
       checkedAt: new Date(checkedAt).toISOString(),
+      ...eventFields,
     });
   }
 
@@ -1978,9 +2162,144 @@ export class T3Bridge {
     }
   }
 
+  /** T3 stores send_to_user output on dynamic_tool items, which only the activity view includes. */
+  private async inboxUpdates(
+    row: Args,
+    since: number,
+    includeSettledRuns: boolean,
+    signal?: AbortSignal,
+  ): Promise<string[]> {
+    const { threadId } = row;
+    if (!nonEmptyString(threadId)) return [];
+
+    const updates: string[] = [];
+    const settledRuns = new Set<string>();
+    const inSettledRun = (item: Args) => typeof item.runId === "string" && settledRuns.has(item.runId);
+    const updatedSince = (item: Args) => Date.parse(String(item.updatedAt)) > since;
+    let beforePosition = Number.MAX_SAFE_INTEGER;
+    try {
+      for (let page = 0; page < TAIL_MAX_PAGES; page++) {
+        const data = await this.invokeData(
+          T3_INBOX_TOOL,
+          "t3_thread_read",
+          { threadId, view: "activity", limit: 40, maxCharsPerItem: 1024, beforePosition },
+          signal,
+        );
+        if (page === 0) {
+          for (const run of records(data.recentRuns)) {
+            if (typeof run.runId === "string" && Date.parse(String(run.completedAt)) > since) {
+              settledRuns.add(run.runId);
+            }
+          }
+        }
+
+        const items = records(data.items);
+        for (const item of [...items].reverse()) {
+          if (
+            item.type !== "dynamic_tool" ||
+            typeof item.text !== "string" ||
+            !(updatedSince(item) || (includeSettledRuns && inSettledRun(item))) ||
+            item.sourceThreadId !== threadId
+          )
+            continue;
+
+          // Tool name comes first in T3's dynamic_tool JSON even when the item text was cut off.
+          const toolName = /^\{\s*"toolName"\s*:\s*"([^"]+)"/.exec(item.text)?.[1];
+          if (!toolName || !/(?:^|__|[./])send_to_user$|^execute$/.test(toolName)) continue;
+
+          let text = item.text;
+          let offset = item.nextTextOffset;
+          while (typeof offset === "number" && nonEmptyString(item.itemId)) {
+            const detail = await this.invokeData(
+              T3_INBOX_TOOL,
+              "t3_thread_read",
+              { threadId, view: "activity", itemId: item.itemId, textOffset: offset, maxCharsPerItem: 20_000 },
+              signal,
+            );
+            const chunk = records(detail.items)[0];
+            if (typeof chunk?.text !== "string") break;
+
+            text = text.slice(0, offset) + chunk.text;
+            const next = chunk.nextTextOffset;
+            if (typeof next !== "number" || next <= offset) break;
+
+            offset = next;
+          }
+          const output = parseObject(text)?.output;
+          const message = sentMessage(output);
+          if (message !== undefined) updates.push(message);
+        }
+        if (!items.some((item) => updatedSince(item) || inSettledRun(item))) break;
+
+        const earlier = data.earlierPosition;
+        if (typeof earlier !== "number" || earlier >= beforePosition) break;
+
+        beforePosition = earlier;
+      }
+    } catch (error) {
+      if (!(error instanceof T3ToolError)) throw error;
+    }
+
+    return updates.reverse();
+  }
+
   private log(level: "debug" | "info" | "warn" | "error", event: string, fields: Record<string, unknown>): void {
     if (this.logging) logEvent(this.logging, level, event, fields);
   }
+}
+
+function inboxEventPosition(saved: T3InboxCursor | undefined): T3RecentEventPosition | undefined {
+  const key = saved?.reportedKeys.find((entry) => entry.startsWith(INBOX_EVENT_POSITION_PREFIX));
+
+  return key ? parseInboxEventPosition(key.slice(INBOX_EVENT_POSITION_PREFIX.length)) : undefined;
+}
+
+function formatInboxEventPosition(position: T3RecentEventPosition): string {
+  return `${position.ingestedAtMs}:${position.rowId}`;
+}
+
+function parseInboxEventPosition(cursor: string): T3RecentEventPosition | undefined {
+  const match = /^(\d+):(\d+)$/.exec(cursor);
+  if (!match) return undefined;
+
+  const ingestedAtMs = Number(match[1]);
+  const rowId = Number(match[2]);
+
+  return Number.isSafeInteger(ingestedAtMs) && Number.isSafeInteger(rowId) && rowId > 0
+    ? { ingestedAtMs, rowId }
+    : undefined;
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+function parseObject(text: string): Args | undefined {
+  const value = parseJson(text);
+
+  return isRecord(value) ? value : undefined;
+}
+
+function sentMessage(output: unknown): string | undefined {
+  const result = typeof output === "string" ? parseJson(output) : output;
+  if (isRecord(result)) {
+    if (result.isError === true || result.is_error === true || result.error != null) return undefined;
+
+    const data = isRecord(result.structuredContent) ? result.structuredContent : result;
+    if (nonEmptyString(data.sentMessage)) return data.sentMessage;
+  }
+
+  for (const block of records(isRecord(result) ? result.content : result)) {
+    const text =
+      block.type === "text" && typeof block.text === "string" ? parseObject(block.text)?.sentMessage : undefined;
+    if (nonEmptyString(text)) return text;
+  }
+
+  return undefined;
 }
 
 // ---------------------------------------------------------------------------------------------
