@@ -899,7 +899,17 @@ async function editQueue(run: ScenarioRun): Promise<Record<string, unknown>> {
     "t3_queue list must show the edited text",
   );
 
-  // `beforeRunId: null` moves the message to the end of the queue.
+  // `beforeRunId: null` moves the message behind a second one. T3 refuses a reorder that changes
+  // nothing ("Command produced no domain events."), so the queue needs two messages.
+  const laterText = SCENARIO_PROMPTS.reply("LATER");
+  await callTool<SendResult>(ctx, "t3_thread_send", { threadId, message: laterText, mode: "queue" });
+  const withLater = await callTool<QueueListResult>(ctx, "t3_queue", { action: "list", threadId });
+  assert.ok(Array.isArray(withLater.items), "t3_queue list must return an items array");
+
+  const later = withLater.items.find((item) => item.text === laterText);
+  assert.ok(later, "t3_queue list must show the second queued message");
+  assert.equal(withLater.items.at(-1)?.queuedRunId, later.queuedRunId, "a queued message goes to the end");
+
   await callTool<Record<string, unknown>>(ctx, "t3_queue", {
     action: "reorder",
     threadId,
@@ -908,12 +918,17 @@ async function editQueue(run: ScenarioRun): Promise<Record<string, unknown>> {
   });
   const afterReorder = await callTool<QueueListResult>(ctx, "t3_queue", { action: "list", threadId });
   assert.ok(Array.isArray(afterReorder.items), "t3_queue list must return an items array");
-  assert.equal(
-    afterReorder.items.at(-1)?.queuedRunId,
-    queuedRunId,
+  assert.deepEqual(
+    afterReorder.items.map((item) => item.queuedRunId),
+    [later.queuedRunId, queuedRunId],
     "reorder with beforeRunId null must move it to the end",
   );
 
+  await callTool<Record<string, unknown>>(ctx, "t3_queue", {
+    action: "cancel",
+    threadId,
+    queuedRunId: later.queuedRunId,
+  });
   await callTool<Record<string, unknown>>(ctx, "t3_queue", { action: "cancel", threadId, queuedRunId });
   const afterCancel = await callTool<QueueListResult>(ctx, "t3_queue", { action: "list", threadId });
   assert.ok(Array.isArray(afterCancel.items), "t3_queue list must return an items array");
