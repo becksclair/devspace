@@ -75,7 +75,7 @@ Persistent terminals use opaque IDs bound to one workspace and executor machine.
 
 The [T3 Code bridge](t3-code.md) is opt-in: it is exposed only when `t3.enabled` is `true` and the `t3` capability is not disabled. When exposed, any authenticated DevSpace client can start, steer, interrupt, and answer coding-agent threads in the T3 Code instance on the DevSpace host. Every thread the bridge launches runs in T3's `full-access` runtime mode, and callers cannot select another mode. The bridge's T3 credential is a full-access credential with the `orchestration:read`, `orchestration:operate`, `settings:write`, and `source-control:write` scopes.
 
-When T3 Code runs as the DevSpace service user, this is equivalent to the shell and terminal authority DevSpace already grants: the bridge adds another path to that authority without widening it. Enable it only where shell authority is already acceptable. Only the 32 allowlisted tools are exposed; T3's other tools are not reachable through DevSpace. As with annotation profiles, the bridged tools' hints are not a security boundary.
+When T3 Code runs as the DevSpace service user, this is equivalent to the shell and terminal authority DevSpace already grants: the bridge adds another path to that authority without widening it. Enable it only where shell authority is already acceptable. Only the 32 allowlisted tools are exposed (plus DevSpace's own webhook tools when [push events](#t3-push-events) are on); T3's other tools are not reachable through DevSpace. As with annotation profiles, the bridged tools' hints are not a security boundary.
 
 Beyond threads:
 
@@ -104,7 +104,19 @@ Credential handling:
 
 Write tools advertise destructive, open-world hints under the `standard` annotation profile, so MCP hosts can ask for confirmation; `trusted-owner` relaxes them like DevSpace's exec tools. Launches always run in T3's `full-access` mode.
 
-The bridge persists nothing; its inbox cursor is also memory-only, and thread, project, and scheduled-task state stays in T3.
+With push events off, the bridge persists nothing; its inbox cursor is also memory-only, and thread, project, and scheduled-task state stays in T3.
+
+## T3 push events
+
+[Push events](t3-code.md#push-events) are off unless both `t3.enabled` and `t3.events.enabled` are `true`, and the `t3` capability hides them like the bridge. When on, DevSpace makes outbound HTTP requests to URLs its callers choose, and keeps subscriptions, signing secrets, inbox cursors, and recent T3 milestones in `devspace.sqlite`.
+
+- **Callback URLs (SSRF).** Every POST, the native verification echo included, checks the URL first: `https` only, no credentials or fragment, not DevSpace's own `publicBaseUrl` host, and only hosts in `t3.events.allowedWebhookHosts` when that is set. A hostname is resolved, and every address must be globally routable: loopback, private, link-local, CGNAT, documentation, multicast, and reserved IPv4 ranges are refused, and IPv6 allows only global unicast, with IPv4-mapped, NAT64, and 6to4 addresses judged by their embedded IPv4 address. The socket may connect only to the addresses that were checked (a pinned DNS lookup), so a second DNS answer cannot redirect it. Each POST uses a fresh connection, follows no redirect (a `3xx` drops the delivery), reads at most 64 KiB of the reply, and has one deadline (`webhookTimeoutMs`) over DNS, connect, and response. Plain `http` and loopback callbacks exist only behind a test flag that no setting maps to.
+- **Pointer-only payloads.** A delivery carries the event name, milestone kinds, a count, a `truncated` flag, the next tool to call, and, for a thread watch, the watched thread ids. It never carries thread content, prompts, diffs, or secrets; the subscriber reads those through authenticated tools.
+- **Signing secrets.** Every subscription needs a secret, so every delivery is signed. Native subscriptions take only `whsec_` secrets of 24 to 64 bytes; the tools also take a 32 to 128 character Stripe-style secret. Secrets are stored in `devspace.sqlite` in the private state directory, are never returned (`t3_list_webhooks` shows the callback's scheme and host, never its path or query), and are never logged. Delivery logs name the subscription id and callback host only.
+- **Authorization coupling.** A subscription belongs to the OAuth grant chain or static API key that created it. Before every delivery attempt, DevSpace re-reads the subscription and checks that the grant still holds an unrevoked, unexpired refresh token, or that the static key still exists and has not expired; otherwise it deletes the subscription and sends nothing. Revoking a grant (`/revoke` with its refresh token) deletes its subscriptions at once and cancels their pending deliveries. An OAuth token issued before grant chains were tracked carries no chain to check, so it is refused at subscription time; reconnecting the client issues a grant that can subscribe.
+- **Isolation between callers.** Subscriptions, inbox cursors, and self-action suppression are keyed by the caller's grant chain or static key, derived from the bearer token on each request rather than from the MCP session. One caller cannot list, change, or delete another's subscriptions.
+- **Bounded resources.** At most `maxSubscriptionsPerPrincipal` active subscriptions per caller, one pending batch per subscription, four delivery attempts per batch, immediate deletion on `410 Gone`. An hourly prune deletes expired subscriptions, and recent milestones and inbox cursors untouched for seven days.
+- **Upstream.** DevSpace reads T3's event streams over loopback with the bridge's own credential; nothing about the streams is exposed to callers beyond the pointer payloads and `t3_inbox`.
 
 ## Child environment filtering
 
@@ -162,6 +174,7 @@ DevSpace stores:
 - executor workspace metadata
 - terminal metadata
 - shadow review Git repositories
+- with T3 push events on: webhook subscriptions and their signing secrets, per-caller inbox cursors, recent T3 milestones, and upstream stream cursors (`t3_*` tables in `devspace.sqlite`)
 
 Managed isolated checkouts and terminal sockets live under configured DevSpace state/runtime roots. Review commits and refs no longer mutate user repositories.
 

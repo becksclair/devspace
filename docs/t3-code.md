@@ -41,7 +41,7 @@ Every thread the bridge launches runs in T3's `full-access` runtime mode, the mo
 
 ### Inbox
 
-T3 has no inbox or event API on `/mcp`, so `t3_inbox` is a DevSpace tool. It pages through the unsettled, unarchived top-level threads, newest first (at most 1,000), drops snoozed ones, and sorts the rest:
+T3 lists threads but keeps no per-caller inbox, so `t3_inbox` is a DevSpace tool. It pages through the unsettled, unarchived top-level threads, newest first (at most 1,000), drops snoozed ones, and sorts the rest:
 
 - **Needs you.** Active threads (`preparing`, `queued`, `starting`, `running`, `waiting`) with a pending request (`pendingRequestCount > 0`). T3 keeps a waiting thread `running`, so the inbox reads the detail of every active thread, four at a time. A `question` carries its text and option labels and is answered with `t3_pending_request`. An `approval` can only be granted in the T3 app. Every item is listed on every call, regardless of the cursor. Past 60 active threads, only the 60 most recent are inspected; `needsYouIncomplete` is then `true` and `uninspected` counts the active threads that were not checked. It is also `true` when a detail read failed or more than 1,000 unsettled threads exist.
 - **New.** Outcomes updated after the cursor, newest first, up to `limit`: `finished` (`completed`), `failed` (`failed`, `rolled_back`), and `stopped` (`interrupted`, `cancelled`). `omitted` counts the outcomes left out by `limit`. The five newest `finished` items carry `preview`, the last assistant message cut to 300 characters. `idle` threads are ignored.
@@ -55,6 +55,14 @@ The cursor is `since` when given, otherwise this process's implicit cursor, othe
   "new": [{ "threadId", "project", "title", "link", "outcome", "updatedAt", "preview?" }], "omitted",
   "counts": { "running", "unsettledBacklog" }, "since", "checkedAt" }
 ```
+
+With [push events](#push-events) on (`t3.events.enabled`), the inbox changes in three ways:
+
+- **Cursors per caller and reader.** The implicit cursor and the outcomes already listed are kept in `devspace.sqlite`, per authenticated caller (an OAuth grant or a static API key) and per `reader`, a name the caller chooses (default `"default"`). A webhook run calls `t3_inbox({ reader: "webhook" })`, so it never hides outcomes from the same caller's interactive chats, and ChatGPT and Grok Bot never move each other's cursors. Cursors survive DevSpace restarts.
+- **`recentEvents`.** T3 milestones DevSpace recorded since the cursor, oldest first, up to 100 per call: `pr.watch_wake` (with its `summary`, `pullRequests`, `outcome`, and `watchEnded`), `thread.input_resolved` (with `resolution`), and the other thread milestones. A question the caller answered itself is left out. `recentEventsOmitted: true` means more are waiting; with an explicit `since`, pass the returned `recentEventsCursor` to read the next page.
+- **`updates`.** Each `finished` item carries `updates`, the messages its agent sent with `send_to_user` during the run, since the cursor, so progress posted mid-turn is not lost once the thread finishes.
+
+With push events off, the cursor is the process-wide memory cursor described above and neither field is returned.
 
 ### Thread links
 
@@ -116,6 +124,8 @@ Add a `t3` block to `config.json` in the DevSpace configuration directory (`~/.d
 
 `enabled` defaults to `false`. `cliPath` and `runtimeFile` are shown at their defaults and can be omitted. `url` has no default; set it (for example `"http://127.0.0.1:3773"`) to pin T3's origin, in which case `runtimeFile` is ignored. Settings are read at startup, and invalid values stop DevSpace from starting; see the [Configuration Reference](configuration.md#t3-code-bridge).
 
+[Push events](#push-events) are off until `"events": { "enabled": true }` is added inside the `t3` block. The other `t3.events` keys (coalescing windows, webhook timeout, subscription cap, callback host allowlist) are in the [Configuration Reference](configuration.md#t3-push-events).
+
 ### Enable on Svartal
 
 The gateway reads `config.json` from `<stateDir>/role-config-source/`, which on Svartal links to `~/.devspace/config.json`. Add the block there and restart the gateway:
@@ -128,7 +138,7 @@ Deployment, verification, and rollback steps are in [Svartal gateway](svartal-ga
 
 ### Refresh the connector in ChatGPT
 
-DevSpace registers the T3 tools when an MCP session starts, and ChatGPT caches the tool list. After enabling or disabling the bridge, or updating DevSpace to a version that changes the T3 tools, refresh the DevSpace connector in ChatGPT's settings. Refreshing opens a new MCP session without re-authorizing, and the 32 T3 tools appear.
+DevSpace registers the T3 tools when an MCP session starts, and ChatGPT caches the tool list. After enabling or disabling the bridge, or updating DevSpace to a version that changes the T3 tools, refresh the DevSpace connector in ChatGPT's settings. Refreshing opens a new MCP session without re-authorizing, and the 32 T3 tools appear, plus the three webhook tools when push events are on. ChatGPT reads `server/discover` and `events/list` during the same refresh.
 
 ### Disable
 
@@ -183,9 +193,61 @@ Talk about threads by project and title. The orchestrator resolves names to IDs 
 
 Open a returned thread link to continue in the T3 Code mobile app. Thread state lives in T3, so replies, approvals, and settling done in the app are what the orchestrator sees on its next read or inbox check. Approvals can only be granted there.
 
-### Notifications
+### Push events
 
-Nothing can start a turn in a ChatGPT conversation from outside, so DevSpace cannot alert you. T3 Code's push notifications and Live Activities in its mobile app remain the alert path. When one arrives, or whenever you want an update, ask ChatGPT to check back; it calls `t3_inbox`. Within a turn, `t3_thread_wait` waits at most 25 seconds.
+With `t3.events.enabled`, DevSpace follows T3 Code's own event streams over loopback and posts a signed webhook when a thread needs attention, so a remote orchestrator no longer has to poll. T3's milestones carry no thread content, so the webhook is a pointer: it says what kinds of activity happened and which tool to call. Within a turn, `t3_thread_wait` still waits at most 25 seconds.
+
+There are two events:
+
+- **`t3.inbox_activity`** fires when a thread finishes, needs input, or gets a guest request, when a pull-request watch wakes, and after an upstream gap. Answering a question (`thread.input_resolved`, `thread.guest_request_resolved`) does not wake it. `projectIds` narrows it to some projects. The next step is `t3_inbox`.
+- **`t3.thread_activity`** fires on any milestone of the threads in `threadIds`, except the resolution of a question the subscriber answered itself. The next step is `t3_thread_read`.
+
+Activity is coalesced per subscription: a delivery goes out 1.5 seconds after the last milestone, and at most 5 seconds after the first, so five threads finishing together are one webhook. A milestone that arrives while a delivery is in flight starts a new window when it completes. A `t3.inbox_activity` delivery is skipped when the subscriber's `webhook` reader already called `t3_inbox` after the latest milestone in it.
+
+```json
+{
+  "eventId": "evt_…",
+  "name": "t3.inbox_activity",
+  "timestamp": "2026-12-09T15:00:00.000Z",
+  "data": { "kinds": ["run_settled", "needs_input"], "count": 2, "truncated": false, "next": "Call t3_inbox." },
+  "cursor": null
+}
+```
+
+`kinds` names the milestones (`run_settled`, `needs_input`, `input_resolved`, `guest_request`, `guest_request_resolved`, `pr_watch_wake`), `count` counts them, and `truncated: true` means T3 restarted or DevSpace fell behind, so activity may have been missed and the next read should be a full `t3_inbox`. A `t3.thread_activity` delivery adds `threadIds`. Every delivery carries `Webhook-Id` (stable across retries), `Webhook-Timestamp`, and `X-MCP-Subscription-Id`, and is signed:
+
+- A `whsec_` secret signs [Standard Webhooks](https://www.standardwebhooks.com/): `Webhook-Signature: v1,<base64 HMAC-SHA256 of "<id>.<timestamp>.<body>">`, keyed by the secret's base64-decoded bytes.
+- Any other secret signs `Stripe-Signature: t=<timestamp>,v1=<hex HMAC-SHA256 of "<timestamp>.<body>">`, keyed by the secret's UTF-8 bytes.
+
+A delivery is answered by any 2xx. A 429, a 5xx, or a network failure or timeout is retried after 5 seconds, 30 seconds, and 2 minutes (four attempts in all). HTTP `410 Gone` deletes the subscription at once. Any other status, and every redirect, drops that delivery. Retries in flight are lost when DevSpace restarts; subscriptions and the inbox cursors are not, and `t3_inbox` recovers anything missed.
+
+#### ChatGPT: native MCP Events
+
+ChatGPT subscribes through MCP's `2026-07-28` Events extension. DevSpace answers session-less `2026-07-28` requests on `/mcp` alongside ordinary `2025-11-25` sessions:
+
+- `server/discover` advertises `supportedVersions` (`2026-07-28` first), `capabilities.tools`, `capabilities.events`, and `capabilities.extensions["io.modelcontextprotocol/events"]`.
+- `events/list` lists the two events, both with `delivery: ["webhook"]`.
+- `events/subscribe` takes `name`, `arguments` (`projectIds` or `threadIds`), `delivery: { mode: "webhook", url, secret }`, and `ttlMs`. The secret must be `whsec_` with 24 to 64 decoded bytes. DevSpace first posts a signed `{ "type": "verification", "challenge" }` to the URL and requires a 2xx reply that echoes `challenge`. The lease is clamped to 60 seconds to 7 days (default 24 hours) and returned as `refreshBefore`. Subscribing again with the same event and URL refreshes the lease and keeps the `id`; overlapping calls for the same subscription run one at a time.
+- `events/unsubscribe` takes `name` and `delivery.url` and deletes that subscription.
+- Errors: `-32043` when the `Mcp-Name` header differs from `name`, `-32602` for an unsupported event, bad arguments, a bad secret, or a refused URL, and `-32044` when the verification echo fails.
+- Any other session-less `2026-07-28` request, such as `tools/list` or `tools/call`, runs as one stateless request, answered as JSON or as SSE according to its `Accept` header. A session-less `GET` answers `405` with `Allow: POST`.
+
+#### Grok Bot: webhook tools
+
+Grok Bot routines cannot echo a verification challenge, so DevSpace also offers three tools that activate a subscription immediately: `t3_subscribe_webhook`, `t3_unsubscribe_webhook`, and `t3_list_webhooks` (see the [tool reference](#tool-reference)). To set one up:
+
+1. Generate a 64-character hex secret locally, for example `openssl rand -hex 32`. Grok's DLP can block platform `whsec_` secrets.
+2. Create a Grok webhook routine with `signatureHeader: "Stripe-Signature"` and that secret, and tell it to call `t3_inbox({ reader: "webhook" })` when `t3.inbox_activity` arrives.
+3. Call `t3_subscribe_webhook({ url: "<routine URL>", secret: "<the same secret>" })`, adding `project_ids` to scope it.
+
+A tool subscription has no expiry unless `ttl_ms` is given; it lasts as long as the caller's authorization. `t3_list_webhooks` shows the last delivery's outcome and event id, to confirm the routine is being reached.
+
+#### Limits
+
+- Each caller can hold 10 active subscriptions (`t3.events.maxSubscriptionsPerPrincipal`).
+- A subscription belongs to the caller that made it. Before every delivery attempt DevSpace checks that the caller's OAuth grant is still active or its static API key still exists. When it is not, the subscription is deleted and nothing is sent. Revoking an OAuth grant deletes its subscriptions at once.
+- An OAuth token issued before DevSpace tracked grant chains cannot be checked that way, so it cannot subscribe. Reconnecting the connector issues a new grant that can.
+- Callback URLs must be public `https` URLs; see [Security Model](security.md#t3-push-events).
 
 ## Tool reference
 
@@ -200,7 +262,10 @@ Descriptions are T3's own, adapted for a caller outside a thread (`DESCRIPTION_R
 | `t3_thread_list` | yes | Recent threads, newest first. All projects unless `projectId` is given; no subagent threads; `limit` 10. Returns `{ threads: [{ threadId, project, title, status, settled, updatedAt, link }], nextCursor, total }`. T3's other row fields are not forwarded, including the sidebar `group` (`{ id, name }`, present only on a grouped thread; added in `v0.1.16-nightly.20261208.5941`, also on `t3_thread_read`): it is T3 app organisation, not something an orchestrator acts on. |
 | `t3_thread_read` | yes | Without `afterPosition`, `beforePosition`, or `itemId`, the latest `limit` (6) messages, oldest first, `maxCharsPerItem` 1500. Returns `{ thread, items, olderAvailable, earlierPosition }`; `thread` includes `status`, `runtimeMode`, `pendingRequestCount`, `settled`, `archived`, and `link`, and `earlierPosition` is the first returned item's position while earlier items exist, otherwise `null`. With `afterPosition` (exclusive; `-1` starts at the first item), `beforePosition` (the `limit` items just before it; pass `earlierPosition` to page back), or `itemId`, the read is T3's own page with the same defaults and also returns `nextPosition` and `hasMore`. When a returned item is cut off (`textTruncated`), the result also carries T3's `note` on reading the rest: raise `maxCharsPerItem`, or read again with that `itemId` and `textOffset` set to the item's `nextTextOffset`. |
 | `t3_thread_wait` | yes | Wait for a run to finish. `timeoutMs` 20000, at most 25000; DevSpace replaces T3's own `timeoutMs` description (30000, at most 45000 since `v0.1.14-nightly.20261203.5651`) with these values. `untilOutput: true` also waits for the result a run started with `outputSchema` still owes. Returns `{ threadId, runId, status, timedOut, output? }`; `output` is that result, present once the run's agent has submitted it. |
-| `t3_inbox` | yes | DevSpace-native inbox (see [Inbox](#inbox)). `since` (ISO-8601), `limit` 1 to 20 (default 8); `omitted` counts outcomes left out by `limit`. |
+| `t3_inbox` | yes | DevSpace-native inbox (see [Inbox](#inbox)). `since` (ISO-8601), `limit` 1 to 20 (default 8); `omitted` counts outcomes left out by `limit`. With push events on, also `reader` (default `"default"`) and `recentEventsCursor`, and the result adds `recentEvents` and per-item `updates`. |
+| `t3_subscribe_webhook` | no | Push events only. Create or update a webhook subscription, active at once. `url` (public `https`), `secret` (`whsec_` with 24 to 64 decoded bytes, or 32 to 128 printable characters for `Stripe-Signature`), optional `project_ids` (`t3.inbox_activity`) or `thread_ids` (`t3.thread_activity`), optional `ttl_ms` (60000 to one year; omitted, it lasts as long as the caller's authorization). The same `url` and event again keeps the `id`. Returns `{ subscription, created }`. DevSpace's own tool. |
+| `t3_unsubscribe_webhook` | no | Push events only. Remove the caller's subscription by `id`, or every one to a `url`. Returns `{ removed, ids }`. DevSpace's own tool. |
+| `t3_list_webhooks` | yes | Push events only. The caller's active subscriptions: `{ webhooks: [{ id, event_name, origin, url, project_ids?, thread_ids?, expires_at, last_delivery_outcome, last_delivery_event_id }] }`, with `url` cut to scheme and host and no secret. DevSpace's own tool. |
 | `t3_thread_launch` | no | Start a thread in a project (`projectId`) or a scratch folder (`scratch`). Always `full-access`; `clientRequestId` added when absent, so the bridge's own retry cannot create a second thread. `outputSchema` (a JSON Schema, with `message`) asks the turn for a result returned as data, read as `output` from `t3_thread_wait`. T3's other launch fields, such as `generateTitle` and `workspaceStrategy.repositories` (which of the project's tracked git folders get a worktree), are forwarded unchanged; `runtimeMode`, `delegatedFrom`, and `workflowRun` are removed. |
 | `t3_thread_send` | no | Message a thread. `mode`: `auto` (start, steer, or queue as fits), `queue`, `steer`, `restart`. `clientRequestId` added when absent. `outputSchema` as for `t3_thread_launch`. |
 | `t3_thread_interrupt` | no | Stop the running turn; the thread ends `cancelled`. Returns `status: "interrupt_requested"` or `"no_active_run"`. `clientRequestId` added when absent. |
@@ -254,6 +319,8 @@ T3 Code `v0.1.14-nightly.20261130.5479` advertises an object for `modelSelection
 | --- | --- | --- |
 | Unit | `bunx tsx src/t3-bridge.test.ts` | Bridge module against the fake T3: credential, retries, shaping, inbox, secret hygiene |
 | End-to-end | `bunx tsx src/t3-e2e.test.ts` | MCP SDK client → DevSpace `/mcp` in serve and gateway modes → bridge → fake T3 over HTTP with its OAuth and a fake CLI process |
+| Push events, unit | `bunx tsx src/t3-events-webhooks.test.ts` | Signing golden vectors, pinned POST, verification echo, and the dispatcher's coalescing, retries, and deletions under a manual clock |
+| Push events, end-to-end | `bunx tsx src/t3-events-e2e.test.ts` | Fake T3 event streams → DevSpace in serve and gateway modes → signed webhooks to loopback ChatGPT and Grok Bot receivers, with real OAuth grants |
 | Live | `bun run test:t3-live` | MCP SDK client → in-process DevSpace → bridge → real T3 Code and real CLI on this machine |
 | Deployed | `bun run test:t3-deployed` | MCP SDK client → public DevSpace URL → Svartal gateway → real T3 Code |
 
@@ -263,7 +330,7 @@ The live and deployed suites default to the Claude Haiku model. To run their dir
 DEVSPACE_T3_TEST_PROVIDER=codex DEVSPACE_T3_TEST_MODEL=gpt-6.2-sol bun run test:t3-live
 ```
 
-`bun run test` includes the unit and end-to-end suites. The fake T3 serves the captured `tools/list` and result shapes in `src/testing/`. The unit suite fails when a description rewrite no longer matches the captured `tools/list`, and the live suite fails when one no longer matches real T3. The live suite also asserts that real T3 still matches the fake's contract (tool names and properties, error codes, HTTP failure modes, list and read fields and paging, CLI output) and fails on any mismatch; run it before merging bridge changes and after T3 updates. Run the deployed suite after each deployment; it reads `publicBaseUrl` from `config.json` and the owner token from `auth.json` in the DevSpace configuration directory (`DEVSPACE_CONFIG_DIR`, default `~/.devspace`; `DEVSPACE_PUBLIC_BASE_URL` and `DEVSPACE_OAUTH_OWNER_TOKEN` override them). DevSpace keeps at most 500 registered OAuth clients and refuses registration beyond that, so the suite reuses one client: it caches the client, its refresh token, and the OAuth metadata in `~/.local/state/devspace/t3-deployed-check.json` (directory `0700`, file `0600`, never printed), obtains each run's access token with the refresh-token grant (storing the rotated refresh token), and registers a new client through DevSpace's public OAuth flow with the owner token only when the cache is missing, belongs to another `publicBaseUrl`, or its refresh fails. At the end it revokes the access token and keeps the refresh token. It prints whether the client was reused or newly minted, and the refresh token's expiry when DevSpace reports it.
+`bun run test` includes the unit, end-to-end, and push events suites. The fake T3 serves the captured `tools/list` and result shapes in `src/testing/`. The unit suite fails when a description rewrite no longer matches the captured `tools/list`, and the live suite fails when one no longer matches real T3. The live suite also asserts that real T3 still matches the fake's contract (tool names and properties, error codes, HTTP failure modes, list and read fields and paging, CLI output) and fails on any mismatch; run it before merging bridge changes and after T3 updates. Run the deployed suite after each deployment; it reads `publicBaseUrl` from `config.json` and the owner token from `auth.json` in the DevSpace configuration directory (`DEVSPACE_CONFIG_DIR`, default `~/.devspace`; `DEVSPACE_PUBLIC_BASE_URL` and `DEVSPACE_OAUTH_OWNER_TOKEN` override them). DevSpace keeps at most 500 registered OAuth clients and refuses registration beyond that, so the suite reuses one client: it caches the client, its refresh token, and the OAuth metadata in `~/.local/state/devspace/t3-deployed-check.json` (directory `0700`, file `0600`, never printed), obtains each run's access token with the refresh-token grant (storing the rotated refresh token), and registers a new client through DevSpace's public OAuth flow with the owner token only when the cache is missing, belongs to another `publicBaseUrl`, or its refresh fails. At the end it revokes the access token and keeps the refresh token. It prints whether the client was reused or newly minted, and the refresh token's expiry when DevSpace reports it.
 
 The live and deployed suites start real agent turns, which use provider credits. Their threads are titled `DevSpace bridge check <stamp> …` and are settled and archived at the end. They also clone a small public repository into a temporary folder, register it as a project, and schedule and run a task in it; at the end they delete the task, remove the project through their own T3 client (project deletion is not exposed through DevSpace), and delete its folder and the run worktrees. The deployed suite can do this because it runs on the gateway's machine. The suites revoke every T3 session they created, fail if any remain, and fail loudly when T3 is unreachable. They schedule a task in a project that has no default model of its own, so T3's settings must hold a default model; without one that check fails with `Project … has no default model`, which is a setup failure and not contract drift.
 
@@ -310,4 +377,4 @@ An Electron `CompileAndCall` warning on stderr is harmless. If the launcher repo
 
 ## Security
 
-Enabling the bridge lets any authenticated DevSpace client start full-access coding agents on this machine, at once or on a schedule, which is equivalent to DevSpace's shell authority. See [Security Model](security.md#t3-code-bridge).
+Enabling the bridge lets any authenticated DevSpace client start full-access coding agents on this machine, at once or on a schedule, which is equivalent to DevSpace's shell authority. See [Security Model](security.md#t3-code-bridge). Push events add outbound webhooks to URLs callers choose; see [Security Model](security.md#t3-push-events).
