@@ -958,6 +958,19 @@ async function serveMode(): Promise<void> {
   );
   assert.equal((await health(origin)).t3EventsActiveSubscriptions, subscriptionsBeforeRaces);
 
+  let releaseUnsubscribeEcho!: () => void;
+  hooks.holdEcho.set("/unsubscribe-race", new Promise((resolve) => (releaseUnsubscribeEcho = resolve)));
+  const inFlight = rpc(origin, chatgpt.access, "events/subscribe", subscribeParams(hooks.url("/unsubscribe-race")));
+  await waitFor("unsubscribe-race echo in flight", () => hooks.verifications("/unsubscribe-race").length === 1);
+  const removal = statelessTool(origin, chatgpt.access, "t3_unsubscribe_webhook", {
+    url: hooks.url("/unsubscribe-race"),
+  });
+  await delay(100);
+  releaseUnsubscribeEcho();
+  result(await inFlight);
+  assert.equal((await removal).removed, 1, "the removal waits for the in-flight subscribe and then deletes it");
+  assert.equal((await health(origin)).t3EventsActiveSubscriptions, subscriptionsBeforeRaces);
+
   progress("ok - serve: a grant revoked mid-echo saves nothing; native and tool subscribes share one id");
 
   // --- T3 restarts: one truncated wake per subscription --------------------------------------------

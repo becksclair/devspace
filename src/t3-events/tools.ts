@@ -9,6 +9,7 @@ import { webhookSecretProblem, type T3WebhookDispatcher } from "./webhooks.js";
 
 const MIN_TTL_MS = 60_000;
 const MAX_TTL_MS = 365 * 24 * 60 * 60 * 1000;
+const EVENT_NAMES: readonly T3WebhookEventName[] = ["t3.inbox_activity", "t3.thread_activity"];
 
 /** Runs `fn` after every earlier call with the same subscription tuple has settled. */
 export type T3SubscriptionLock = <T>(
@@ -207,17 +208,33 @@ export function registerT3WebhookTools(
       if ((input.id === undefined) === (input.url === undefined)) return failure("Pass exactly one of id or url.");
 
       const { store, dispatcher } = deps;
-      let ids: string[] = [];
-      if (input.id !== undefined) {
-        if (store.deleteWebhook(principal.key, input.id)) ids = [input.id];
-      } else if (input.url !== undefined) {
-        const url = URL.parse(input.url)?.href ?? input.url;
-        ids = store
-          .listWebhooks(principal.key)
-          .filter((webhook) => webhook.url === url)
-          .map((webhook) => webhook.id);
-        store.deleteWebhooksByUrl(principal.key, url);
-      }
+      const url = input.id === undefined ? (URL.parse(input.url ?? "")?.href ?? input.url ?? "") : undefined;
+      const target = input.id === undefined ? undefined : store.getWebhook(input.id);
+      // Take the same tuple locks as the subscribe paths, so a subscribe already in flight
+      // finishes first and this removal wins instead of being undone by it.
+      const tuples =
+        url !== undefined
+          ? EVENT_NAMES.map((eventName) => ({ principalKey: principal.key, eventName, url }))
+          : target && target.principalKey === principal.key
+            ? [{ principalKey: principal.key, eventName: target.eventName, url: target.url }]
+            : [];
+      const remove = async (): Promise<string[]> => {
+        if (url !== undefined) {
+          const ids = store
+            .listWebhooks(principal.key)
+            .filter((webhook) => webhook.url === url)
+            .map((webhook) => webhook.id);
+          store.deleteWebhooksByUrl(principal.key, url);
+
+          return ids;
+        }
+
+        return input.id !== undefined && store.deleteWebhook(principal.key, input.id) ? [input.id] : [];
+      };
+      const ids = await tuples.reduceRight<() => Promise<string[]>>(
+        (inner, tuple) => () => deps.lock(tuple, inner),
+        remove,
+      )();
       for (const id of ids) dispatcher.cancel(id);
 
       return success({ removed: ids.length, ids });
