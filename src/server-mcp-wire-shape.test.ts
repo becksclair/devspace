@@ -36,26 +36,18 @@ interface WireResource {
   _meta?: Record<string, unknown>;
 }
 
-// `bun run test` runs before the UI build in CI. Listing the card needs the manifest entry and
-// reading it needs the entry's asset to exist, so a placeholder manifest and asset are written
-// when there is no build and removed afterwards.
-const distDir = fileURLToPath(new URL("../dist/", import.meta.url));
-const uiDir = join(distDir, "ui");
-const manifestDir = join(uiDir, ".vite");
-const manifestPath = join(manifestDir, "manifest.json");
-const createdDistDir = !existsSync(distDir);
-const createdUiDir = !existsSync(uiDir);
-const createdManifestDir = !existsSync(manifestDir);
-const createdManifest = !existsSync(manifestPath);
-const assetsDir = join(uiDir, "assets");
-const createdAssetsDir = !existsSync(assetsDir);
-const placeholderAsset = join(assetsDir, "workspace-app-placeholder.js");
-if (createdManifest) {
-  await mkdir(manifestDir, { recursive: true });
-  await mkdir(assetsDir, { recursive: true });
-  await writeFile(placeholderAsset, "");
+// Standalone `bun run test` can run on a clean checkout without a UI build. Listing the card needs
+// the manifest entry and reading it needs the entry's asset to exist, so use an isolated temp UI
+// directory when `dist/ui` is absent rather than mutating the shared build directory.
+const builtManifestPath = fileURLToPath(new URL("../dist/ui/.vite/manifest.json", import.meta.url));
+let tempUiDir: string | undefined;
+if (!existsSync(builtManifestPath)) {
+  tempUiDir = await mkdtemp(join(tmpdir(), "devspace-wire-shape-ui-"));
+  await mkdir(join(tempUiDir, ".vite"), { recursive: true });
+  await mkdir(join(tempUiDir, "assets"), { recursive: true });
+  await writeFile(join(tempUiDir, "assets", "workspace-app-placeholder.js"), "");
   await writeFile(
-    manifestPath,
+    join(tempUiDir, ".vite", "manifest.json"),
     JSON.stringify({ "workspace-app.html": { file: "assets/workspace-app-placeholder.js" } }),
   );
 }
@@ -167,7 +159,7 @@ async function listWire(widgets: WidgetMode): Promise<WireLists> {
     resource: new URL(`${publicBaseUrl}/mcp`),
   });
   store.close();
-  const { app } = createServer(configFor(stateDir, widgets));
+  const { app } = createServer(configFor(stateDir, widgets), tempUiDir ? { uiDir: tempUiDir } : {});
   const httpServer = app.listen(0, "127.0.0.1");
   try {
     await new Promise<void>((resolve, reject) => {
@@ -462,12 +454,7 @@ try {
 
   process.stdout.write("ok - widgets off: 2020-12 schemas, no execution, no resources capability\n");
 } finally {
-  if (createdManifest) await rm(manifestPath, { force: true });
-  if (createdManifest) await rm(placeholderAsset, { force: true });
-  if (createdAssetsDir) await rm(assetsDir, { recursive: true, force: true });
-  if (createdManifestDir) await rm(manifestDir, { recursive: true, force: true });
-  if (createdUiDir) await rm(uiDir, { recursive: true, force: true });
-  if (createdDistDir) await rm(distDir, { recursive: true, force: true });
+  if (tempUiDir) await rm(tempUiDir, { recursive: true, force: true });
 }
 
 process.stdout.write("server-mcp-wire-shape.test: all checks passed\n");

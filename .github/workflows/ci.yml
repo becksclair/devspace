@@ -3,23 +3,33 @@ on:
   push:
     branches:
       - main
+    paths-ignore:
+      - "docs/**"
+      - "plans/**"
+      - "**.md"
   pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "plans/**"
+      - "**.md"
   workflow_dispatch:
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   smoke:
     name: Smoke (ubuntu-latest)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     env:
       DEVSPACE_ALLOWED_ROOTS: ${{ github.workspace }}
       DEVSPACE_OAUTH_OWNER_TOKEN: ci-owner-token-that-is-long-enough
       DEVSPACE_PUBLIC_BASE_URL: http://127.0.0.1:7676
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+        uses: actions/checkout@v7
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: Setup Bun

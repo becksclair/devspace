@@ -6,12 +6,10 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { AnnotationProfile, ServerConfig, WidgetMode } from "./config.js";
 import { GatewayExecutionRouter, type ExecutionTarget } from "./gateway-router.js";
 import type { GatewayWorkspaceStore, PublicWorkspaceBinding } from "./gateway-workspace-store.js";
@@ -33,21 +31,16 @@ interface WireTool {
   _meta?: Record<string, unknown>;
 }
 
-// Widgets need the manifest entry and its asset; write placeholders when there is no UI build.
-const uiDir = join(fileURLToPath(new URL("../dist/", import.meta.url)), "ui");
-const manifestPath = join(uiDir, ".vite", "manifest.json");
-const placeholderUi = !existsSync(manifestPath);
-const createdDist = !existsSync(join(uiDir, ".."));
-const createdUi = !existsSync(uiDir);
-if (placeholderUi) {
-  await mkdir(join(uiDir, ".vite"), { recursive: true });
-  await mkdir(join(uiDir, "assets"), { recursive: true });
-  await writeFile(join(uiDir, "assets", "workspace-app-placeholder.js"), "export {};\n");
-  await writeFile(
-    manifestPath,
-    JSON.stringify({ "workspace-app.html": { file: "assets/workspace-app-placeholder.js" } }),
-  );
-}
+// Widgets need a manifest entry and its asset; give this test its own isolated UI fixture so it
+// never races with other tests over `dist/ui`.
+const tempUiDir = await mkdtemp(join(tmpdir(), "devspace-tool-metadata-ui-"));
+await mkdir(join(tempUiDir, ".vite"), { recursive: true });
+await mkdir(join(tempUiDir, "assets"), { recursive: true });
+await writeFile(join(tempUiDir, "assets", "workspace-app-placeholder.js"), "export {};\n");
+await writeFile(
+  join(tempUiDir, ".vite", "manifest.json"),
+  JSON.stringify({ "workspace-app.html": { file: "assets/workspace-app-placeholder.js" } }),
+);
 
 // A stdio MCP server standing in for sky-cua: one tool with full upstream hints, one read-only,
 // one with no annotations, and one whose annotations carry only a title.
@@ -242,7 +235,11 @@ async function listTools(
         new MemoryStore(),
       )
     : undefined;
-  const running = createServer(config, gateway ? { t3Bridge, gatewayRouter, role: "gateway" } : { t3Bridge });
+  const running = createServer(config, {
+    t3Bridge,
+    uiDir: tempUiDir,
+    ...(gateway ? { gatewayRouter, role: "gateway" as const } : {}),
+  });
   const httpServer = running.app.listen(0, "127.0.0.1");
   try {
     await new Promise<void>((resolve, reject) => {
@@ -326,14 +323,7 @@ try {
   }
 } finally {
   await rm(fakeSkyRoot, { recursive: true, force: true });
-  if (placeholderUi) {
-    if (createdDist) await rm(join(uiDir, ".."), { recursive: true, force: true });
-    else if (createdUi) await rm(uiDir, { recursive: true, force: true });
-    else
-      await Promise.all(
-        [manifestPath, join(uiDir, "assets", "workspace-app-placeholder.js")].map((path) => rm(path, { force: true })),
-      );
-  }
+  await rm(tempUiDir, { recursive: true, force: true });
 }
 
 process.stdout.write("server-tool-metadata.test: all checks passed\n");
