@@ -29,6 +29,7 @@ Plans 001-005 came from the improve skill's deep audit on 2026-08-28 (at `2effcd
 | 021  | Make `show_changes` report renames and file types truthfully | P1 | S | — | DONE (approved at `9f3f7b7`; PR #8 merged into `advisor/audit-2026-11-11` as `44ea200`) |
 | 022  | Align gateway and node payload limits, and make `show_changes` deliver large diffs in pieces | P1 | M | 021 | TODO |
 | 023  | Clear the high-severity dependency advisories with an in-range refresh | P2 | S | — | REJECTED (fixed independently: the 2026-11-12 modernization on `modernize/integration` refreshed every dependency, moved Pi to 1.5.0 and removed all overrides; `bun audit` reports no vulnerabilities) |
+| 024  | T3 Code push events in DevSpace for ChatGPT and Grok Bot | P1 | M | 015 | TODO |
 
 Status values: TODO | IN PROGRESS | DONE | BLOCKED (with one-line reason) | REJECTED (with one-line rationale — finding fixed independently or approach abandoned)
 
