@@ -89,7 +89,7 @@ const EVENTS_LIST_RESULT = {
     {
       name: "t3.inbox_activity",
       description:
-        "T3 Code threads finished, need input, got a guest request, or a PR watch woke. Coalesced into one pointer; call t3_inbox to read what changed.",
+        'T3 Code threads finished, need input, got a guest request, or a PR watch woke. The event combines activity into one notification. Read what changed with t3_inbox({ reader: "webhook" }). If you subscribed with projectIds, pass the same projectIds to t3_inbox.',
       delivery: ["webhook"],
       inputSchema: {
         type: "object",

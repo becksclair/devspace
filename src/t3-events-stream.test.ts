@@ -412,6 +412,55 @@ try {
   assert.deepEqual(finished?.updates, [...updates, bare]);
   assert.deepEqual(recovered?.updates, ["Older update", ...updates, bare]);
 
+  // The earlier events from other projects must not fill even the first page of a scoped read.
+  const { projectId: p1 } = fake.addProject({ title: "Scoped P1" });
+  const { projectId: p2 } = fake.addProject({ title: "Scoped P2" });
+  const scopedEvents = Array.from({ length: 101 }, (_, index) =>
+    event("pr.watch_wake", `scoped-${index}`, { projectId: p1 }),
+  );
+  for (const milestone of scopedEvents) {
+    store.ingestMilestone("pr.watch_wake", fake.events.cursor(), milestone, historicalAt + 1);
+  }
+  const scopedArgs = { reader: "webhook", since: historicalSince, projectIds: [p1, p2] };
+  const scopedFirst = await reader(bridge, "oauth:scoped", scopedArgs);
+  assert.equal(scopedFirst.recentEventsOmitted, true);
+  assert.deepEqual(events(scopedFirst), scopedEvents.slice(0, 100));
+
+  const scopedNext = await reader(bridge, "oauth:scoped", {
+    ...scopedArgs,
+    projectIds: [p2, p1, p2],
+    recentEventsCursor: scopedFirst.recentEventsCursor,
+  });
+  assert.deepEqual(events(scopedNext), scopedEvents.slice(100));
+  assert.equal(scopedNext.recentEventsOmitted, undefined);
+
+  const wrongScope = await bridge.call("t3_inbox", {
+    ...scopedArgs,
+    projectIds: [p2],
+    recentEventsCursor: scopedFirst.recentEventsCursor,
+  });
+  assert.equal(wrongScope.isError, true);
+
+  const unfilteredScope = await bridge.call("t3_inbox", {
+    since: historicalSince,
+    recentEventsCursor: scopedFirst.recentEventsCursor,
+  });
+  assert.equal(unfilteredScope.isError, true);
+
+  const freshScoped = event("pr.watch_wake", "fresh-scoped", { projectId: p1 });
+  store.ingestMilestone("pr.watch_wake", fake.events.cursor(), freshScoped, now);
+  const scopedImplicit = { reader: "webhook", projectIds: [p1, p2] };
+  assert.deepEqual(events(await reader(bridge, "oauth:scoped", scopedImplicit)), [freshScoped]);
+
+  const reopenedBridge = makeBridge("devspace-scoped-inbox-restart");
+  assert.deepEqual(
+    events(await reader(reopenedBridge, "oauth:scoped", { ...scopedImplicit, projectIds: [p2, p1, p1] })),
+    [],
+  );
+  assert.deepEqual(events(await reader(reopenedBridge, "oauth:scoped", { ...scopedImplicit, projectIds: [p1] })), [
+    freshScoped,
+  ]);
+
   // A stream that had no matches before DevSpace restarted still needs to replay its first wake.
   await follower.stop();
   store.close();

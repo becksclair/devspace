@@ -185,6 +185,7 @@ export class T3EventStore {
     throughMs: number,
     limit: number,
     after?: T3RecentEventPosition,
+    projectIds?: readonly string[],
   ): (T3RecentEvent & T3RecentEventPosition)[] {
     const time = t3RecentEvents.ingestedAtMs;
     const rowId = sql<number>`${t3RecentEvents}.rowid`;
@@ -196,6 +197,8 @@ export class T3EventStore {
         and(
           gte(time, sinceMs),
           lte(time, throughMs),
+          projectIds &&
+            sql`${t3RecentEvents.projectId} in (select value from json_each(${JSON.stringify(projectIds)}))`,
           after && or(gt(time, after.ingestedAtMs), and(eq(time, after.ingestedAtMs), gt(rowId, after.rowId))),
         ),
       )

@@ -19,6 +19,13 @@ const STATIC_KEY_PRINCIPAL_PREFIX = "key:";
 export const CHAINLESS_WEBHOOK_REFUSAL =
   "This OAuth grant predates revocation tracking, so DevSpace cannot stop its webhooks when access ends. Reconnect DevSpace to authorize again, then subscribe.";
 
+export function inboxProjectScope(principalKey: string, projectIds: readonly string[]) {
+  const ids = [...new Set(projectIds.map((id) => id.trim()))].sort();
+
+  // Keep the storage namespace distinct from authenticated principals and leave reader names free-form.
+  return { ids, cursorPrincipal: `project-inbox:${JSON.stringify([principalKey, ids])}` };
+}
+
 export function principalFromAuth(authInfo: AuthInfo | undefined): T3Principal | undefined {
   if (!authInfo) return undefined;
 

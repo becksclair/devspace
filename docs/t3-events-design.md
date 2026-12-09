@@ -138,7 +138,7 @@ Each authenticated request maps to a stable `principalKey`:
 - Legacy OAuth token without `chainId`: `client:<clientId>`
 - Static API key: `key:<keyId>`
 
-`t3_inbox` accepts an optional `reader` string (default `"default"`; webhook routines pass `"webhook"`) and reads and updates `t3_inbox_cursors` keyed by `(principal_key, reader)` in SQLite. When `t3_pending_request` responds to a pending question, an in-memory 10-minute TTL map records `(requestId, principalKey)` so the immediate `thread.input_resolved` milestone from T3 does not clutter that principal's `recentEvents` or trigger a `t3.thread_activity` self-echo.
+`t3_inbox` accepts an optional `reader` string (default `"default"`, with `"webhook"` for webhook routines) and reads and updates `t3_inbox_cursors` keyed by `(principal_key, reader)` in SQLite. A read with `projectIds` uses a storage key derived from the caller and the sorted, deduplicated project IDs. Quiet-window suppression consults the all-project cursor and, for a scoped subscription, the cursor for that exact set of projects. When `t3_pending_request` responds to a pending question, an in-memory 10-minute TTL map records `(requestId, principalKey)` so the immediate `thread.input_resolved` milestone from T3 does not clutter that principal's `recentEvents` or trigger a `t3.thread_activity` self-echo.
 
 ### SQLite tables (4 tables inside existing `devspace.sqlite`)
 

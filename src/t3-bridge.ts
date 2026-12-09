@@ -20,6 +20,7 @@ import { logEvent, type LoggingConfig } from "./logger.js";
 import { toolAnnotationsForProfile } from "./mcp-bridge-utils.js";
 import { bridgeChildEnvironment } from "./shell-environment.js";
 import { principalFromAuth } from "./t3-events/principal.js";
+import { inboxProjectScope } from "./t3-events/principal.js";
 import type { T3EventStore, T3InboxCursor, T3RecentEventPosition } from "./t3-events/store.js";
 import { DEVSPACE_VERSION } from "./version.js";
 
@@ -231,7 +232,7 @@ const TOOL_SPECS: Record<string, ToolSpec> = {
     title: "Check the T3 inbox",
     readOnly: true,
     summary:
-      "Check T3 Code for threads that need the user (agent questions, and approvals only the T3 app can grant) and threads that finished, failed, or stopped since the last check. `needsYou` lists everything waiting; when `needsYouIncomplete` is true, `uninspected` active threads were not checked. `new` lists outcomes after the cursor, newest first, up to `limit`; `omitted` counts the outcomes left out, and the next check without `since` lists them. `since` (ISO-8601) overrides the cursor for that check; otherwise the cursor is the previous check or 24 hours ago, and it never moves past outcomes that were not listed. Answer questions with t3_pending_request, and settle a handled thread with t3_thread_organize action `settle`.",
+      'Check T3 Code for threads that need the user (agent questions, and approvals only the T3 app can grant) and threads that finished, failed, or stopped since the last check. `needsYou` lists waiting threads. If `needsYouIncomplete` is true, `uninspected` counts active threads left unchecked. `new` lists outcomes after the cursor, newest first, up to `limit`. `omitted` counts outcomes left for the next check without `since`. Both lists include the thread\'s `projectId` when available and its `project` display name. Optional `projectIds` restricts both lists and `recentEvents` to those projects and uses a separate cursor for that project set. For a `t3.inbox_activity` watch, use `reader: "webhook"` and the same project IDs as the subscription. `since` (ISO-8601) overrides the cursor for that check. The cursor defaults to the previous check or 24 hours ago. Answer questions with t3_pending_request, and settle a handled thread with t3_thread_organize action `settle`.',
   },
   t3_thread_launch: {
     title: "Start a T3 thread",
@@ -503,6 +504,12 @@ const INBOX_INPUT_SCHEMA: Record<string, unknown> = {
         "ISO-8601 time; report outcomes updated after it. Defaults to the previous inbox check, or 24 hours ago.",
     },
     limit: { type: "integer", minimum: 1, maximum: INBOX_MAX_LIMIT, description: "Maximum `new` items (default 8)." },
+    projectIds: {
+      type: "array",
+      minItems: 1,
+      items: { type: "string", minLength: 1 },
+      description: "Only include threads and events from these T3 project IDs. Each project set has its own cursor.",
+    },
   },
 };
 
@@ -957,10 +964,7 @@ export class T3Bridge {
   private projectLoad?: Promise<void>;
   /** Project ids a reload did not find, with the reload time (negative cache). */
   private projectMisses = new Map<string, number>();
-  /** Implicit inbox cursor: the previous check, or the cursor held back while outcomes were omitted. */
-  private inboxCursor?: number;
-  /** Outcomes (`threadId updatedAt`) already listed after the held-back `inboxCursor`. */
-  private inboxReported = new Set<string>();
+  private readonly memoryInboxCursors = new Map<string, T3InboxCursor>();
 
   constructor(options: T3BridgeOptions) {
     this.now = options.now ?? Date.now;
@@ -1182,7 +1186,7 @@ export class T3Bridge {
         inputSchema.properties.recentEventsCursor = {
           type: "string",
           description:
-            "For explicit since reads, continue recentEvents using the cursor returned by the previous page.",
+            "Continue recentEvents with the cursor from the previous page and the same explicit since and projectIds.",
         };
       }
 
@@ -1827,18 +1831,26 @@ export class T3Bridge {
   // -- inbox -----------------------------------------------------------------------------------
 
   private async readInbox(args: Args, signal: AbortSignal | undefined, principalKey: string): Promise<CallToolResult> {
-    const store = this.eventStore;
-    if (!store) return await this.inbox(args, signal);
+    const { projectIds } = args;
+    if (
+      projectIds !== undefined &&
+      (!Array.isArray(projectIds) || !projectIds.length || !projectIds.every(nonEmptyString))
+    ) {
+      return errorResult("projectIds must be a non-empty array of non-empty T3 project ID strings.");
+    }
 
-    const reader = args.reader ?? "default";
+    const reader = this.eventStore ? (args.reader ?? "default") : "default";
     if (!nonEmptyString(reader)) return errorResult("reader must be a non-empty string.");
 
+    const scope = projectIds === undefined ? undefined : inboxProjectScope(principalKey, projectIds);
+    const cursorPrincipal = scope?.cursorPrincipal ?? (this.eventStore ? principalKey : DEFAULT_T3_PRINCIPAL);
+
     // Two simultaneous checks of the same reader must not read and overwrite the same cursor.
-    const key = JSON.stringify([principalKey, reader]);
+    const key = JSON.stringify([cursorPrincipal, reader]);
     const previous = this.inboxReads.get(key);
     const read = Promise.resolve(previous)
       .catch(() => undefined)
-      .then(() => this.inbox(args, signal, { store, principalKey, reader }));
+      .then(() => this.inbox(args, signal, { principalKey, cursorPrincipal, reader, projectIds: scope?.ids }));
     this.inboxReads.set(key, read);
 
     try {
@@ -1856,12 +1868,18 @@ export class T3Bridge {
    */
   private async inbox(
     args: Args,
-    signal?: AbortSignal,
-    persistent?: { store: T3EventStore; principalKey: string; reader: string },
+    signal: AbortSignal | undefined,
+    {
+      principalKey,
+      cursorPrincipal,
+      reader,
+      projectIds,
+    }: { principalKey: string; cursorPrincipal: string; reader: string; projectIds?: string[] },
   ): Promise<CallToolResult> {
+    const store = this.eventStore;
     const checkedAt = this.now();
-    const saved = persistent?.store.getInboxCursor(persistent.principalKey, persistent.reader);
-    const implicitSince = (persistent ? saved?.cursorMs : this.inboxCursor) ?? checkedAt - DAY_MS;
+    const saved = store ? store.getInboxCursor(cursorPrincipal, reader) : this.memoryInboxCursors.get(cursorPrincipal);
+    const implicitSince = saved?.cursorMs ?? checkedAt - DAY_MS;
     const explicit = args.since !== undefined && args.since !== null;
     let since: number;
     if (explicit) {
@@ -1874,13 +1892,15 @@ export class T3Bridge {
       since = implicitSince;
     }
     let continuation: T3RecentEventPosition | undefined;
-    if (persistent && args.recentEventsCursor !== undefined) {
-      const prefix = `${since}/`;
-      if (typeof args.recentEventsCursor === "string" && args.recentEventsCursor.startsWith(prefix)) {
-        continuation = parseInboxEventPosition(args.recentEventsCursor.slice(prefix.length));
+    const eventCursorPrefix = projectIds ? `${since}/${JSON.stringify(projectIds)}/` : `${since}/`;
+    if (store && args.recentEventsCursor !== undefined) {
+      if (typeof args.recentEventsCursor === "string" && args.recentEventsCursor.startsWith(eventCursorPrefix)) {
+        continuation = parseInboxEventPosition(args.recentEventsCursor.slice(eventCursorPrefix.length));
       }
       if (!continuation || !explicit || continuation.ingestedAtMs <= since) {
-        return errorResult("recentEventsCursor must come from a previous page with the same explicit since.");
+        return errorResult(
+          "recentEventsCursor must come from a previous page with the same explicit since and projectIds.",
+        );
       }
     }
 
@@ -1899,11 +1919,19 @@ export class T3Bridge {
     }
 
     const { rows: listed, truncated } = await this.inboxRows(signal);
-    const rows = listed.filter((row) => row.snoozed !== true && row.settled !== true && row.archived !== true);
+    const projects = projectIds && new Set(projectIds);
+    const rows = listed.filter(
+      (row) =>
+        (!projects || (typeof row.projectId === "string" && projects.has(row.projectId))) &&
+        row.snoozed !== true &&
+        row.settled !== true &&
+        row.archived !== true,
+    );
     await this.ensureProjectTitles(rows.map((row) => row.projectId));
     const summary = (row: Args) => ({
       threadId: row.threadId,
       project: this.projectTitle(row.projectId),
+      ...(typeof row.projectId === "string" ? { projectId: row.projectId } : {}),
       title: row.title,
       link: row.link,
     });
@@ -1927,7 +1955,7 @@ export class T3Bridge {
     const needsYouIncomplete = uninspected > 0 || truncated;
 
     // With the implicit cursor, outcomes already listed after the held-back cursor are skipped.
-    const reported = explicit ? undefined : persistent ? new Set(saved?.reportedKeys) : this.inboxReported;
+    const reported = explicit ? undefined : new Set(saved?.reportedKeys);
     const outcomes = rows.flatMap((row) => {
       const outcome = OUTCOME_BY_STATUS[String(row.status)];
       if (!outcome) return [];
@@ -1952,18 +1980,18 @@ export class T3Bridge {
     const coversImplicit = !explicit || since <= implicitSince;
     let eventFields: Args = {};
     let updatesByEntry = new Map<(typeof shown)[number], string[]>();
-    if (persistent) {
+    if (store) {
       const updates = await mapWithConcurrency(finished, INBOX_CONCURRENCY, (entry) =>
         this.inboxUpdates(entry.row, since, !explicit, signal),
       );
       updatesByEntry = new Map(finished.map((entry, index) => [entry, updates[index]]));
-      const { store, principalKey, reader } = persistent;
       const after = explicit ? continuation : inboxEventPosition(saved);
       const page = store.listRecentEventsPage(
         explicit ? since + 1 : since,
         checkedAt,
         INBOX_RECENT_EVENT_LIMIT + 1,
         after,
+        projectIds,
       );
       const drained = page.length <= INBOX_RECENT_EVENT_LIMIT;
       const scanned = page.slice(0, INBOX_RECENT_EVENT_LIMIT);
@@ -1982,7 +2010,7 @@ export class T3Bridge {
         recentEvents,
         ...(!drained ? { recentEventsOmitted: true } : {}),
         ...(!drained && explicit && lastEvent
-          ? { recentEventsCursor: `${since}/${formatInboxEventPosition(lastEvent)}` }
+          ? { recentEventsCursor: `${eventCursorPrefix}${formatInboxEventPosition(lastEvent)}` }
           : {}),
       };
 
@@ -1998,22 +2026,19 @@ export class T3Bridge {
         if (lastEvent && lastEvent.ingestedAtMs >= cursorMs) {
           reportedKeys.push(INBOX_EVENT_POSITION_PREFIX + formatInboxEventPosition(lastEvent));
         }
-        store.saveInboxCursor(principalKey, reader, { cursorMs, reportedKeys }, checkedAt);
+        store.saveInboxCursor(cursorPrincipal, reader, { cursorMs, reportedKeys }, checkedAt);
       }
     } else if (omitted === 0) {
       if (coversImplicit) {
-        this.inboxCursor = checkedAt;
-        this.inboxReported.clear();
+        this.memoryInboxCursors.set(cursorPrincipal, { cursorMs: checkedAt, reportedKeys: [] });
       }
-    } else if (!explicit) {
+    } else if (reported) {
       // Hold the cursor (pinning the 24-hour fallback) and remember what this check listed.
-      this.inboxCursor = since;
-      for (const entry of shown) this.inboxReported.add(entry.key);
-      for (const key of this.inboxReported) {
-        if (this.inboxReported.size <= INBOX_MAX_REPORTED) break;
-
-        this.inboxReported.delete(key);
-      }
+      for (const entry of shown) reported.add(entry.key);
+      this.memoryInboxCursors.set(cursorPrincipal, {
+        cursorMs: since,
+        reportedKeys: [...reported].slice(-INBOX_MAX_REPORTED),
+      });
     }
 
     return jsonResult({

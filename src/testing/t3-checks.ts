@@ -673,6 +673,7 @@ export async function checkInbox(call: T3Call, fake: FakeT3): Promise<void> {
     {
       threadId: question.threadId,
       project: "inbox-fixture",
+      projectId,
       title: "Inbox question",
       link: asked.link,
       kind: "question",

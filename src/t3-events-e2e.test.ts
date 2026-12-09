@@ -779,6 +779,12 @@ async function serveMode(): Promise<void> {
   assert.equal(grokSub.origin, "tool");
   assert.equal(grokSub.expires_at, null);
 
+  const noDelivery = await ok(grokCall, "t3_list_webhooks");
+  const beforeDelivery = (noDelivery.webhooks as Array<Record<string, unknown>>).find(({ id }) => id === grokSub.id);
+  assert.ok(beforeDelivery);
+  assert.equal(beforeDelivery.created_at, new Date(String(beforeDelivery.created_at)).toISOString());
+  assert.equal(beforeDelivery.last_delivery_at, null);
+
   await ok(grokCall, "t3_subscribe_webhook", { url: hooks.url("/grok-whsec"), secret: WHSEC_GROK });
   assert.equal(hooks.verifications("/grok").length, 0, "tool subscriptions activate without a handshake");
 
@@ -798,15 +804,21 @@ async function serveMode(): Promise<void> {
   const listing = await ok(grokCall, "t3_list_webhooks");
   const listingText = JSON.stringify(listing);
   const listedGrok = (listing.webhooks as Array<Record<string, unknown>>).find((entry) => entry.id === grokSub.id);
+  assert.ok(listedGrok);
+
+  const deliveryAt = new Date(String(listedGrok.last_delivery_at));
+  assert.ok(deliveryAt.getTime() >= Date.parse(String(beforeDelivery.created_at)));
   assert.deepEqual(listedGrok, {
     id: grokSub.id,
     event_name: "t3.inbox_activity",
     origin: "tool",
     url: `${hooks.origin}/…`,
     project_ids: [projectId],
+    created_at: beforeDelivery.created_at,
     expires_at: null,
     last_delivery_outcome: "accepted",
     last_delivery_event_id: grokWake.json.eventId,
+    last_delivery_at: deliveryAt.toISOString(),
   });
 
   for (const hidden of [HEX_SECRET, WHSEC_GROK, "/grok", "query-secret-value"]) {
@@ -818,12 +830,32 @@ async function serveMode(): Promise<void> {
 
   // --- Inbox readers stay apart -------------------------------------------------------------------
   const finishedForReaders = finishThread(fake, projectId, "reader isolation");
+  const otherFinished = finishThread(fake, otherProject, "other reader isolation");
   await waitFor("reader wake", () => hooks.deliveries("/grok").length === 2);
-  const newIds = (inbox: Record<string, unknown>) =>
-    (inbox.new as Array<{ threadId: string }>).map((entry) => entry.threadId);
-  assert.ok(newIds(await ok(grokCall, "t3_inbox", { reader: "webhook" })).includes(finishedForReaders));
+  const newRows = (inbox: Record<string, unknown>) => inbox.new as Array<{ threadId: string; projectId: string }>;
+  const newIds = (inbox: Record<string, unknown>) => newRows(inbox).map((entry) => entry.threadId);
+  const readP1 = { reader: "webhook", projectIds: [projectId], limit: 20 };
+  const p1Inbox = await ok(grokCall, "t3_inbox", readP1);
+  assert.ok(newIds(p1Inbox).includes(finishedForReaders));
+  assert.deepEqual(new Set(newRows(p1Inbox).map((row) => row.projectId)), new Set([projectId]));
+
+  const recent = p1Inbox.recentEvents as Array<{ threadId: string; projectId: string }>;
+  assert.ok(recent.some((row) => row.threadId === finishedForReaders));
+  assert.deepEqual(new Set(recent.map((row) => row.projectId)), new Set([projectId]));
+  assert.deepEqual((await ok(grokCall, "t3_inbox", readP1)).new, []);
+
+  const p2Inbox = await ok(grokCall, "t3_inbox", { reader: "webhook", projectIds: [otherProject] });
+  assert.ok(newIds(p2Inbox).includes(otherFinished));
+  assert.ok(!newIds(p2Inbox).includes(finishedForReaders));
+
+  const allProjects = newIds(await ok(grokCall, "t3_inbox", { reader: "webhook", limit: 20 }));
+  assert.ok(allProjects.includes(otherFinished));
+  assert.ok(allProjects.includes(finishedForReaders));
   assert.ok(!newIds(await ok(grokCall, "t3_inbox", { reader: "webhook" })).includes(finishedForReaders));
-  assert.ok(newIds(await ok(grokCall, "t3_inbox")).includes(finishedForReaders), "the default reader still sees it");
+
+  const defaultReader = newIds(await ok(grokCall, "t3_inbox"));
+  assert.ok(defaultReader.includes(finishedForReaders));
+  assert.ok(defaultReader.includes(otherFinished));
 
   progress("ok - serve: t3_inbox reader webhook and default keep separate cursors");
 
