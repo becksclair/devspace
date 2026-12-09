@@ -296,7 +296,7 @@ interface CallContext {
   signal: AbortSignal;
 }
 
-const SERVER_INFO = { name: "T3 Code", version: "0.1.15-nightly.20261207.5864" };
+const SERVER_INFO = { name: "T3 Code", version: "0.1.16-nightly.20261208.5941" };
 const FULL_ACCESS_SCOPES = ["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"];
 const SUPPORTED_SCOPES = ["orchestration:read", "orchestration:operate"];
 const TOKEN_TTL_SECONDS = 2_592_000;
@@ -549,8 +549,9 @@ function checkTree(schema: JsonSchema, value: unknown, path: string, nested: boo
 
 /**
  * Mirrors T3's argument decoding: required keys, types, and enums, recursively through nested
- * objects and array items. Unknown keys are ignored, and `null` on an optional key is accepted
- * (`t3_queue` documents `beforeRunId: null`).
+ * objects and array items. Unknown keys are ignored, and `null` on an optional key is accepted.
+ * `anyOf` is not checked, so `t3_queue`'s nullable `beforeRunId` takes any value here; DevSpace's
+ * own schema refuses a wrong type before a call reaches T3.
  */
 function validateArguments(tool: SnapshotTool, args: JsonObject): string | undefined {
   const selection = args.modelSelection;
@@ -2656,11 +2657,22 @@ export class FakeT3 {
         this.removeQueued(thread, run.runId);
         break;
       case "reorder": {
-        const before = optString(args.beforeRunId);
-        thread.queue = thread.queue.filter((runId) => runId !== run.runId);
-        const index = before === undefined ? -1 : thread.queue.indexOf(before);
-        if (index < 0) thread.queue.push(run.runId);
-        else thread.queue.splice(index, 0, run.runId);
+        // Like T3: the key is required, `null` means the end, and any other target must be another
+        // queued message. Nothing changes when the call is refused.
+        if (args.beforeRunId === undefined)
+          throw new ToolFailure("invalid_request", "This action needs `beforeRunId`.");
+
+        const before = args.beforeRunId;
+        const others = thread.queue.filter((runId) => runId !== run.runId);
+        const index = before === null ? others.length : typeof before === "string" ? others.indexOf(before) : -1;
+        if (index < 0) throw new ToolFailure("orchestration_error", `Queue target ${String(before)} is not queued.`);
+
+        const reordered = [...others.slice(0, index), run.runId, ...others.slice(index)];
+        // T3 refuses a reorder that changes no queue position.
+        if (reordered.every((runId, position) => runId === thread.queue[position]))
+          throw new ToolFailure("orchestration_error", "Command produced no domain events.");
+
+        thread.queue = reordered;
         break;
       }
       case "promote_to_steer": {

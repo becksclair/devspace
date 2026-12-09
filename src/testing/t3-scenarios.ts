@@ -868,7 +868,7 @@ async function answerQuestion(run: ScenarioRun): Promise<Record<string, unknown>
   };
 }
 
-// S6: queue a message on a running turn, then list, read, edit, and cancel it.
+// S6: queue a message on a running turn, then list, read, edit, reorder, and cancel it.
 async function editQueue(run: ScenarioRun): Promise<Record<string, unknown>> {
   const { ctx } = run;
   // Queued texts are harmless prompts in case one ever runs.
@@ -899,6 +899,52 @@ async function editQueue(run: ScenarioRun): Promise<Record<string, unknown>> {
     "t3_queue list must show the edited text",
   );
 
+  // `beforeRunId: null` moves the message behind a second one. T3 refuses a reorder that changes
+  // nothing ("Command produced no domain events."), so the queue needs two messages.
+  const laterText = SCENARIO_PROMPTS.reply("LATER");
+  await callTool<SendResult>(ctx, "t3_thread_send", { threadId, message: laterText, mode: "queue" });
+  const withLater = await callTool<QueueListResult>(ctx, "t3_queue", { action: "list", threadId });
+  assert.ok(Array.isArray(withLater.items), "t3_queue list must return an items array");
+
+  const later = withLater.items.find((item) => item.text === laterText);
+  assert.ok(later, "t3_queue list must show the second queued message");
+  assert.equal(withLater.items.at(-1)?.queuedRunId, later.queuedRunId, "a queued message goes to the end");
+
+  // A target that is not another queued message is refused and leaves the queue as it was.
+  const refused = await callToolError(ctx, "t3_queue", {
+    action: "reorder",
+    threadId,
+    queuedRunId,
+    beforeRunId: queuedRunId,
+  });
+  assert.match(refused, /is not queued/, "reorder before itself must be refused as not queued");
+
+  const afterRefused = await callTool<QueueListResult>(ctx, "t3_queue", { action: "list", threadId });
+  assert.deepEqual(
+    afterRefused.items.map((item) => item.queuedRunId),
+    withLater.items.map((item) => item.queuedRunId),
+    "a refused reorder must leave the queue unchanged",
+  );
+
+  await callTool<Record<string, unknown>>(ctx, "t3_queue", {
+    action: "reorder",
+    threadId,
+    queuedRunId,
+    beforeRunId: null,
+  });
+  const afterReorder = await callTool<QueueListResult>(ctx, "t3_queue", { action: "list", threadId });
+  assert.ok(Array.isArray(afterReorder.items), "t3_queue list must return an items array");
+  assert.deepEqual(
+    afterReorder.items.map((item) => item.queuedRunId),
+    [later.queuedRunId, queuedRunId],
+    "reorder with beforeRunId null must move it to the end",
+  );
+
+  await callTool<Record<string, unknown>>(ctx, "t3_queue", {
+    action: "cancel",
+    threadId,
+    queuedRunId: later.queuedRunId,
+  });
   await callTool<Record<string, unknown>>(ctx, "t3_queue", { action: "cancel", threadId, queuedRunId });
   const afterCancel = await callTool<QueueListResult>(ctx, "t3_queue", { action: "list", threadId });
   assert.ok(Array.isArray(afterCancel.items), "t3_queue list must return an items array");
@@ -1342,7 +1388,7 @@ export const SCENARIOS: Scenario[] = [
   },
   {
     id: "S6",
-    title: "Queue a message on a running turn, then edit and cancel it",
+    title: "Queue a message on a running turn, then edit, reorder, and cancel it",
     targets: [...NON_DEPLOYED_TARGETS],
     run: tracked("S6", editQueue),
   },
