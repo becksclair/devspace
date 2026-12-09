@@ -85,6 +85,7 @@ export const NEVER_EXPOSED_T3_TOOLS = [
   "t3_mcp_servers_read",
   "t3_mcp_server_update",
   "t3_thread_handoff",
+  "t3_thread_force_stop",
 ] as const;
 export const FULL_ACCESS_SCOPES = [
   "orchestration:read",
