@@ -19,6 +19,7 @@ import type { AnnotationProfile, ServerConfig, T3BridgeConfig } from "./config.j
 import { logEvent, type LoggingConfig } from "./logger.js";
 import { toolAnnotationsForProfile } from "./mcp-bridge-utils.js";
 import { bridgeChildEnvironment } from "./shell-environment.js";
+import { principalFromAuth } from "./t3-events/principal.js";
 import type { T3EventStore, T3InboxCursor, T3RecentEventPosition } from "./t3-events/store.js";
 import { DEVSPACE_VERSION } from "./version.js";
 
@@ -2356,7 +2357,10 @@ export async function registerT3Tools(
         _meta: {},
       },
       async (input, ctx) => {
-        const result = await bridge.call(definition.name, isRecord(input) ? input : {}, ctx.mcpReq.signal);
+        const principalKey = principalFromAuth(ctx.http?.authInfo)?.key;
+        const result = await bridge.call(definition.name, isRecord(input) ? input : {}, ctx.mcpReq.signal, {
+          principalKey,
+        });
         if (result.content.length > 0) return result;
 
         const text = result.structuredContent !== undefined ? JSON.stringify(result.structuredContent) : "";
