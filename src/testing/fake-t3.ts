@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { Server, isInitializeRequest, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/server";
+import { FakeT3Events } from "./fake-t3-events.js";
 
 export interface FakeT3Options {
   /** Milliseconds per second of a scripted `time.sleep(n)` turn. Default 20. */
@@ -844,6 +845,7 @@ function byUpdatedDesc(a: ThreadRecord, b: ThreadRecord): number {
 }
 
 export class FakeT3 {
+  readonly events = new FakeT3Events();
   readonly origin: string;
   readonly runtimeFile: string;
   /**
@@ -1208,8 +1210,60 @@ export class FakeT3 {
     const record = this.makeQuestion(run, question.question, question.options);
     run.questions.push(record);
     this.touch(thread);
+    this.publishThreadEvent(thread, "thread.needs_input", { requestId: record.requestId, kind: "user_input" });
 
     return { requestId: record.requestId };
+  }
+
+  sendToUser(
+    threadId: string,
+    message: string,
+    at = nowIso(),
+    output: unknown = { sentMessage: message, message: "Shown to the user. Don't repeat it." },
+  ): void {
+    const thread = this.controlThread(threadId);
+    const run = this.ensureActiveRun(thread);
+    this.addItem(
+      thread,
+      {
+        itemId: `turn-item:send-to-user:${randomUUID()}`,
+        runId: run.runId,
+        messageId: null,
+        createdBy: null,
+        creationSource: null,
+        type: "dynamic_tool",
+        status: "completed",
+        title: "send_to_user",
+        text: JSON.stringify(
+          {
+            toolName: "mcp__t3-code__send_to_user",
+            input: { message },
+            output,
+          },
+          null,
+          2,
+        ),
+      },
+      at,
+    );
+    this.touch(thread);
+  }
+
+  completeTurn(threadId: string, reply: string): void {
+    const thread = this.controlThread(threadId);
+    this.completeWithReply(thread, this.ensureActiveRun(thread), reply);
+  }
+
+  publishPrWake(
+    threadId: string,
+    details: {
+      summary: string;
+      pullRequests: Array<{ host: string; repository: string; number: number }>;
+      outcome: string;
+      watchEnded: boolean;
+    },
+  ): void {
+    this.publishThreadEvent(this.controlThread(threadId), "pr.watch_wake", details);
   }
 
   /** Adds a pending approval: counted in `pendingRequestCount`, never listed by `t3_pending_request`. */
@@ -1245,6 +1299,7 @@ export class FakeT3 {
   async restart(): Promise<void> {
     if (this.stopped) throw new Error("FakeT3 is stopped");
 
+    this.events.restart();
     await this.closeListener();
     await this.openListener();
   }
@@ -1488,6 +1543,8 @@ export class FakeT3 {
     const match = /^Bearer\s+(\S+)\s*$/i.exec(header);
     const session = match ? this.sessions.get(this.sessionsByToken.get(match[1]) ?? "") : undefined;
     if (!session || !this.isLive(session) || this.rejectingCredentials) {
+      if (req.headers["mcp-method"] === "events/stream") this.events.unauthorizedStreams += 1;
+
       // Mirrors T3's unauthorized(): OAuth metadata is offered unless the presented token looks like a
       // provider token (non-empty without a dot); `error="invalid_token"` appears whenever one was presented.
       const presented = match?.[1] ?? "";
@@ -1518,6 +1575,8 @@ export class FakeT3 {
         return;
       }
     }
+
+    if (this.events.handle(req, res, body)) return;
 
     // T3 serves no standalone SSE stream, so GET is refused before the session is looked up.
     if (req.method === "GET") {
@@ -2564,6 +2623,12 @@ export class FakeT3 {
     }
     this.touch(thread);
 
+    this.publishThreadEvent(thread, "thread.input_resolved", {
+      requestId,
+      kind: "user_input",
+      resolution: "resolved",
+    });
+
     return { sequence: this.nextSequence() };
   }
 
@@ -3397,7 +3462,22 @@ export class FakeT3 {
     }
     this.touch(thread);
     this.notify();
+    this.publishThreadEvent(thread, "thread.run_settled", { runId: run.runId, outcome: status });
     if (dispatch) this.dispatchQueue(thread);
+  }
+
+  private publishThreadEvent(thread: ThreadRecord, type: string, details: JsonObject): void {
+    this.events.publish({
+      id: randomUUID(),
+      type,
+      occurredAt: nowIso(),
+      projectId: thread.projectId,
+      threadId: thread.threadId,
+      parentThreadId: thread.parentThreadId,
+      actor: { type: "system" },
+      isSubagentChild: thread.relationshipToParent === "subagent",
+      ...details,
+    });
   }
 
   private dispatchQueue(thread: ThreadRecord): void {

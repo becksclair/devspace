@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, count, eq, gt, isNull, lt, lte, or } from "drizzle-orm";
+import { and, asc, count, eq, gt, gte, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { openDatabase, type DatabaseHandle } from "../db/client.js";
 import {
   t3InboxCursors,
@@ -70,6 +70,11 @@ export interface T3RecentEvent {
   ingestedAtMs: number;
 }
 
+export interface T3RecentEventPosition {
+  ingestedAtMs: number;
+  rowId: number;
+}
+
 export interface T3InboxCursor {
   cursorMs: number;
   reportedKeys: string[];
@@ -107,7 +112,7 @@ export class T3EventStore {
           })
           .onConflictDoNothing()
           .run();
-        this.setCursor(streamName, cursor, nowMs);
+        this.saveUpstreamCursor(streamName, cursor, nowMs);
 
         return inserted.changes > 0;
       })
@@ -150,6 +155,15 @@ export class T3EventStore {
       .get()?.cursor;
   }
 
+  /** Checkpoints an acknowledged stream position without manufacturing a milestone or a gap. */
+  saveUpstreamCursor(streamName: string, cursor: string, nowMs: number): void {
+    this.database.db
+      .insert(t3UpstreamCursors)
+      .values({ streamName, cursor, updatedAtMs: nowMs })
+      .onConflictDoUpdate({ target: t3UpstreamCursors.streamName, set: { cursor, updatedAtMs: nowMs } })
+      .run();
+  }
+
   /** Milestones ingested after `sinceMs`, oldest first. */
   listRecentEvents(sinceMs: number, limit: number): T3RecentEvent[] {
     return this.database.db
@@ -160,6 +174,32 @@ export class T3EventStore {
       .limit(limit)
       .all()
       .map(rowToRecentEvent);
+  }
+
+  /** Inclusive time window, with ties ordered by insertion so later writes at the boundary can be read. */
+  listRecentEventsPage(
+    sinceMs: number,
+    throughMs: number,
+    limit: number,
+    after?: T3RecentEventPosition,
+  ): (T3RecentEvent & T3RecentEventPosition)[] {
+    const time = t3RecentEvents.ingestedAtMs;
+    const rowId = sql<number>`${t3RecentEvents}.rowid`;
+
+    return this.database.db
+      .select({ payload: t3RecentEvents.payload, ingestedAtMs: time, rowId })
+      .from(t3RecentEvents)
+      .where(
+        and(
+          gte(time, sinceMs),
+          lte(time, throughMs),
+          after && or(gt(time, after.ingestedAtMs), and(eq(time, after.ingestedAtMs), gt(rowId, after.rowId))),
+        ),
+      )
+      .orderBy(asc(time), asc(rowId))
+      .limit(limit)
+      .all()
+      .map((row) => ({ ...rowToRecentEvent(row), rowId: row.rowId }));
   }
 
   /**
@@ -338,14 +378,6 @@ export class T3EventStore {
     this.database.close();
   }
 
-  private setCursor(streamName: string, cursor: string, nowMs: number): void {
-    this.database.db
-      .insert(t3UpstreamCursors)
-      .values({ streamName, cursor, updatedAtMs: nowMs })
-      .onConflictDoUpdate({ target: t3UpstreamCursors.streamName, set: { cursor, updatedAtMs: nowMs } })
-      .run();
-  }
-
   private countActiveWebhooks(principalKey: string, nowMs: number): number {
     return (
       this.database.db
@@ -425,7 +457,7 @@ function cursorEpoch(cursor: string): string {
   return dot === -1 ? cursor : cursor.slice(0, dot);
 }
 
-function rowToRecentEvent(row: T3RecentEventRow): T3RecentEvent {
+function rowToRecentEvent(row: Pick<T3RecentEventRow, "payload" | "ingestedAtMs">): T3RecentEvent {
   return { milestone: JSON.parse(row.payload) as T3Milestone, ingestedAtMs: row.ingestedAtMs };
 }
 
