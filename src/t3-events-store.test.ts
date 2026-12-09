@@ -200,6 +200,18 @@ try {
   assert.deepEqual(await lookupResult({ family: 6 }), [null, publicV6.address, 6]);
   assert.deepEqual(await lookupResult({ all: true }), [null, [publicV4, publicV6]]);
 
+  const v4Only = await new Promise<unknown[]>((resolve) => {
+    pinnedLookup([publicV4])("hooks.example.net", { family: 6 }, (...args: unknown[]) => resolve(args));
+  });
+  assert.ok(v4Only[0] instanceof Error, "no pinned address of the requested family is a lookup error");
+
+  assert.equal(isGlobalAddress("fe80::1%en0"), false);
+  assert.equal(isGlobalAddress("2606:4700:4700::1111%en0"), false);
+  assert.equal(
+    await resolveRejection("https://hooks.example.net/", resolvesTo({ address: "fe80::1%en0", family: 6 })),
+    "non_global_address",
+  );
+
   // --- Milestone ingest: atomic, deduplicated, restart-safe ----------------------------------
   const eventsDir = join(stateDir, "events");
   let store = new T3EventStore(eventsDir);
@@ -370,6 +382,21 @@ try {
     ["https://hooks.example.net/d"],
   );
 
+  // Only unexpired subscriptions count toward the cap; reactivating an expired one is checked again.
+  const capped = "key:capped";
+  assert.ok(
+    store.upsertWebhook({ ...toolInput(capped, "https://hooks.example.net/old"), expiresAtMs: t0 + 100 }, t0, 1).ok,
+  );
+  assert.deepEqual(store.upsertWebhook(toolInput(capped, "https://hooks.example.net/new"), t0 + 99, 1), {
+    ok: false,
+    reason: "limit_reached",
+  });
+  assert.ok(store.upsertWebhook(toolInput(capped, "https://hooks.example.net/new"), t0 + 100, 1).ok);
+  assert.deepEqual(store.upsertWebhook(toolInput(capped, "https://hooks.example.net/old"), t0 + 100, 1), {
+    ok: false,
+    reason: "limit_reached",
+  });
+
   // --- Inbox cursors per (principal, reader) --------------------------------------------------
   assert.equal(store.getInboxCursor(chatgpt, "default"), undefined);
 
@@ -398,7 +425,7 @@ try {
   assert.ok(
     store.upsertWebhook({ ...toolInput(grok, "https://hooks.example.net/h"), expiresAtMs: later }, later, 5).ok,
   );
-  assert.deepEqual(store.prune(later), { recentEvents: 2, inboxCursors: 3, webhooks: 1 });
+  assert.deepEqual(store.prune(later), { recentEvents: 2, inboxCursors: 3, webhooks: 2 });
   assert.deepEqual(
     store.listRecentEvents(0, 10).map((event) => event.milestone.id),
     ["fresh"],
@@ -484,6 +511,33 @@ try {
 
     oauth.close?.();
   }
+
+  // A refresh revocation is one transaction: when the access-token delete fails, the chain stays live
+  // and the refresh token stays findable, so a retry completes the revocation.
+  const atomicDir = join(stateDir, "atomic-oauth");
+  const atomic = new SqliteOAuthStateStore(atomicDir);
+  const atomicNotified: string[] = [];
+  atomic.onChainRevoked((chainId) => atomicNotified.push(chainId));
+  atomic.saveToken(token("ar", "refresh", "chain-x", nowSeconds + 60));
+  atomic.saveToken(token("aa", "access", "chain-x", nowSeconds + 60));
+  atomic.saveToken(token("sibling", "access", "chain-y", nowSeconds + 60));
+  const faults = new Database(databasePath(atomicDir));
+  faults.exec(`create trigger fail_access_delete before delete on oauth_tokens when old.token_type = 'access'
+    begin select raise(abort, 'injected failure'); end`);
+
+  assert.throws(() => atomic.revokeRefreshToken("ar", "client-1", "chain-x", "2026-12-09T00:00:00.000Z"), /injected/);
+  assert.equal(atomic.hasActiveRefreshChain("chain-x", nowSeconds), true);
+  assert.ok(atomic.findToken("ar"));
+  assert.deepEqual(atomicNotified, []);
+
+  faults.exec("drop trigger fail_access_delete");
+  faults.close();
+  atomic.revokeRefreshToken("ar", "client-1", "chain-x", "2026-12-09T00:00:01.000Z");
+  assert.equal(atomic.hasActiveRefreshChain("chain-x", nowSeconds), false);
+  assert.equal(atomic.findToken("sibling"), undefined, "every access token of the client is deleted");
+  assert.deepEqual(atomicNotified, ["chain-x"]);
+
+  atomic.close();
 
   // A database created before grant chains gains the columns; its tokens keep working.
   const legacyDir = join(stateDir, "legacy-oauth");

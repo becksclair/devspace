@@ -164,14 +164,15 @@ export class T3EventStore {
 
   /**
    * Creates the subscription, or updates the one with the same `(principalKey, eventName, url)`,
-   * keeping its `id` and `createdAtMs` and replacing its secret, filter, chain, and expiry. A new
-   * subscription is refused when the principal already holds `maxPerPrincipal`.
+   * keeping its `id` and `createdAtMs` and replacing its secret, filter, chain, and expiry. A new or
+   * expired subscription is refused when the principal already holds `maxPerPrincipal` active ones.
    */
   upsertWebhook(input: T3WebhookInput, nowMs: number, maxPerPrincipal: number): UpsertWebhookResult {
     return this.database.sqlite
       .transaction((): UpsertWebhookResult => {
         const existing = this.getWebhookByTuple(input.principalKey, input.eventName, input.url);
-        if (!existing && this.countWebhooks(input.principalKey) >= maxPerPrincipal) {
+        const refreshesActive = existing !== undefined && (existing.expiresAtMs ?? Infinity) > nowMs;
+        if (!refreshesActive && this.countActiveWebhooks(input.principalKey, nowMs) >= maxPerPrincipal) {
           return { ok: false, reason: "limit_reached" };
         }
 
@@ -345,12 +346,17 @@ export class T3EventStore {
       .run();
   }
 
-  private countWebhooks(principalKey: string): number {
+  private countActiveWebhooks(principalKey: string, nowMs: number): number {
     return (
       this.database.db
         .select({ value: count() })
         .from(t3Webhooks)
-        .where(eq(t3Webhooks.principalKey, principalKey))
+        .where(
+          and(
+            eq(t3Webhooks.principalKey, principalKey),
+            or(isNull(t3Webhooks.expiresAtMs), gt(t3Webhooks.expiresAtMs, nowMs)),
+          ),
+        )
         .get()?.value ?? 0
     );
   }

@@ -28,8 +28,11 @@ export interface OAuthStateStore {
   deleteToken(tokenHash: string, tokenType: OAuthTokenType): void;
   /** The token with this hash, whatever its type. */
   findToken(tokenHash: string): StoredOAuthToken | undefined;
-  /** Deletes the refresh token and every access token of `clientId`, atomically. */
-  deleteRefreshTokenAndClientAccessTokens(tokenHash: string, clientId: string): void;
+  /**
+   * Revokes `chainId` (when given) and deletes the refresh token and every access token of
+   * `clientId`, atomically, then notifies the `onChainRevoked` listeners if the chain was revoked.
+   */
+  revokeRefreshToken(tokenHash: string, clientId: string, chainId: string | undefined, nowIso: string): void;
   /**
    * Marks every unrevoked token of the chain revoked, so lookups no longer find them, and then
    * notifies the `onChainRevoked` listeners. Returns whether any token was revoked.
@@ -102,21 +105,17 @@ export class InMemoryOAuthStateStore implements OAuthStateStore {
     return this.tokens.get(tokenHash);
   }
 
-  deleteRefreshTokenAndClientAccessTokens(tokenHash: string, clientId: string): void {
+  revokeRefreshToken(tokenHash: string, clientId: string, chainId: string | undefined, _nowIso: string): void {
+    const revoked = chainId !== undefined && this.markChainRevoked(chainId);
     this.deleteToken(tokenHash, "refresh");
     for (const [hash, token] of this.tokens) {
       if (token.tokenType === "access" && token.clientId === clientId) this.tokens.delete(hash);
     }
+    if (revoked) notifyChainRevoked(this.chainRevokedListeners, chainId);
   }
 
   revokeChain(chainId: string, _nowIso: string): boolean {
-    let revoked = false;
-    for (const [hash, token] of this.tokens) {
-      if (token.chainId !== chainId || this.revokedTokenHashes.has(hash)) continue;
-
-      this.revokedTokenHashes.add(hash);
-      revoked = true;
-    }
+    const revoked = this.markChainRevoked(chainId);
     if (revoked) notifyChainRevoked(this.chainRevokedListeners, chainId);
 
     return revoked;
@@ -139,6 +138,18 @@ export class InMemoryOAuthStateStore implements OAuthStateStore {
 
   onChainRevoked(listener: ChainRevokedListener): () => void {
     return addListener(this.chainRevokedListeners, listener);
+  }
+
+  private markChainRevoked(chainId: string): boolean {
+    let revoked = false;
+    for (const [hash, token] of this.tokens) {
+      if (token.chainId !== chainId || this.revokedTokenHashes.has(hash)) continue;
+
+      this.revokedTokenHashes.add(hash);
+      revoked = true;
+    }
+
+    return revoked;
   }
 }
 
@@ -239,23 +250,22 @@ export class SqliteOAuthStateStore implements OAuthStateStore {
     return row ? rowToOAuthToken(row) : undefined;
   }
 
-  deleteRefreshTokenAndClientAccessTokens(tokenHash: string, clientId: string): void {
-    this.database.sqlite.transaction(() => {
+  revokeRefreshToken(tokenHash: string, clientId: string, chainId: string | undefined, nowIso: string): void {
+    const revoked = this.database.sqlite.transaction(() => {
+      const chainRevoked = chainId !== undefined && this.markChainRevoked(chainId, nowIso);
       this.deleteToken(tokenHash, "refresh");
       this.database.db
         .delete(oauthTokens)
         .where(and(eq(oauthTokens.clientId, clientId), eq(oauthTokens.tokenType, "access")))
         .run();
+
+      return chainRevoked;
     })();
+    if (revoked && chainId) notifyChainRevoked(this.chainRevokedListeners, chainId);
   }
 
   revokeChain(chainId: string, nowIso: string): boolean {
-    const result = this.database.db
-      .update(oauthTokens)
-      .set({ revokedAt: nowIso })
-      .where(and(eq(oauthTokens.chainId, chainId), isNull(oauthTokens.revokedAt)))
-      .run();
-    const revoked = result.changes > 0;
+    const revoked = this.markChainRevoked(chainId, nowIso);
     if (revoked) notifyChainRevoked(this.chainRevokedListeners, chainId);
 
     return revoked;
@@ -284,6 +294,16 @@ export class SqliteOAuthStateStore implements OAuthStateStore {
 
   close(): void {
     this.database.close();
+  }
+
+  private markChainRevoked(chainId: string, nowIso: string): boolean {
+    const result = this.database.db
+      .update(oauthTokens)
+      .set({ revokedAt: nowIso })
+      .where(and(eq(oauthTokens.chainId, chainId), isNull(oauthTokens.revokedAt)))
+      .run();
+
+    return result.changes > 0;
   }
 
   private migrate(): void {

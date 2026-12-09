@@ -151,7 +151,13 @@ export function pinnedLookup(addresses: readonly ResolvedAddress[]): LookupFunct
       return;
     }
 
-    const match = pinned.find((entry) => !options.family || entry.family === options.family) ?? pinned[0];
+    const match = pinned.find((entry) => !options.family || entry.family === options.family);
+    if (!match) {
+      callback(Object.assign(new Error("No pinned address for the requested family"), { code: "ENOTFOUND" }), "", 0);
+
+      return;
+    }
+
     callback(null, match.address, match.family);
   };
 }
@@ -159,7 +165,8 @@ export function pinnedLookup(addresses: readonly ResolvedAddress[]): LookupFunct
 /** Whether an IPv4 or IPv6 address is globally reachable. Anything that is not an IP address is not. */
 export function isGlobalAddress(address: string): boolean {
   if (isIPv4(address)) return isGlobalIpv4(ipv4ToNumber(address));
-  if (!isIPv6(address)) return false;
+  // A zone index (`fe80::1%en0`) only qualifies link-local addresses.
+  if (!isIPv6(address) || address.includes("%")) return false;
 
   const value = ipv6ToBigInt(address);
   const embedded = EMBEDDED_IPV4.find((entry) => inIpv6Cidr(value, entry.cidr));

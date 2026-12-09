@@ -501,8 +501,7 @@ export class SingleUserOAuthProvider implements OAuthServerProvider {
     if (!record || record.clientId !== client.client_id) return;
 
     if (record.tokenType === "refresh") {
-      if (record.chainId) this.stateStore.revokeChain(record.chainId, new Date().toISOString());
-      this.stateStore.deleteRefreshTokenAndClientAccessTokens(hashed, client.client_id);
+      this.stateStore.revokeRefreshToken(hashed, client.client_id, record.chainId, new Date().toISOString());
     } else {
       this.stateStore.deleteToken(hashed, "access");
     }
