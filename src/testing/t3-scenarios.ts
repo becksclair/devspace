@@ -868,7 +868,7 @@ async function answerQuestion(run: ScenarioRun): Promise<Record<string, unknown>
   };
 }
 
-// S6: queue a message on a running turn, then list, read, edit, and cancel it.
+// S6: queue a message on a running turn, then list, read, edit, reorder, and cancel it.
 async function editQueue(run: ScenarioRun): Promise<Record<string, unknown>> {
   const { ctx } = run;
   // Queued texts are harmless prompts in case one ever runs.
@@ -897,6 +897,21 @@ async function editQueue(run: ScenarioRun): Promise<Record<string, unknown>> {
     afterEdit.items.find((item) => item.queuedRunId === queuedRunId)?.text,
     editedText,
     "t3_queue list must show the edited text",
+  );
+
+  // `beforeRunId: null` moves the message to the end of the queue.
+  await callTool<Record<string, unknown>>(ctx, "t3_queue", {
+    action: "reorder",
+    threadId,
+    queuedRunId,
+    beforeRunId: null,
+  });
+  const afterReorder = await callTool<QueueListResult>(ctx, "t3_queue", { action: "list", threadId });
+  assert.ok(Array.isArray(afterReorder.items), "t3_queue list must return an items array");
+  assert.equal(
+    afterReorder.items.at(-1)?.queuedRunId,
+    queuedRunId,
+    "reorder with beforeRunId null must move it to the end",
   );
 
   await callTool<Record<string, unknown>>(ctx, "t3_queue", { action: "cancel", threadId, queuedRunId });
@@ -1342,7 +1357,7 @@ export const SCENARIOS: Scenario[] = [
   },
   {
     id: "S6",
-    title: "Queue a message on a running turn, then edit and cancel it",
+    title: "Queue a message on a running turn, then edit, reorder, and cancel it",
     targets: [...NON_DEPLOYED_TARGETS],
     run: tracked("S6", editQueue),
   },
