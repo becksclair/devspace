@@ -1097,9 +1097,12 @@ async function projectSetup(run: ScenarioRun): Promise<Record<string, unknown>> 
   });
   assert.equal(project.title, `${registered.title} renamed`, "t3_project_update must rename the project");
 
-  const listed = await callTool<ProjectListResult>(ctx, "t3_project_list", {});
-  assert.ok(
-    listed.projects.some((row) => row.projectId === project.id && row.title === project.title),
+  // T3 lists projects oldest first, so on a machine with more projects than a page holds the new
+  // one is on a later page.
+  const listed = await findProject(ctx, project.title);
+  assert.deepEqual(
+    { projectId: listed.projectId, title: listed.title },
+    { projectId: project.id, title: project.title },
     "the new project is listed",
   );
 

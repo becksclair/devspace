@@ -86,6 +86,7 @@ export const NEVER_EXPOSED_T3_TOOLS = [
   "t3_mcp_server_update",
   "t3_thread_handoff",
   "t3_thread_force_stop",
+  "t3_thread_group",
 ] as const;
 export const FULL_ACCESS_SCOPES = [
   "orchestration:read",
@@ -1729,18 +1730,18 @@ export async function checkScheduledTasks(call: T3Call, fake: FakeT3, projectId:
       fake.returnWebhookUrlEverywhere(false);
     }
   }
-  assert.ok(
-    records((await ok(call, "list_scheduled_tasks", { projectId })).tasks).some(
-      (entry) => entry.scheduledTaskId === taskId,
-    ),
-  );
+  const projectTasks = records((await ok(call, "list_scheduled_tasks", { projectId })).tasks);
+  assert.ok(projectTasks.some((entry) => entry.scheduledTaskId === taskId));
+
+  for (const entry of projectTasks) assert.ok(!("prompt" in entry), "a listing leaves out each task's prompt");
+
+  const oneTask = records((await ok(call, "list_scheduled_tasks", { scheduledTaskId: taskId })).tasks);
   assert.deepEqual(
-    records((await ok(call, "list_scheduled_tasks", { scheduledTaskId: taskId })).tasks).map(
-      (entry) => entry.scheduledTaskId,
-    ),
+    oneTask.map((entry) => entry.scheduledTaskId),
     [taskId],
     "scheduledTaskId narrows the listing to one task",
   );
+  assert.equal(typeof oneTask[0]!.prompt, "string", "a listing by scheduledTaskId carries the prompt");
 
   // A run starts a new full-access thread that does the work, even while the task is paused.
   const run = await ok(call, "run_scheduled_task_now", { taskId });

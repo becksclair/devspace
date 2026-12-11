@@ -297,7 +297,7 @@ interface CallContext {
   signal: AbortSignal;
 }
 
-const SERVER_INFO = { name: "T3 Code", version: "0.1.16-nightly.20261208.5941" };
+const SERVER_INFO = { name: "T3 Code", version: "0.1.16-nightly.20261210.6030" };
 const FULL_ACCESS_SCOPES = ["orchestration:read", "orchestration:operate", "settings:write", "source-control:write"];
 const SUPPORTED_SCOPES = ["orchestration:read", "orchestration:operate"];
 const TOKEN_TTL_SECONDS = 2_592_000;
@@ -2173,7 +2173,13 @@ export class FakeT3 {
       tasks: this.sortedTasks()
         .filter((task) => projectId === undefined || task.projectId === projectId)
         .filter((task) => scheduledTaskId === undefined || task.scheduledTaskId === scheduledTaskId)
-        .map((task) => this.taskView(task)),
+        .map((task) => {
+          const view = this.taskView(task);
+          // Since v0.1.16-nightly.20261210.6030 a listing carries `prompt` only when filtered by `scheduledTaskId`.
+          if (scheduledTaskId === undefined) delete view.prompt;
+
+          return view;
+        }),
     };
   }
 
@@ -2934,7 +2940,7 @@ export class FakeT3 {
    * end its turn. T3 checks a merged state it knows of on every watch, but reads the pull request
    * for a closed one only when it is not watched yet. Unwatching never links. A watch that starts
    * (one not watched yet) also reports the checks state T3 read then, as `checksState`, when the
-   * host has one (since v0.1.12-nightly.20261123.5124).
+   * host has one (since v0.1.12-nightly.20261123.5124). A snoozed thread also gets `snoozedUntil`.
    */
   private setWatching(args: JsonObject, watching: boolean): JsonObject {
     const thread = this.pullRequestThread(args.threadId);
@@ -2978,6 +2984,8 @@ export class FakeT3 {
       watching: link?.watching === true,
       wasWatching,
       ...(checksState ? { checksState } : {}),
+      // Since v0.1.16-nightly.20261210.6030, so a caller knows the thread is not back in the inbox yet.
+      ...(this.isSnoozed(thread) ? { snoozedUntil: thread.snoozedUntil } : {}),
     };
   }
 
@@ -3637,6 +3645,7 @@ export class FakeT3 {
       snoozed: this.isSnoozed(thread),
       snoozedUntil: this.isSnoozed(thread) ? thread.snoozedUntil : null,
       pinned: thread.pinnedAt !== null,
+      waitingForInput: pendingRequestCount(thread) > 0,
       blockedOnThreadWait: false,
       pendingBackgroundTasks: [],
       parentThreadId: thread.parentThreadId,

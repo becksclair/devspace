@@ -37,7 +37,8 @@
     "Since T3 Code v0.1.14-nightly.20261128.5372 (first seen; it appears only on starred models) an orchestrator_capabilities model may carry favorite: true when the user starred it in the T3 app; other models omit the key. The sample omits it so it records no user preference; the fake marks one model as a favorite. DevSpace's orchestrator_capabilities keeps only id, label, and options.",
     "Captured 2026-11-30 with T3 Code v0.1.14-nightly.20261130.5479: tools/list advertises an object for modelSelection.options on launch and configure, but the handlers also accept the returned array of { id, value } pairs and null. An outside client can see t3_thread_handoff but gets invalid_request without a calling thread. An idle thread without a run cannot fork from latest_stable.",
     "First seen in v0.1.14-nightly.20261203.5651 (absent in 20261202.5597): a request naming an unknown or expired MCP session answers HTTP 404 with a JSON-RPC error body (code -32600, id echoed from a single request, otherwise null) instead of an empty body; GET answers 405 before the session is looked up. t3_thread_read adds `note` (how to read the rest) only when a returned item is cut off (probed 2026-12-03).",
-    "T3 Code v0.1.16-nightly.20261208.5941 (probed 2026-12-09) declares a nullable group { id, name } on t3_thread_list rows and the t3_thread_read thread, but omits the key for a thread without a group. t3_queue reorder with beforeRunId null moves a message to the end; a reorder that leaves the queue unchanged fails with orchestration_error \"Command produced no domain events.\""
+    "T3 Code v0.1.16-nightly.20261208.5941 (probed 2026-12-09) declares a nullable group { id, name } on t3_thread_list rows and the t3_thread_read thread, but omits the key for a thread without a group. t3_queue reorder with beforeRunId null moves a message to the end; a reorder that leaves the queue unchanged fails with orchestration_error \"Command produced no domain events.\"",
+    "T3 Code v0.1.16-nightly.20261210.6030 (probed 2026-12-11) adds a nullable waitingForInput boolean to t3_thread_list rows, and list_scheduled_tasks rows leave out prompt unless the call passes scheduledTaskId (prompt is declared nullable and no longer required). watch_pull_request and unwatch_pull_request declare a nullable snoozedUntil for a snoozed thread. modelSelection and defaultModelSelection on t3_thread_launch, t3_thread_configure, t3_project_create, and t3_project_update drop the untyped provider field and require a string instanceId alongside model. t3_project_list pages oldest project first."
   ],
   "results": {
     "t3_thread_launch": {
@@ -342,6 +343,7 @@
       "snoozed": false,
       "snoozedUntil": null,
       "pinned": false,
+      "waitingForInput": false,
       "blockedOnThreadWait": false,
       "pendingBackgroundTasks": [],
       "parentThreadId": null,
@@ -486,7 +488,6 @@
         {
           "scheduledTaskId": "scheduled-task:aca5e8e3-c4fe-4e77-8816-b5d618c6aa57",
           "title": "DevSpace probe 20261119032229 default-bind",
-          "prompt": "Reply with exactly OK",
           "enabled": true,
           "projectId": "mcp:a71bb598-5c0e-42f1-9bf4-446749a74a8c",
           "boundThreadId": null,
@@ -501,7 +502,6 @@
         {
           "scheduledTaskId": "scheduled-task:7155494c-026d-4872-8b3c-b1a94b0ef14f",
           "title": "DevSpace probe 20261119032229 webhook renamed",
-          "prompt": "Reply with exactly OK",
           "enabled": false,
           "projectId": "mcp:a71bb598-5c0e-42f1-9bf4-446749a74a8c",
           "boundThreadId": null,
@@ -518,7 +518,6 @@
         {
           "scheduledTaskId": "scheduled-task:1a1db23f-240d-4f94-8c53-a1cf81c64ca9",
           "title": "DevSpace probe 20261119032229 weekly",
-          "prompt": "Reply with exactly OK",
           "enabled": false,
           "projectId": "mcp:a71bb598-5c0e-42f1-9bf4-446749a74a8c",
           "boundThreadId": null,
@@ -536,7 +535,6 @@
         {
           "scheduledTaskId": "scheduled-task:command:mcp:client%3A64f2bd5e-379d-4c16-9313-5afe703e3de0:schedule-task:devspace-probe-673f7411-ed9b-4aa4-ac6f-39317f599df1",
           "title": "DevSpace probe 20261119032229 task",
-          "prompt": "Reply with exactly OK",
           "enabled": false,
           "projectId": "mcp:a71bb598-5c0e-42f1-9bf4-446749a74a8c",
           "boundThreadId": null,
