@@ -1100,7 +1100,11 @@ async function projectSetup(run: ScenarioRun): Promise<Record<string, unknown>> 
   // T3 lists projects oldest first, so on a machine with more projects than a page holds the new
   // one is on a later page.
   const listed = await findProject(ctx, project.title);
-  assert.equal(listed.projectId, project.id, "the new project is listed");
+  assert.deepEqual(
+    { projectId: listed.projectId, title: listed.title },
+    { projectId: project.id, title: project.title },
+    "the new project is listed",
+  );
 
   const createdRoot = `${workDir(ctx)}/created-${ctx.stamp}`;
   const created = await callTool<ProjectRecord>(ctx, "t3_project_create", {
