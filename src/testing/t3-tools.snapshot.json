@@ -1,6 +1,6 @@
 {
-  "capturedFrom": "T3 Code v0.1.16-nightly.20261208.5941",
-  "capturedAt": "2026-12-09",
+  "capturedFrom": "T3 Code v0.1.16-nightly.20261210.6030",
+  "capturedAt": "2026-12-11",
   "allToolNames": [
     "orchestrator_capabilities",
     "t3_workflow_stop",
@@ -23,6 +23,7 @@
     "t3_thread_configure",
     "t3_thread_transfer",
     "t3_thread_organize",
+    "t3_thread_group",
     "t3_pending_request",
     "t3_queue",
     "t3_workflow",
@@ -1216,6 +1217,16 @@
                     }
                   ]
                 },
+                "waitingForInput": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "parentThreadId": {
                   "anyOf": [
                     {
@@ -1784,6 +1795,19 @@
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 9007199254740991
+              },
+              "pendingQuestionRequestIds": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "archived": {
                 "type": "boolean"
@@ -2444,14 +2468,18 @@
           "modelSelection": {
             "type": "object",
             "properties": {
-              "provider": {},
-              "instanceId": {},
-              "model": {},
+              "instanceId": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
               "options": {
                 "type": "object"
               }
             },
             "required": [
+              "instanceId",
               "model"
             ]
           },
@@ -3326,7 +3354,15 @@
             "type": "string"
           },
           "prompt": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Lists omit it unless `scheduledTaskId` is given."
           },
           "enabled": {
             "type": "boolean"
@@ -3687,7 +3723,6 @@
         "required": [
           "scheduledTaskId",
           "title",
-          "prompt",
           "enabled",
           "projectId",
           "boundThreadId",
@@ -3739,7 +3774,15 @@
                   "type": "string"
                 },
                 "prompt": {
-                  "type": "string"
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Lists omit it unless `scheduledTaskId` is given."
                 },
                 "enabled": {
                   "type": "boolean"
@@ -4100,7 +4143,6 @@
               "required": [
                 "scheduledTaskId",
                 "title",
-                "prompt",
                 "enabled",
                 "projectId",
                 "boundThreadId",
@@ -4419,14 +4461,18 @@
           "defaultModelSelection": {
             "type": "object",
             "properties": {
-              "provider": {},
-              "instanceId": {},
-              "model": {},
+              "instanceId": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
               "options": {
                 "type": "object"
               }
             },
             "required": [
+              "instanceId",
               "model"
             ]
           },
@@ -5079,14 +5125,18 @@
           "defaultModelSelection": {
             "type": "object",
             "properties": {
-              "provider": {},
-              "instanceId": {},
-              "model": {},
+              "instanceId": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
               "options": {
                 "type": "object"
               }
             },
             "required": [
+              "instanceId",
               "model"
             ]
           },
@@ -6849,6 +6899,17 @@
               }
             ]
           },
+          "snoozedUntil": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "The thread stays snoozed until this time, so it is not back in the inbox yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "next": {
             "anyOf": [
               {
@@ -6953,6 +7014,17 @@
                   "failing",
                   "pending"
                 ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "snoozedUntil": {
+            "anyOf": [
+              {
+                "type": "string",
+                "description": "The thread stays snoozed until this time, so it is not back in the inbox yet."
               },
               {
                 "type": "null"
@@ -7515,14 +7587,18 @@
           "modelSelection": {
             "type": "object",
             "properties": {
-              "provider": {},
-              "instanceId": {},
-              "model": {},
+              "instanceId": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
               "options": {
                 "type": "object"
               }
             },
             "required": [
+              "instanceId",
               "model"
             ]
           }
