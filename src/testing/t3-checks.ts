@@ -257,7 +257,7 @@ export interface CatalogTool {
  *     `create_threads` and `t3_project_delete` are never exposed.
  * B3: read-only per the plan's table; under trusted-owner never destructive or open-world, under
  *     standard write tools are destructive and open-world (when annotations are given).
- * B12/B15: launch hides `runtimeMode`, `delegatedFrom`, and `workflowRun`; no `environmentId`; `threadId` required.
+ * B12/B15: launch hides mode, delegation, workflow and completion wake fields. No `environmentId`. Require `threadId`.
  * B27/B29/B30 (schemas): schedule_task hides thread binding and webhook triggers; project create
  *     hides `defaultModelSelection`; project update exposes only projectId and title.
  * B17: descriptions end with the shared guidance and carry no in-thread phrasing.
@@ -331,8 +331,10 @@ export function checkCatalog(
       assert.ok(!("runtimeMode" in properties), "t3_thread_launch must not expose runtimeMode");
       assert.ok(!("delegatedFrom" in properties), "t3_thread_launch must not expose delegatedFrom");
       assert.ok(!("workflowRun" in properties), "t3_thread_launch must not expose workflowRun");
+      assert.ok(!("notifyOnCompletion" in properties), "only a calling thread can receive a completion wake");
       assert.ok("message" in properties && "scratch" in properties && "projectId" in properties);
     }
+    if (tool.name === "t3_thread_send") assert.match(description, /readOnly.*parentThreadId/);
     if (tool.name === "t3_pending_request") {
       assert.match(description, /keyed by each question's `id` whose value is the chosen option's `label`/);
     }
@@ -1000,6 +1002,22 @@ export async function checkListing(call: T3Call, fake: FakeT3): Promise<void> {
     [top.threadId, child.threadId].sort(),
   );
 
+  const childRow = records(withChildren.threads).find((row) => row.threadId === child.threadId);
+  assert.equal(childRow?.readOnly, true);
+  assert.equal(typeof childRow.parentThreadId, "string");
+
+  for (const paging of [{}, { afterPosition: -1 }]) {
+    const detail = (await ok(call, "t3_thread_read", { threadId: child.threadId, ...paging })).thread as Json;
+    assert.equal(detail.readOnly, true);
+    assert.equal(detail.parentThreadId, childRow.parentThreadId);
+  }
+
+  const refused = JSON.parse(
+    await fails(call, "t3_thread_send", { threadId: child.threadId, message: "hello" }),
+  ) as Json;
+  assert.equal(refused.code, "thread_not_sendable");
+  assert.ok(String(refused.message).includes(String(childRow.parentThreadId)));
+
   // B16: project titles come from a cached list that is refreshed on a miss.
   const late = fake.addProject({ title: "late-fixture" });
   const lateThread = fake.addThread({
@@ -1314,7 +1332,7 @@ export async function checkReading(call: T3Call, fake: FakeT3): Promise<void> {
 // ---------------------------------------------------------------------------------------------
 
 export async function checkShaping(call: T3Call, fake: FakeT3): Promise<void> {
-  // B12: launch always runs full-access with a clientRequestId; delegation and workflowRun are dropped.
+  // B12: launch runs full-access with a clientRequestId and drops fields reserved for T3 callers.
   const modelSelection = { instanceId: "claudeAgent", model: "claude-haiku-5-5" };
   let mark = fake.calls.length;
   const launched = await ok(call, "t3_thread_launch", {
@@ -1324,6 +1342,7 @@ export async function checkShaping(call: T3Call, fake: FakeT3): Promise<void> {
     modelSelection,
     runtimeMode: "approval-required",
     delegatedFrom: { threadId: "caller-thread" },
+    notifyOnCompletion: true,
     workflowRun: { environmentId: "other-machine", runId: "run-1", workflow: "deploy", step: "agent" },
   });
   const [launchArgs] = forwarded(fake, "t3_thread_launch", mark);
@@ -1334,6 +1353,7 @@ export async function checkShaping(call: T3Call, fake: FakeT3): Promise<void> {
     "clientRequestId added",
   );
   assert.ok(!("delegatedFrom" in launchArgs) && !("workflowRun" in launchArgs) && !("environmentId" in launchArgs));
+  assert.ok(!("notifyOnCompletion" in launchArgs));
   assert.deepEqual(launchArgs.modelSelection, modelSelection);
 
   const threadId = String(launched.threadId);

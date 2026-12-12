@@ -16,7 +16,7 @@ full access to this machine through T3. See [Security](#security).
 
 - T3 Code running on the same machine as the DevSpace process that serves the tools. In gateway mode that is the gateway host; remote nodes are not involved.
 - The T3 CLI at `~/.t3/bin/t3`. The defaults assume DevSpace runs as the OS user that runs T3 Code.
-- Verified against T3 Code `v0.1.16-nightly.20261210.6030` with Claude Haiku. T3 Code ships nightly; run the live suite after T3 updates that touch MCP or auth.
+- Verified against T3 Code `v0.1.16-nightly.20261211.6081` with Claude Haiku. T3 Code ships nightly; run the live suite after T3 updates that touch MCP or auth.
 
 ### Settings
 
@@ -62,6 +62,16 @@ After disabling, the bridge's last T3 session may stay listed in T3 until it exp
 Check `tools/list` for operations and inputs. If an initial scan shows empty inputs while T3 is starting, refresh the connector once the live schemas load.
 A caller outside a T3 thread needs an explicit thread ID. The bridge only controls the local T3 instance.
 Manage project deletion, machine links, workflow administration and MCP credentials in T3 itself.
+
+### Sending messages and following runs
+
+Pass `includeSubagents: true` to `t3_thread_list` to include subagents. When a provider runs a subagent directly,
+the list row and `t3_thread_read` detail carry `readOnly: true`. T3 refuses messages to that thread with
+`thread_not_sendable`. Use its `parentThreadId` when available to message the parent instead.
+
+When `t3_thread_send` steers a running turn, `read` says whether the agent has read the message yet.
+Other deliveries omit the flag. To follow a launched thread, use `t3_thread_wait` or `t3_inbox`.
+DevSpace omits `notifyOnCompletion` from `t3_thread_launch` because only a calling T3 thread can receive the wake.
 
 ### Connection and retries
 

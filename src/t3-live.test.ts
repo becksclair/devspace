@@ -126,6 +126,7 @@ const BRIDGE_PROPERTIES: Record<string, Record<string, string>> = {
     runtimeMode: "string",
     clientRequestId: "string",
     delegatedFrom: "object",
+    notifyOnCompletion: "boolean",
     workflowRun: "object",
   },
   t3_thread_send: {
