@@ -160,6 +160,7 @@ interface WaitResult {
   output?: unknown;
 }
 interface SendResult {
+  read?: boolean | null;
   threadId: string;
   runId?: string;
   status?: string;
@@ -769,6 +770,7 @@ async function steerAndInterrupt(run: ScenarioRun): Promise<Record<string, unkno
 
   const steer = await callTool<SendResult>(ctx, "t3_thread_send", { threadId, message: STEER_MESSAGE, mode: "steer" });
   assert.equal(steer.delivery, "steered");
+  assert.equal(typeof steer.read, "boolean");
 
   const interrupt = await callTool<InterruptResult>(ctx, "t3_thread_interrupt", { threadId, reason: INTERRUPT_REASON });
   assert.equal(interrupt.status, "interrupt_requested");
@@ -791,6 +793,7 @@ async function steerAndInterrupt(run: ScenarioRun): Promise<Record<string, unkno
     link: launched.link,
     since,
     delivery: steer.delivery,
+    read: steer.read,
     interruptStatus: interrupt.status,
     waitStatus: wait.status,
     finalStatus: final.status,
@@ -879,6 +882,8 @@ async function editQueue(run: ScenarioRun): Promise<Record<string, unknown>> {
   await waitForStatus(run, threadId, "running");
 
   const send = await callTool<SendResult>(ctx, "t3_thread_send", { threadId, message: queuedText, mode: "queue" });
+  assert.ok(!("read" in send));
+
   const listed = await callTool<QueueListResult>(ctx, "t3_queue", { action: "list", threadId });
   assert.ok(Array.isArray(listed.items), "t3_queue list must return an items array");
 

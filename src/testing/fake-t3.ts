@@ -830,6 +830,10 @@ function latestRun(thread: ThreadRecord): RunRecord | undefined {
   return undefined;
 }
 
+function isReadOnlySubagent(thread: ThreadRecord): boolean {
+  return thread.relationshipToParent === "subagent" && thread.creationSource === "provider";
+}
+
 function threadStatus(thread: ThreadRecord): ThreadStatus {
   return activeRun(thread)?.status ?? latestRun(thread)?.status ?? "idle";
 }
@@ -2491,6 +2495,16 @@ export class FakeT3 {
 
   private threadSend(args: JsonObject, context: CallContext): JsonObject {
     const thread = this.requireThread(args.threadId);
+    if (isReadOnlySubagent(thread)) {
+      const hint = thread.parentThreadId
+        ? ` To change its work, message its parent thread ${thread.parentThreadId}.`
+        : "";
+      throw new ToolFailure(
+        "thread_not_sendable",
+        `Nothing was sent: thread ${thread.threadId} is a subagent its provider runs, so it is read-only. Do not send to it again. t3_thread_read shows its work.${hint}`,
+      );
+    }
+
     const message = String(args.message);
     const clientRequestId = optString(args.clientRequestId);
     const key =
@@ -2540,6 +2554,7 @@ export class FakeT3 {
       runId: run.runId,
       status: run.status,
       delivery,
+      ...(delivery === "steered" ? { read: false } : {}),
     };
     if (key !== undefined) this.idempotent.set(key, result);
 
@@ -3650,6 +3665,7 @@ export class FakeT3 {
       pendingBackgroundTasks: [],
       parentThreadId: thread.parentThreadId,
       relationshipToParent: thread.relationshipToParent,
+      ...(isReadOnlySubagent(thread) ? { readOnly: true } : {}),
       itemCount: thread.items.length,
       createdAt: thread.createdAt,
       updatedAt: thread.updatedAt,
@@ -3682,6 +3698,7 @@ export class FakeT3 {
       worktreePath: thread.worktreePath,
       parentThreadId: thread.parentThreadId,
       relationshipToParent: thread.relationshipToParent,
+      ...(isReadOnlySubagent(thread) ? { readOnly: true } : {}),
       runCount: thread.runs.length,
       itemCount: thread.items.length,
       pendingRequestCount: pendingRequestCount(thread),

@@ -1,6 +1,6 @@
 {
-  "capturedFrom": "T3 Code v0.1.16-nightly.20261210.6030",
-  "capturedAt": "2026-12-11",
+  "capturedFrom": "T3 Code v0.1.16-nightly.20261211.6081",
+  "capturedAt": "2026-12-12",
   "allToolNames": [
     "orchestrator_capabilities",
     "t3_workflow_stop",
@@ -1251,6 +1251,20 @@
                     }
                   ]
                 },
+                "readOnly": {
+                  "anyOf": [
+                    {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "A subagent its provider runs. Read it, but t3_thread_send refuses it; to change its work, message its parent thread. Absent when the thread takes messages."
+                },
                 "delegatedFrom": {
                   "anyOf": [
                     {
@@ -1753,6 +1767,20 @@
                     "type": "null"
                   }
                 ]
+              },
+              "readOnly": {
+                "anyOf": [
+                  {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "A subagent its provider runs. Read it, but t3_thread_send refuses it; to change its work, message its parent thread. Absent when the thread takes messages."
               },
               "delegatedFrom": {
                 "anyOf": [
@@ -2616,6 +2644,10 @@
           "clientRequestId": {
             "type": "string"
           },
+          "notifyOnCompletion": {
+            "type": "boolean",
+            "description": "Wake you once when its first run ends, only to act on its result. Best effort."
+          },
           "delegatedFrom": {
             "type": "object",
             "properties": {
@@ -2799,7 +2831,7 @@
     {
       "name": "t3_thread_send",
       "title": "Send to a T3 thread",
-      "description": "Send a message to any thread. The target cannot run with broader modes than yours. `mode:'auto'` starts an idle thread, steers a running turn, or queues. `queue`: new turn. `steer`: mid-turn update. `restart`: interrupt and restart. A send to a finished child thread starts a fresh task and returns its `taskId`. In your reply, name it as its `link` verbatim.",
+      "description": "Message a thread whose modes are within yours; if `readOnly`, message its parent. `mode:'auto'` starts an idle thread, steers a running turn, or queues. `queue`: new turn. `steer`: read between tool calls. `restart`: interrupt, restart. A send to a finished child thread starts a new task; returns its `taskId`. In your reply, name it as its `link` verbatim.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2892,6 +2924,16 @@
               "queued",
               "steered",
               "restarted"
+            ]
+          },
+          "read": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },

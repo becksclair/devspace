@@ -444,7 +444,14 @@ const DESCRIPTION_RULES: Record<string, DescriptionRule> = {
       ],
     ],
   },
-  t3_thread_send: { rewrites: [["The target cannot run with broader modes than yours.", ""]] },
+  t3_thread_send: {
+    rewrites: [
+      [
+        "Message a thread whose modes are within yours; if `readOnly`, message its parent.",
+        "Message a thread. If `readOnly` is true, message its parent using `parentThreadId`.",
+      ],
+    ],
+  },
   // `task_cancel` is not a DevSpace tool.
   t3_thread_interrupt: { rewrites: [["For a delegate, use `task_cancel`.", ""]], drop: /\btask_cancel\b/ },
   t3_pending_request: {
@@ -1594,6 +1601,7 @@ export class T3Bridge {
           project: this.projectTitle(row.projectId),
           title: row.title,
           status: row.status,
+          ...readOnlySubagent(row),
           settled: row.settled,
           updatedAt: row.updatedAt,
           link: row.link,
@@ -1689,6 +1697,7 @@ export class T3Bridge {
       project: this.projectTitle(thread.projectId),
       title: thread.title,
       status: thread.status,
+      ...readOnlySubagent(thread),
       runtimeMode: thread.runtimeMode,
       pendingRequestCount: thread.pendingRequestCount,
       settled: thread.settled,
@@ -2557,6 +2566,8 @@ function shapeArguments(name: string, input: Args): Args | string {
       // for a workflow run's agent step (which names that run's environment).
       delete args.delegatedFrom;
       delete args.workflowRun;
+      // Only a calling T3 thread can receive the completion wake.
+      delete args.notifyOnCompletion;
       args.runtimeMode = "full-access";
       break;
     case "t3_thread_list":
@@ -2833,6 +2844,7 @@ function trimSchema(name: string, schema: Record<string, unknown>): Record<strin
       delete properties.runtimeMode;
       delete properties.delegatedFrom;
       delete properties.workflowRun;
+      delete properties.notifyOnCompletion;
       break;
     case "t3_project_create":
     case "t3_project_update": {
@@ -2930,6 +2942,15 @@ export function rewriteT3Description(name: string, description: string): { text:
     );
 
   return { text: kept.join(" ").trim(), unmatched };
+}
+
+function readOnlySubagent(thread: Args): Args {
+  if (thread.readOnly !== true) return {};
+
+  return {
+    readOnly: true,
+    ...(nonEmptyString(thread.parentThreadId) ? { parentThreadId: thread.parentThreadId } : {}),
+  };
 }
 
 function compactItem(item: Args): Record<string, unknown> {
