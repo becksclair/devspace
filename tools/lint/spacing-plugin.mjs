@@ -1,4 +1,4 @@
-// Semantic-spacing rules for oxlint. See docs/coding-guidelines.md#semantic-spacing.
+// Semantic-spacing rules for oxlint.
 //
 // Each rule requires one blank line where a statement list moves to a different
 // responsibility, and its fix inserts that line. Other blank lines stay under the

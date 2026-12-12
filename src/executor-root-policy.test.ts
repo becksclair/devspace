@@ -67,6 +67,26 @@ try {
       /outside permitted read roots/,
     );
 
+    const batch = await executor.execute(
+      "multi_read",
+      {
+        workspaceId,
+        reads: [
+          { path: "escape/secret.txt" },
+          { path: "external/config.txt" },
+          { path: "escape/secret.txt", offset: 1, limit: 1 },
+        ],
+      },
+      { requestId: "mixed-root-batch" },
+    );
+    const rows = batch.structuredContent?.results as Array<{ content?: string; error?: { code: string } }>;
+    assert.equal(batch.isError, false);
+    assert.deepEqual(
+      rows.map((row) => row.content ?? row.error?.code),
+      ["access_denied", "external-value\n", "access_denied"],
+    );
+    assert.doesNotMatch(JSON.stringify(batch), /nope/);
+
     await executor.execute(
       "write_file",
       { workspaceId, path: "created.txt", content: "created\n" },

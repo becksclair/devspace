@@ -185,7 +185,7 @@ export class LocalExecutor {
       case "show_changes":
         return this.showChanges(input as ToolArguments<"show_changes">, options);
     }
-    throw new Error(`Unsupported tool: ${String(name)}`);
+    throw new Error(`Unsupported tool: ${String(name satisfies never)}`);
   }
 
   private logToolExecution(

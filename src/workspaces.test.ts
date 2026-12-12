@@ -89,8 +89,20 @@ try {
     DEVSPACE_LOG_LEVEL: "silent",
     PORT: "1",
   });
-  const noGlobalOpen = await new WorkspaceRegistry(noGlobalConfig).openWorkspace(noGlobalProject);
+  const projectRegistry = new WorkspaceRegistry(noGlobalConfig);
+  const noGlobalOpen = await projectRegistry.openWorkspace(noGlobalProject);
   assert.deepEqual(noGlobalOpen.agentsFiles, [], "a missing global instruction file is valid and adds no context");
+
+  // Add candidates from lowest to highest priority. Case-insensitive hosts can
+  // store only one spelling at a time, so compare contents instead of paths.
+  for (const name of ["CLAUDE.MD", "CLAUDE.md", "AGENTS.MD", "AGENTS.md"]) {
+    await writeFile(join(noGlobalProject, name), name);
+    const reopened = await projectRegistry.openWorkspace(noGlobalProject);
+    assert.deepEqual(
+      reopened.agentsFiles.map((file) => file.content),
+      [name],
+    );
+  }
 
   if (platform() !== "win32") {
     const instructionProject = join(root, "instruction-project");
