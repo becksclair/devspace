@@ -1994,7 +1994,8 @@ async function runDeployed(stamp: string): Promise<void> {
   let harness: Client | undefined;
   try {
     harness = await connectMcp(`${origin}/mcp`, await harnessProvider.getToken());
-    await runDeployedChecks(endpoint, accessToken, stamp, workDir);
+    const webhooks = parseT3BridgeConfig(files.config.t3).events?.enabled === true;
+    await runDeployedChecks(endpoint, accessToken, stamp, workDir, webhooks);
   } finally {
     await check("cleanup: no project, folder, worktree, or scheduled task carrying the stamp remains", async () => {
       if (harness) await cleanupStampedProjects(directCaller(harness), stamp, workDir);
@@ -2035,7 +2036,13 @@ async function waitForLiveCatalog(endpoint: string, accessToken: string): Promis
   }
 }
 
-async function runDeployedChecks(endpoint: string, accessToken: string, stamp: string, workDir: string): Promise<void> {
+async function runDeployedChecks(
+  endpoint: string,
+  accessToken: string,
+  stamp: string,
+  workDir: string,
+  webhooks: boolean,
+): Promise<void> {
   await waitForLiveCatalog(endpoint, accessToken);
   const client = await connectMcp(endpoint, accessToken);
   const call = devspaceCaller(client);
@@ -2055,7 +2062,7 @@ async function runDeployedChecks(endpoint: string, accessToken: string, stamp: s
 
     await check("B2/B3/B12/B17/B26: the deployed gateway exposes exactly the DevSpace T3 tools", async () => {
       const baseline = await toolNames(endpoint, accessToken, { "x-disabled-capabilities": "t3" });
-      checkCatalog((await listAllTools(client)) as CatalogTool[], { baseline: new Set(baseline) });
+      checkCatalog((await listAllTools(client)) as CatalogTool[], { baseline: new Set(baseline), webhooks });
     });
 
     await check("B38: every tool refuses a call that names another machine, and no thread is started", async () => {

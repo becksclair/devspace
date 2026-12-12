@@ -42,20 +42,24 @@ await writeFile(
   JSON.stringify({ "workspace-app.html": { file: "assets/workspace-app-placeholder.js" } }),
 );
 
-// A stdio MCP server standing in for sky-cua: one tool with full upstream hints, one read-only,
-// one with no annotations, and one whose annotations carry only a title.
+// Fake sky-cua advertises mixed annotation sets and echoes the arguments it receives.
 const fakeSkyRoot = await mkdtemp(join(tmpdir(), "devspace-fake-sky-cua-"));
 const fakeSkyBin = join(fakeSkyRoot, "bin", "sky-cua-client");
-const FAKE_SKY_TOOLS = ["phone_pointer", "status", "browser_navigate", "observe"];
+const FAKE_SKY_TOOLS = ["phone_pointer", "phone_keyboard", "status", "browser_navigate", "observe"];
 await mkdir(join(fakeSkyRoot, "bin"));
 await writeFile(
   fakeSkyBin,
   `#!/usr/bin/env node
+const inputSchema = { type: "object", properties: {
+  ...Object.fromEntries(["surface", "session_id", "device_id", "alias", "serial", "detail", "operation", "phone_snapshot_id", "text", "key"].map(name => [name, { type: "string" }])),
+  x: { type: "number" }, y: { type: "number" }, include_accessibility: { type: "boolean" },
+} };
 const tools = [
-  { name: "phone_pointer", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } },
+  { name: "phone_pointer", inputSchema, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } },
+  { name: "phone_keyboard", inputSchema },
   { name: "status", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } },
   { name: "browser_navigate", inputSchema: { type: "object", properties: { url: { type: "string" } } } },
-  { name: "observe", inputSchema: { type: "object", properties: {} }, annotations: { title: "Observe" } },
+  { name: "observe", inputSchema, annotations: { title: "Observe" } },
 ];
 let buffer = "";
 process.stdin.on("data", (chunk) => {
@@ -69,6 +73,7 @@ process.stdin.on("data", (chunk) => {
     if (message.id === undefined) continue;
     const result = message.method === "initialize"
       ? { protocolVersion: message.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "fake-sky-cua", version: "0.0.0" } }
+      : message.method === "tools/call" ? { content: [{ type: "text", text: JSON.stringify(message.params.arguments) }] }
       : message.method === "tools/list" ? { tools } : message.method === "ping" ? {} : undefined;
     process.stdout.write(JSON.stringify(result
       ? { jsonrpc: "2.0", id: message.id, result }
@@ -115,8 +120,8 @@ function configFor(
       scopes: [requiredScope, "devspace-extra"],
       allowedRedirectHosts: [],
     },
-    allowedRoots: [process.cwd()],
-    rootPolicies: normalizeRootPolicies([{ path: process.cwd(), access: "read-write" }]),
+    allowedRoots: [fakeSkyRoot],
+    rootPolicies: normalizeRootPolicies([{ path: fakeSkyRoot, access: "read-write" }]),
     allowedHosts: ["127.0.0.1"],
     publicBaseUrl,
     minimalTools,
@@ -196,6 +201,76 @@ async function post(
   };
 }
 
+async function checkBridgeArguments(endpoint: string, sessionId: string) {
+  // The fake bridge echoes exactly what crossed the process boundary.
+  const selectors = { session_id: "current", device_id: "device", alias: "phone", serial: "serial" };
+  const tap = { operation: "tap", x: 2, y: 3, phone_snapshot_id: "current-frame" };
+  const phone = { surface: "phone", include_accessibility: true };
+  let id = 3;
+  for (const [name, args, expected] of [
+    ["observe", { ...phone, ...selectors, detail: "full" }, { ...phone, session_id: "current" }],
+    ["observe", { surface: "desktop", detail: "full" }, { surface: "desktop", detail: "full" }],
+    ["phone_pointer", { ...selectors, ...tap, ...phone }, { session_id: "current", ...tap }],
+    [
+      "phone_keyboard",
+      { operation: "type_text", alias: "phone", text: "ok", key: "Enter" },
+      { operation: "type_text", alias: "phone", text: "ok" },
+    ],
+  ] as const) {
+    const reply = await post(
+      endpoint,
+      {
+        jsonrpc: "2.0",
+        id: id++,
+        method: "tools/call",
+        params: { name, arguments: args },
+      },
+      sessionId,
+    );
+    assert.equal(reply.error, undefined);
+
+    const result = reply.result as { isError?: boolean; content: Array<{ text: string }> };
+    assert.ok(!result.isError);
+    assert.deepEqual(JSON.parse(result.content[0].text), expected, name);
+  }
+
+  const opened = await post(
+    endpoint,
+    {
+      jsonrpc: "2.0",
+      id: id++,
+      method: "tools/call",
+      params: { name: "open_workspace", arguments: { path: fakeSkyRoot } },
+    },
+    sessionId,
+  );
+  const { structuredContent } = opened.result as {
+    structuredContent: {
+      workspaceId: string;
+      agentsFiles: Array<{ path: string; content: string }>;
+      instruction: string;
+    };
+  };
+  const [file] = structuredContent.agentsFiles.filter((entry) => entry.path === ".devspace/phone-AGENTS.md");
+  assert.ok(file?.content);
+  assert.ok(
+    !structuredContent.instruction.includes(file.content),
+    "do not duplicate the injected file in instructions",
+  );
+
+  const read = await post(
+    endpoint,
+    {
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name: "read", arguments: { workspaceId: structuredContent.workspaceId, path: file.path } },
+    },
+    sessionId,
+  );
+  assert.deepEqual((read.result as { structuredContent: unknown }).structuredContent, { result: file.content });
+}
+
 async function listTools(
   widgets: WidgetMode,
   profile: AnnotationProfile,
@@ -262,6 +337,10 @@ async function listTools(
       initialized.sessionId,
     );
     assert.equal(listed.error, undefined, "tools/list succeeds");
+
+    if (widgets === "off" && !gateway && profile === "standard" && !minimalTools) {
+      await checkBridgeArguments(endpoint, initialized.sessionId);
+    }
 
     return (listed.result as { tools: WireTool[] }).tools;
   } finally {

@@ -46,6 +46,11 @@ const TOOL_CANDIDATES: Record<CanonicalTool, string[]> = {
   workspace_activity: ["workspace_activity"],
 };
 
+/** The first candidate is the executor name, followed by any public aliases. */
+export function canonicalToolName(name: string): string {
+  return Object.values(TOOL_CANDIDATES).find((candidates) => candidates.includes(name))?.[0] ?? name;
+}
+
 export interface ToolDefinition {
   name: string;
   title?: string;

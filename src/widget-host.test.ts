@@ -8,6 +8,7 @@
 
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
+import { CANONICAL_TOOL_NAMES, TOOL_SCHEMAS, type ToolName } from "./tool-contract.js";
 import {
   startHarness,
   widgetBundleExists,
@@ -17,6 +18,7 @@ import {
 import {
   SCENARIOS,
   ToolCatalog,
+  canonicalToolName,
   checkDisplayResult,
   createScenarioContext,
   scenarioUnavailableReason,
@@ -76,6 +78,40 @@ if (bundle) {
 }
 
 const covered = new Set<string>();
+const successes = new Set<string>();
+const structured = new Set<string>(CANONICAL_TOOL_NAMES);
+
+function checkPublicInput(name: ToolName, input: unknown): void {
+  const expected = TOOL_SCHEMAS[name].toJSONSchema({ io: "input" });
+  assert.ok(expected.properties);
+
+  // The gateway consumes machine. The public API also rejects empty edit batches.
+  if (name === "open_workspace") expected.properties.machine = { type: "string" };
+  if (name === "edit_file") {
+    const edits = expected.properties.edits;
+    assert.ok(typeof edits === "object");
+
+    edits.minItems = 1;
+  }
+  const shape = (schema: unknown) =>
+    JSON.parse(JSON.stringify(schema, (key, value) => (key === "description" ? undefined : value)));
+  assert.deepEqual(shape(input), shape(expected), `${name} public input differs from the executor contract`);
+}
+
+// Count setup and teardown calls too. Only successful calls trigger the SDK's output validation.
+function trackedTransport(harness: RunningHarness) {
+  const transport = createProxyTransport(`${harness.hostUrl}api`);
+  const rpc: typeof transport.rpc = async (method, params) => {
+    const outcome = await transport.rpc(method, params);
+    if (method === "tools/call" && "result" in outcome && !outcome.result.isError && outcome.result.structuredContent) {
+      successes.add(canonicalToolName(String(params?.name)));
+    }
+
+    return outcome;
+  };
+
+  return { ...transport, rpc };
+}
 
 async function checkProxyBoundaries(harness: RunningHarness): Promise<void> {
   const api = `${harness.hostUrl}api`;
@@ -152,13 +188,24 @@ async function checkWidgetResource(harness: RunningHarness, catalog: ToolCatalog
 }
 
 async function runScenario(harness: RunningHarness, catalog: ToolCatalog, scenario: Scenario): Promise<void> {
-  const transport = createProxyTransport(`${harness.hostUrl}api`);
+  const transport = trackedTransport(harness);
   const ctx = createScenarioContext(transport, catalog);
   const prepared = await scenario.prepare(ctx);
   const result = await ctx.call(prepared.display.tool, prepared.display.arguments);
   const failure = checkDisplayResult(scenario, catalog, result);
   assert.equal(failure, undefined, `${scenario.id}: ${failure}`);
 
+  if (scenario.id === "terminal") {
+    const { workspaceId, terminalId } = prepared.display.arguments;
+    for (const [name, args] of [
+      ["terminal_status", {}],
+      ["terminal_resize", { cols: 110, rows: 24 }],
+      ["terminal_write", { text: "test" }],
+    ] as const) {
+      const outcome = await transport.rpc("tools/call", { name, arguments: { workspaceId, terminalId, ...args } });
+      assert.ok("result" in outcome && !outcome.result.isError, `${name}: ${JSON.stringify(outcome)}`);
+    }
+  }
   const after = await prepared.afterResult?.(result);
   if (scenario.id === "activity_feed") {
     // The widget renders the feed only when the app-only tool returns a page it accepts.
@@ -192,7 +239,22 @@ try {
     const harness = await startHarness(run);
     try {
       await checkProxyBoundaries(harness);
-      const catalog = await ToolCatalog.load(createProxyTransport(`${harness.hostUrl}api`));
+      const transport = createProxyTransport(`${harness.hostUrl}api`);
+      const catalog = await ToolCatalog.load(transport);
+      for (const tool of catalog.tools) {
+        const name = canonicalToolName(tool.name);
+        const canonical = CANONICAL_TOOL_NAMES.find((key) => key === name);
+        if (canonical) checkPublicInput(canonical, tool.inputSchema);
+        if (structured.has(name)) assert.ok(tool.outputSchema, `${name} must declare its output schema`);
+        if (!tool.outputSchema) continue;
+
+        structured.add(name);
+        const invalid = await transport.rpc("tools/call", {
+          name: tool.name,
+          arguments: { workspaceId: null, path: null },
+        });
+        assert.ok("error" in invalid || invalid.result.isError, `${name} accepted invalid arguments`);
+      }
       const requireWidget = run.widgets !== "off";
       if (bundle) {
         await checkWidgetResource(harness, catalog);
@@ -212,6 +274,12 @@ try {
       await harness.close();
     }
   }
+
+  assert.deepEqual(
+    [...structured].filter((name) => !successes.has(name)),
+    [],
+    "MCP tools missing successful structured calls",
+  );
 
   const uncovered = SCENARIOS.map((scenario) => scenario.id).filter((id) => !covered.has(id));
   if (bundle) {

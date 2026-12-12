@@ -24,56 +24,114 @@ export const CANONICAL_TOOL_NAMES = [
 ] as const;
 export type ToolName = (typeof CANONICAL_TOOL_NAMES)[number];
 
+const workspaceId = z.string().describe("Workspace identifier returned by open_workspace.");
+
 export const TOOL_SCHEMAS = {
   open_workspace: z.object({
-    path: z.string(),
-    mode: z.enum(["checkout", "worktree", "isolated"]).optional(),
-    baseRef: z.string().optional(),
-    create: z.boolean().optional(),
-    fresh: z.boolean().optional(),
+    path: z
+      .string()
+      .describe(
+        "Absolute path, or a leading-tilde home path such as ~/project, to a local project directory inside an allowed root.",
+      ),
+    mode: z
+      .enum(["checkout", "worktree", "isolated"])
+      .optional()
+      .describe(
+        "Defaults to checkout. Use worktree to require a managed Git worktree. Use isolated to create a writable worktree or independent clone automatically.",
+      ),
+    baseRef: z
+      .string()
+      .optional()
+      .describe('Git ref to base a worktree on. Only used with mode="worktree". Defaults to HEAD.'),
+    create: z
+      .boolean()
+      .optional()
+      .describe("Defaults to false. Set true only when the requested checkout directory should be created explicitly."),
+    fresh: z
+      .boolean()
+      .optional()
+      .describe(
+        "Checkout mode only. Set true to force a separate workspace session and review baseline instead of reusing an active checkout.",
+      ),
   }),
-  workspace_status: z.object({ workspaceId: z.string() }),
-  close_workspace: z.object({ workspaceId: z.string() }),
+  workspace_status: z.object({
+    workspaceId,
+  }),
+  close_workspace: z.object({ workspaceId }),
   read_file: z.object({
-    workspaceId: z.string(),
+    workspaceId,
     path: z.string(),
-    offset: z.number().int().positive().optional(),
-    limit: z.number().int().positive().optional(),
+    offset: z.number().int().positive().optional().describe("1-indexed line number to start reading from."),
+    limit: z.number().int().positive().optional().describe("Maximum number of lines to read."),
   }),
   multi_read: z.object({
-    workspaceId: z.string(),
+    workspaceId,
     reads: z
       .array(
         z.object({
-          path: z.string(),
-          offset: z.number().int().positive().optional(),
-          limit: z.number().int().positive().optional(),
+          path: z.string().describe("File path to read, relative to the workspace root."),
+          offset: z.number().int().positive().optional().describe("1-indexed line number to start reading from."),
+          limit: z.number().int().positive().optional().describe("Maximum number of lines to read."),
         }),
       )
       .min(1)
-      .max(20),
-    maxBytesPerFile: z.number().int().positive().max(2_000_000).optional(),
-    maxTotalBytes: z.number().int().positive().max(10_000_000).optional(),
+      .max(20)
+      .describe("Files to read (1-20). Each supports offset/limit."),
+    maxBytesPerFile: z
+      .number()
+      .int()
+      .positive()
+      .max(2_000_000)
+      .optional()
+      .describe("Max bytes per file before truncation (default 256000)."),
+    maxTotalBytes: z
+      .number()
+      .int()
+      .positive()
+      .max(10_000_000)
+      .optional()
+      .describe("Max total bytes across all files (default 1000000)."),
   }),
-  write_file: z.object({ workspaceId: z.string(), path: z.string(), content: z.string() }),
+  write_file: z.object({
+    workspaceId,
+    path: z.string().describe("File path to write, relative to the workspace root."),
+    content: z.string().describe("Complete new file content."),
+  }),
   edit_file: z.object({
-    workspaceId: z.string(),
-    path: z.string(),
-    edits: z.array(z.object({ oldText: z.string(), newText: z.string() })),
+    workspaceId,
+    path: z.string().describe("File path to edit, relative to the workspace root."),
+    edits: z.array(
+      z.object({
+        oldText: z.string().describe("Exact text to replace. Must match uniquely in the original file."),
+        newText: z.string().describe("Replacement text."),
+      }),
+    ),
   }),
   grep_files: z.object({
-    workspaceId: z.string(),
-    pattern: z.string(),
-    path: z.string().optional(),
-    include: z.string().optional(),
+    workspaceId,
+    pattern: z.string().describe("Search pattern."),
+    path: z.string().optional().describe("Optional path or glob scope relative to the workspace root."),
+    include: z.string().optional().describe("Optional include glob."),
   }),
-  find_files: z.object({ workspaceId: z.string(), pattern: z.string(), path: z.string().optional() }),
-  list_directory: z.object({ workspaceId: z.string(), path: z.string() }),
+  find_files: z.object({
+    workspaceId,
+    pattern: z.string().describe("File glob pattern."),
+    path: z.string().optional().describe("Optional path scope relative to the workspace root."),
+  }),
+  list_directory: z.object({
+    workspaceId,
+    path: z.string().describe("Directory path to list, relative to the workspace root."),
+  }),
   run_shell: z.object({
-    workspaceId: z.string(),
-    command: z.string(),
-    workingDirectory: z.string().optional(),
-    timeout: z.number().positive().max(300).optional(),
+    workspaceId,
+    command: z.string().describe("Bash command to execute directly on the DevSpace host."),
+    workingDirectory: z
+      .string()
+      .optional()
+      .describe(
+        "Starting directory relative to the workspace root. Defaults to the workspace root; it does not confine the command to that directory.",
+      ),
+    timeout: z.number().positive().max(300).optional().describe("Timeout in seconds. Defaults to 30, max 300."),
   }),
   terminal_start: z.object({
     workspaceId: z.string(),
@@ -106,9 +164,15 @@ export const TOOL_SCHEMAS = {
   terminal_status: z.object({ workspaceId: z.string(), terminalId: z.string().optional() }),
   terminal_close: z.object({ workspaceId: z.string(), terminalId: z.string(), force: z.boolean().optional() }),
   show_changes: z.object({
-    workspaceId: z.string(),
-    since: z.enum(["last_shown", "workspace_open"]).optional(),
-    markReviewed: z.boolean().optional(),
+    workspaceId,
+    since: z
+      .enum(["last_shown", "workspace_open"])
+      .optional()
+      .describe("Defaults to last_shown. Use workspace_open to compare against the initial open_workspace checkpoint."),
+    markReviewed: z
+      .boolean()
+      .optional()
+      .describe("Defaults to true. When true, advances the last shown checkpoint to the current workspace state."),
   }),
 } as const satisfies Record<ToolName, z.ZodType>;
 

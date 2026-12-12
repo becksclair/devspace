@@ -37,7 +37,7 @@ import { createOAuthStateStore, type OAuthStateStore } from "./oauth-store.js";
 import { StaticKeyStore, StaticKeyVerifier, staticKeyFirstVerifier } from "./static-key-provider.js";
 import { DEVSPACE_VERSION } from "./version.js";
 import { GatewayExecutionRouter, type ExecutionTarget, type RoutedExecution } from "./gateway-router.js";
-import type { ToolName as CanonicalToolName } from "./tool-contract.js";
+import { TOOL_SCHEMAS, type ToolName as CanonicalToolName } from "./tool-contract.js";
 import { getBuildMetadata } from "./build-metadata.js";
 import { createGatewayWorkspaceStore } from "./gateway-workspace-store.js";
 import { LocalExecutor } from "./executor.js";
@@ -515,28 +515,12 @@ function toolNamesFor(config: ServerConfig): ToolNames {
 
 const PHONE_EPHEMERAL_AGENTS_PATH = ".devspace/phone-AGENTS.md";
 const PHONE_EPHEMERAL_AGENTS_CONTENT = [
-  "# Phone — ephemeral lifecycle guidance (auto-injected when sky-cua is enabled)",
-  "",
-  "CompanionDirect sessions are **epoch-fenced**: `direct-{device_id}-{epoch}`. The companion ws epoch bumps on every reconnect (S26 `f6e5da20-d8df…`/`7381631a…` 1→13 observed), so a session is expected to drop.",
-  "",
-  '- **Ground truth for connectivity:** `list_resources(surface:phone, resource:devices)` (or `status(phone, refresh_devices:true)`). `status(phone)` without refresh only probes ADB and will show `devices=0` even when Direct devices are live — don\'t use it as "Not connected".',
-  "- **Workspace / machine:** Phone `7381631a…` (`alias phone`, S26) lives on **Saga** (`saga.stegosaurus-aeolian.ts.net`), not Asgard (`f6e5da20…`). Don't open `~/projects/devspace` on `machine:asgard` for this — you'll resolve the wrong `phone` alias and get `0 devices` or `PhoneNoSession` for `direct-738…`. For phone work, open without `machine` or with `machine:saga` on a path that exists on Saga (e.g., `~` or `~/projects/devspace` via Saga). The repo path alone doesn't imply the phone host.",
-  '- **To (re)connect:** `phone_connection(operation:connect, alias:phone)` — use `alias:phone` (default, S26) or `alias:tablet`. This mints `direct-{device_id}-{new_epoch}`. After a drop, **use `connect`, not `refresh`**. `refresh` requires a live `session_id` and returns `PhoneNoSession`/"Not connected" when the old session was evicted by `reconcile_direct_sessions()`.',
-  "- **Device visible but session 0:** Companion says `Connected to Saga/Asgard` + `list_resources` shows `2 devices` but `status` shows `sessions=0` → just `connect` again. If `list_resources` shows `0 devices` while Companion says connected, the DevSpace gateway's `sky-cua-client mcp` bridge is stale after a `sky-cua-service` restart (stale `service.sock`). Gateway restart (Saga/Asgard) clears it — no re-pairing needed.",
-  "- **Notifications/accessibility:** require `notification_listener_enabled:true`/`accessibility_enabled:true` in the `phone_connection` capability. After `connect`, `phone_notifications(alias:phone)` returns `backend companion` (fixed for Direct). Verified on Saga `738…` → 3 events.",
-  "- **App packages — verify before launch:** `list_resources(surface:phone, resource:apps, session_id, include_system:false)` is paginated/truncated (293 on S26). Search the returned `apps[].package_name`/`label` — Thunderbird on this S26 is `net.thunderbird.android` (`label: Thunderbird`, `launchable:true`), not `org.mozilla.thunderbird` (not installed → `PhoneCompanionDirectDispatchFailed: rejected`). Use `phone_app_action(operation:launch, session_id, package_name:<actual>)`; check `list_resources` or `phone_app_list` first.",
-  '- **Selector — never combine:** `phone_app_action`, `phone_notifications`, `phone_accessibility_tree`, `observe(phone)` etc expect **exactly one** of `session_id` / `device_id` / `alias` (e.g. `alias:phone`). Providing `alias` **and** `session_id` together is `InvalidRequest` ("never combine them"). After `phone_connection` gives you `direct-…-13`, call the next tool with **only** `session_id:direct-…-13` (or only `alias:phone` if you have no session yet), not both.',
-  '- **Observe(phone) contract — don\'t mix surfaces:** `observe(surface:phone, session_id:direct-…)` (or `alias:phone`/`device_id`) allows **only** `surface` + one selector + `include_accessibility`/`include_notifications`/`backend`. Do **not** send `detail`/`element_*`/`target`/`tab_id`/`capture_timeout_ms`/`text_limit` — those belong to `surface:desktop`/`browser` and cause `InvalidRequest: do not mix fields from another surface` (e.g. `detail:full` is desktop-only). Correct: `{"surface":"phone","session_id":"direct-738…-13","include_accessibility":true}`. Gateway now strips stray desktop fields, but keep the call clean.',
-  "- **App launch — wait for ready:** After `phone_app_action(launch)` returns `backend companion` with a `destination_appshot`, the app may briefly show `Connecting…` *in the accessibility tree* and not yet expose chat names (e.g., 2 unread in All Chats / 1 in Personal but no `Luke`). Poll `observe(surface:phone, session_id, include_accessibility:true)` until the in-tree `Connecting…` banner/text is gone and the `RecyclerView` chat rows appear — **poll every 1.5-2s, not tight-loop** (ChatGPT anti-loop will trip and you'll waste bandwidth; give Telegram time to settle). Usually 1-2 polls over 3-5s is enough; cap at ~5 polls / 10s then report not ready. **Window title may still say `Connecting…` even when `consistency:stable` + `semantics_complete:true` + `pixels_complete:true` and the list is fully visible** — Telegram keeps the Activity title stale. Don't wait for the title; the ready signal is a stable AppShot with the chat-list `RecyclerView` and the expected `Luke` row in `semantic_projection` + screenshot. Use that fresh `phone_snapshot_id` for the tap.",
-
-  "- **List → visual grounding (Telegram etc):** If the target chat/row is already visible in the last `observe` (`Chat Preview` containers with `text`/`content_desc` like `Luke`), **do not open search**. Tree tells you *what* it is, screenshot/AppShot tells you *where* to tap. Use the row's `bounds` from the screenshot (center of hitbox) with the fresh `phone_snapshot_id`; don't trust a generic `clickable:false` container's accessibility bounds. Search is only for off-screen targets.",
-  '- **Search field hygiene:** `Search Chats` is a placeholder/hint (`content_desc`/`hint`), not real `text`. Before typing `Luke`: tap field → ensure `focused:true` and `text==""`, then `phone_keyboard(clear)` or `select_all` → `type_text`. Next `observe` must show `text=="Luke"`, not `Search ChatsLuke`. If you see the concatenated form, you typed into the hint state — clear and retry.',
-  "- **Pointer — provenance, TTL & AppShotRequired:** `phone_pointer(operation:tap, session_id, x, y, phone_snapshot_id)` requires `phone_snapshot_id` from the *same* `observe` that produced the coordinates — **not** `appshot_id` (common copy-paste → `InvalidRequest: expects phone_snapshot_id`). `phone_snapshot_id`/`AppShot` expires after **30s action TTL** (also `AppShotRequired` with `fresh_appshot.snapshot_id` is the same signal) — this is **not** a validator error. If >30s elapsed since the `observe` or you get `AppShotRequired`/`snapshot expired`, don't sit idle: `observe(surface:phone, session_id, include_accessibility:true)` for a fresh `phone_snapshot_id` and retry the tap immediately with it. For bottom-up selection, always `observe` → tap/swipe with *fresh* id → `observe` → scroll up → repeat. Use `use_device_coordinates:true` only for raw device pixels.",
-
-  "- **Other phone tools — per-operation allowlists:** `phone_keyboard` (`type_text`→`text`, `press_key`→`key`), `phone_app_action` (`launch`→`package_name`, `open_intent`→`intent_uri`), `phone_notification_action` (`open`/`dismiss`→`event_id`, `action`→`action_id`), `phone_accessibility_tree`/`phone_notifications`, `phone_connection` (`connect` vs `refresh`/`disconnect`), etc are all `additionalProperties:false` per branch. Don't mix fields from another operation or surface (`surface`/`tab_id`/`detail`/`target`/`include_*`/`backend` where not listed). Gateway now strips stray fields and maps `appshot_id→phone_snapshot_id` for pointer, but keep calls minimal.",
-  "- **Polling hygiene — don't hammer the bridge:** ChatGPT has anti-loop detection and the bridge costs bandwidth. For any wait (launch, scroll, selection), poll `observe` every **1.5-2s** with backoff, not tight-loop. 3-5 polls over 5-10s is sane; 100 rapid `observe` calls will get throttled and waste your budget. If still not ready after ~10s, report not-ready and back off.",
-  "- **Android Doze:** expect epoch churn every 30-90 min. Keep Companion foreground: `Settings → Apps → Sky Companion → Battery → Unrestricted`, `Pause if unused OFF`, keep Tailscale active. Then just `connect` again.",
+  "# Phone",
+  "Confirm the target device with list_resources(surface=phone, resource=devices). After a disconnect, use phone_connection(operation=connect) and discard the old session.",
+  "Check capabilities and installed apps on that device. Wait for the intended screen and confirm focus before typing.",
+  "Use coordinates and phone_snapshot_id from the same observation. Observe again after a screen change or stale snapshot.",
 ].join("\n");
+
 function phoneEphemeralAgentsFile(): { path: string; content: string } {
   return { path: PHONE_EPHEMERAL_AGENTS_PATH, content: PHONE_EPHEMERAL_AGENTS_CONTENT };
 }
@@ -557,10 +541,7 @@ function phoneUseSkillEphemeralFile(config: ServerConfig): { path: string; conte
 }
 
 function normalizePhoneSelectorForBridge(toolName: string, args: Record<string, unknown>): Record<string, unknown> {
-  // sky-cua's rich validation (validation_schemas, not the flattened advertised schema) is strict:
-  // phone tools require *exactly one* of session_id / device_id / alias / serial — "never combine them".
-  // ChatGPT often sends both alias:phone and session_id:direct-… after a connect, which then hits
-  // InvalidRequest before the phone RPC. Normalize by keeping the most specific selector.
+  // The upstream schema is stricter than the advertised schema.
   const has = (k: string) => typeof args[k] === "string" && (args[k] as string).trim() !== "";
   const isPhoneSelectorTool =
     toolName.startsWith("phone_") ||
@@ -571,27 +552,10 @@ function normalizePhoneSelectorForBridge(toolName: string, args: Record<string, 
   if (!isPhoneSelectorTool) return args;
 
   const out: Record<string, unknown> = { ...args };
+  // Keep the most specific nonblank selector.
   const selectors = ["session_id", "device_id", "alias", "serial"].filter(has);
-  if (selectors.length > 1) {
-    // Prefer session_id > device_id > alias > serial
-    const order = ["session_id", "device_id", "alias", "serial"];
-    let keep: string | undefined;
-    for (const k of order)
-      if (has(k)) {
-        keep = k;
-        break;
-      }
-    if (keep) {
-      for (const k of selectors) if (k !== keep) delete out[k];
-    }
-  }
-  // `observe(surface=phone)` is strict: exact_branch_schema allows only
-  // surface + one selector + include_accessibility/include_notifications/backend.
-  // `detail` (and desktop/browser fields like target/tab_id/element_*) belong to
-  // the desktop/browser branches. ChatGPT copies them from examples and then
-  // the phone branch is rejected as "do not mix fields from another surface".
-  // Strip desktop/browser-only fields when the caller declared surface=phone so
-  // the call reaches the device instead of failing validation.
+  for (const key of selectors.slice(1)) delete out[key];
+
   if (toolName === "observe" && out.surface === "phone") {
     const phoneAllowed = new Set([
       "surface",
@@ -609,7 +573,6 @@ function normalizePhoneSelectorForBridge(toolName: string, args: Record<string, 
     const capsAllowed = new Set(["surface", "session_id", "device_id", "alias", "serial", "backend"]);
     for (const k of Object.keys(out)) if (!capsAllowed.has(k)) delete out[k];
   }
-  // `phone_pointer` is strict: tap requires x/y + phone_snapshot_id OR use_device_coordinates, swipe requires start/end. ChatGPT sometimes copies observe fields (surface/backend/detail) or sends appshot_id instead of phone_snapshot_id. Strip non-allowed fields so the call reaches the device.
   if (toolName === "phone_pointer") {
     const op = out.operation;
     const baseAllowed = new Set([
@@ -635,7 +598,6 @@ function normalizePhoneSelectorForBridge(toolName: string, args: Record<string, 
       out.phone_snapshot_id = out.appshot_id;
     }
   }
-  // Other phone tools are also strict per-operation (exact_branch_schema + additionalProperties:false). Gateway advertised schema is flattened and permissive, so stray fields (surface, tab_id, detail, etc) slip through and hit InvalidRequest on the rich validation. Strip to per-operation allowlists.
   if (toolName === "phone_keyboard") {
     const op = out.operation;
     const base = new Set(["operation", "session_id", "device_id", "alias", "serial", "appshot_id"]);
@@ -664,7 +626,6 @@ function normalizePhoneSelectorForBridge(toolName: string, args: Record<string, 
   }
   if (toolName === "phone_accessibility_tree" || toolName === "phone_notifications") {
     const allowed = new Set(["session_id", "device_id", "alias", "serial", "node_limit", "limit"]);
-    // phone_notifications uses limit, accessibility_tree uses node_limit — keep both, strip the other + any surface/detail
     for (const k of Object.keys(out)) if (!allowed.has(k)) delete out[k];
   }
   if (toolName === "phone_app_force_stop") {
@@ -801,26 +762,24 @@ function serverInstructions(
 ): string {
   const disabled = effectiveDisabled ?? config.disabledCapabilities ?? new Set<string>();
   const skyDisabled = isCapabilityDisabled(disabled, "sky-cua");
-  const inspection = config.minimalTools
-    ? `In minimal tool mode, ${toolNames.grep}, ${toolNames.glob}, and ${toolNames.ls} are disabled; use ${toolNames.shell} with command-line tools such as grep, rg, find, ls, and tree for search and directory inspection. `
-    : `${toolNames.read}, ${toolNames.grep}, ${toolNames.glob}, and ${toolNames.ls} provide structured file inspection when useful. `;
-
+  const inspection = config.minimalTools ? ` Use ${toolNames.shell} for search and directory listings.` : "";
   const skills = config.skillsEnabled
-    ? `When ${toolNames.openWorkspace} returns available skills and a task matches a skill, use ${toolNames.read} to read that skill's path before proceeding, unless it is listed under Autoloaded skills below; use that content without rereading. Skill paths may be outside the workspace, but ${toolNames.read} only permits advertised SKILL.md files and files under already-loaded skill directories. `
+    ? ` Read matching skills with ${toolNames.read} unless their content is already loaded.`
     : "";
-
-  const agentsMd = `Follow instructions returned by ${toolNames.openWorkspace}. Before working under a path listed in availableAgentsFiles, use ${toolNames.read} to inspect that instruction file and follow it. When sky-cua phone is enabled, ${PHONE_EPHEMERAL_AGENTS_PATH} and ${PHONE_USE_SKILL_EPHEMERAL_PATH} are auto-injected on open: the former has the Direct epoch/session lifecycle, the latter is the full phone-use skill (AppShot/snapshot/execution contract). `;
 
   const showChanges =
     config.widgets === "changes"
       ? " After creating, editing, or overwriting files, call show_changes once after the related file changes are complete so the user can see the aggregate diff."
       : "";
 
-  const skyCua = skyDisabled
-    ? ""
-    : " sky-cua desktop/browser/phone (sky-cua) tools are available: desktop/browser observe/capture/input plus phone Companion (aliases phone=default + tablet) via status/list_resources(surface=phone)/phone_connection/observe(surface=phone)/phone_pointer etc. Phone sessions are epoch-fenced — use connect, not refresh, after a drop; list_resources is the ground truth. When a task matches browser-use/computer-use/phone-use, read that SKILL.md before acting and follow its AppShot/phone_snapshot_id contract.";
+  const skyCua = skyDisabled ? "" : " Follow the applicable browser, computer or phone skill when available.";
 
-  return `Use DevSpace to work directly in local development workspaces. Call ${toolNames.openWorkspace} once per project folder to obtain a workspaceId. Reuse that workspaceId for later tools in the same folder. The open result reports canonical path, writability, Git, shell, terminal, user-systemd, and privilege capabilities; heed its warnings. Use mode="isolated" when a source checkout or its Git metadata is read-only and writable independent work is required. Use workspace_status to refresh capabilities. Prefer terminal_start/read/write/resize/status/close for installers, builds, upgrades, long test suites, interactive processes, and any work that should survive an MCP or network interruption; use the shell tool for bounded non-interactive commands. Close the workspace when the workstream is complete. ${agentsMd}${skills}${inspection}Use ${toolNames.read}, ${toolNames.edit}, ${toolNames.write}, and ${toolNames.shell} in whatever combination completes the task most effectively. ${toolNames.shell} provides direct, unfiltered local Bash execution and may be root-capable according to host policy. File tools enforce canonical configured root policy, but shell and terminal tools can perform any action available to the service account. When asked to change, build, or fix something, make the in-scope changes and run relevant validation instead of stopping at instructions or recommendations.${skyCua}${showChanges}${autoloadedSkillsInstructions(autoloadedSkills, toolNames.openWorkspace)}`;
+  return [
+    `Call ${toolNames.openWorkspace} once per folder and reuse its workspaceId. Follow returned instructions and warnings. Read relevant nested files in availableAgentsFiles with ${toolNames.read} before working there.`,
+    'Use mode="isolated" for writable independent work on a read-only checkout. Prefer a persistent terminal for interactive or long-running tasks. Close the workspace when finished.',
+    "Root restrictions apply to file tools. Shell and terminal commands run with the service account's full authority.",
+    `Make requested changes and validate them.${inspection}${skills}${skyCua}${showChanges}${autoloadedSkillsInstructions(autoloadedSkills, toolNames.openWorkspace)}`,
+  ].join(" ");
 }
 function resultOutputSchema<Extra extends z.ZodRawShape = Record<never, never>>(extra?: Extra) {
   return z.object({
@@ -1342,34 +1301,7 @@ async function createMcpServer(
       title: "Open workspace",
       description:
         'Open a local project directory as a coding workspace. Call this once per project folder and reuse the returned workspaceId. The result reports logical/canonical paths, real filesystem and Git writability, runtime capabilities, warnings, instructions, and skills. Active checkout sessions are reused unless fresh=true. Use mode="worktree" to require a Git worktree or mode="isolated" to create a writable worktree/clone automatically. Missing checkout directories require create=true.',
-      inputSchema: z.object({
-        path: z
-          .string()
-          .describe(
-            "Absolute path, or a leading-tilde home path such as ~/project, to a local project directory inside an allowed root.",
-          ),
-        mode: z
-          .enum(["checkout", "worktree", "isolated"])
-          .optional()
-          .describe(
-            "Defaults to checkout. Use worktree to require a managed Git worktree. Use isolated to create a writable worktree or independent clone automatically.",
-          ),
-        baseRef: z
-          .string()
-          .optional()
-          .describe('Git ref to base a worktree on. Only used with mode="worktree". Defaults to HEAD.'),
-        create: z
-          .boolean()
-          .optional()
-          .describe(
-            "Defaults to false. Set true only when the requested checkout directory should be created explicitly.",
-          ),
-        fresh: z
-          .boolean()
-          .optional()
-          .describe(
-            "Checkout mode only. Set true to force a separate workspace session and review baseline instead of reusing an active checkout.",
-          ),
+      inputSchema: TOOL_SCHEMAS.open_workspace.extend({
         machine: z
           .string()
           .optional()
@@ -1503,9 +1435,7 @@ async function createMcpServer(
             } else target.availableAgentsFiles = [{ path: f.path }];
           }
           if (typeof target.instruction === "string") {
-            target.instruction += "\n\n" + PHONE_EPHEMERAL_AGENTS_CONTENT;
-            if (phoneSkillFile)
-              target.instruction += `\n\nPhone-use skill is also auto-injected in agentsFiles as ${phoneSkillFile.path}; use that content for the full AppShot/snapshot/execution contract without rereading it.`;
+            target.instruction += " See agentsFiles for phone guidance.";
           }
         };
         inject(sc);
@@ -1575,9 +1505,7 @@ async function createMcpServer(
       title: "Workspace status",
       description:
         "Refresh and report the real filesystem, Git, shell, terminal, user-systemd, and privilege capabilities of an open workspace.",
-      inputSchema: z.object({
-        workspaceId: z.string().describe("Workspace identifier returned by open_workspace."),
-      }),
+      inputSchema: TOOL_SCHEMAS.workspace_status,
       outputSchema: z.object({
         workspaceId: z.string(),
         root: z.string(),
@@ -1606,7 +1534,7 @@ async function createMcpServer(
       title: "Close workspace",
       description:
         "Close an open workspace, stop non-retained terminals, remove its review state, and remove a clean managed checkout. Dirty managed work is retained and reported.",
-      inputSchema: z.object({ workspaceId: z.string().describe("Workspace identifier returned by open_workspace.") }),
+      inputSchema: TOOL_SCHEMAS.close_workspace,
       outputSchema: z.object({
         workspace: z.object({
           workspaceId: z.string(),
@@ -1647,17 +1575,12 @@ async function createMcpServer(
       ]
         .filter(Boolean)
         .join(" "),
-      inputSchema: z.object({
-        workspaceId: z.string().describe("Workspace identifier returned by open_workspace."),
-        path: z
-          .string()
-          .describe(
-            config.skillsEnabled
-              ? "File path to read, relative to the workspace root. May also be an advertised skill path from open_workspace skills."
-              : "File path to read, relative to the workspace root.",
-          ),
-        offset: z.number().int().positive().optional().describe("1-indexed line number to start reading from."),
-        limit: z.number().int().positive().optional().describe("Maximum number of lines to read."),
+      inputSchema: TOOL_SCHEMAS.read_file.extend({
+        path: TOOL_SCHEMAS.read_file.shape.path.describe(
+          config.skillsEnabled
+            ? "File path to read, relative to the workspace root. May also be an advertised skill path from open_workspace skills."
+            : "File path to read, relative to the workspace root.",
+        ),
       }),
       outputSchema: resultOutputSchema(),
       ...toolWidgetDescriptorMeta(config, "read", workspaceAppUri),
@@ -1698,34 +1621,7 @@ async function createMcpServer(
       title: "Multi read",
       description:
         "Read multiple files inside an open workspace in one round-trip. Prefer this over N× read_file when you need several files. Each entry is relative to the workspace root and supports offset/limit like read_file. Call open_workspace first and pass workspaceId. Per-file allowlist and audit are applied; partial success is success.",
-      inputSchema: z.object({
-        workspaceId: z.string().describe("Workspace identifier returned by open_workspace."),
-        reads: z
-          .array(
-            z.object({
-              path: z.string().describe("File path to read, relative to the workspace root."),
-              offset: z.number().int().positive().optional().describe("1-indexed line number to start reading from."),
-              limit: z.number().int().positive().optional().describe("Maximum number of lines to read."),
-            }),
-          )
-          .min(1)
-          .max(20)
-          .describe("Files to read (1-20). Each supports offset/limit."),
-        maxBytesPerFile: z
-          .number()
-          .int()
-          .positive()
-          .max(2_000_000)
-          .optional()
-          .describe("Max bytes per file before truncation (default 256000)."),
-        maxTotalBytes: z
-          .number()
-          .int()
-          .positive()
-          .max(10_000_000)
-          .optional()
-          .describe("Max total bytes across all files (default 1000000)."),
-      }),
+      inputSchema: TOOL_SCHEMAS.multi_read,
       outputSchema: resultOutputSchema({
         results: z.array(
           z.object({
@@ -1757,11 +1653,7 @@ async function createMcpServer(
     {
       title: "Write file",
       description: `Create or completely overwrite a file inside an open workspace. Prefer ${toolNames.edit} for targeted changes to existing files. Call open_workspace first and pass workspaceId.`,
-      inputSchema: z.object({
-        workspaceId: z.string().describe("Workspace identifier returned by open_workspace."),
-        path: z.string().describe("File path to write, relative to the workspace root."),
-        content: z.string().describe("Complete new file content."),
-      }),
+      inputSchema: TOOL_SCHEMAS.write_file,
       outputSchema: resultOutputSchema(),
       ...toolWidgetDescriptorMeta(config, "write", workspaceAppUri),
       annotations: toolAnnotationsForProfile(config.annotationProfile, WRITE_TOOL_ANNOTATIONS, {
@@ -1782,18 +1674,7 @@ async function createMcpServer(
     {
       title: "Edit file",
       description: `Edit one file inside an open workspace by replacing exact text blocks. Prefer this over ${toolNames.write} for targeted changes. Each oldText must match a unique, non-overlapping region of the original file; merge nearby changes into one edit and keep oldText as small as possible while still unique. Call open_workspace first and pass workspaceId.`,
-      inputSchema: z.object({
-        workspaceId: z.string().describe("Workspace identifier returned by open_workspace."),
-        path: z.string().describe("File path to edit, relative to the workspace root."),
-        edits: z
-          .array(
-            z.object({
-              oldText: z.string().describe("Exact text to replace. Must match uniquely in the original file."),
-              newText: z.string().describe("Replacement text."),
-            }),
-          )
-          .min(1),
-      }),
+      inputSchema: TOOL_SCHEMAS.edit_file.extend({ edits: TOOL_SCHEMAS.edit_file.shape.edits.min(1) }),
       outputSchema: resultOutputSchema({
         status: z.literal("applied"),
       }),
@@ -1816,21 +1697,7 @@ async function createMcpServer(
         title: "Show changes",
         description:
           "Show aggregate file changes in an open workspace since the last shown checkpoint or since the workspace was opened. After you create, edit, or overwrite files, call this once when the related file changes are complete so the user can inspect the combined diff.",
-        inputSchema: z.object({
-          workspaceId: z.string().describe("Workspace identifier returned by open_workspace."),
-          since: z
-            .enum(["last_shown", "workspace_open"])
-            .optional()
-            .describe(
-              "Defaults to last_shown. Use workspace_open to compare against the initial open_workspace checkpoint.",
-            ),
-          markReviewed: z
-            .boolean()
-            .optional()
-            .describe(
-              "Defaults to true. When true, advances the last shown checkpoint to the current workspace state.",
-            ),
-        }),
+        inputSchema: TOOL_SCHEMAS.show_changes,
         outputSchema: resultOutputSchema(),
         ...toolWidgetDescriptorMeta(config, "show_changes", workspaceAppUri),
         annotations: READ_ONLY_TOOL_ANNOTATIONS,
@@ -1864,12 +1731,7 @@ async function createMcpServer(
         title: config.toolNaming === "short" ? "Grep" : "Grep files",
         description:
           "Search file contents inside an open workspace. Use this before broad reads when looking for symbols, text, or usage sites. Respects project ignore rules. Call open_workspace first and pass workspaceId.",
-        inputSchema: z.object({
-          workspaceId: z.string().describe("Workspace identifier returned by open_workspace."),
-          pattern: z.string().describe("Search pattern."),
-          path: z.string().optional().describe("Optional path or glob scope relative to the workspace root."),
-          include: z.string().optional().describe("Optional include glob."),
-        }),
+        inputSchema: TOOL_SCHEMAS.grep_files,
         outputSchema: resultOutputSchema(),
         ...toolWidgetDescriptorMeta(config, "search", workspaceAppUri),
         annotations: READ_ONLY_TOOL_ANNOTATIONS,
@@ -1889,11 +1751,7 @@ async function createMcpServer(
         title: config.toolNaming === "short" ? "Glob" : "Find files",
         description:
           "Find files by glob pattern inside an open workspace. Use this to discover filenames or narrow file sets before reading. Respects project ignore rules. Call open_workspace first and pass workspaceId.",
-        inputSchema: z.object({
-          workspaceId: z.string().describe("Workspace identifier returned by open_workspace."),
-          pattern: z.string().describe("File glob pattern."),
-          path: z.string().optional().describe("Optional path scope relative to the workspace root."),
-        }),
+        inputSchema: TOOL_SCHEMAS.find_files,
         outputSchema: resultOutputSchema(),
         ...toolWidgetDescriptorMeta(config, "search", workspaceAppUri),
         annotations: READ_ONLY_TOOL_ANNOTATIONS,
@@ -1913,10 +1771,7 @@ async function createMcpServer(
         title: config.toolNaming === "short" ? "Ls" : "List directory",
         description:
           "List a directory inside an open workspace. Use this for directory inspection before reading files. Call open_workspace first and pass workspaceId.",
-        inputSchema: z.object({
-          workspaceId: z.string().describe("Workspace identifier returned by open_workspace."),
-          path: z.string().describe("Directory path to list, relative to the workspace root."),
-        }),
+        inputSchema: TOOL_SCHEMAS.list_directory,
         outputSchema: resultOutputSchema(),
         ...toolWidgetDescriptorMeta(config, "directory", workspaceAppUri),
         annotations: READ_ONLY_TOOL_ANNOTATIONS,
@@ -1938,17 +1793,7 @@ async function createMcpServer(
       description: config.minimalTools
         ? `Execute a bounded non-interactive Bash command directly on the DevSpace host. Use it for inspection, targeted changes, dependency commands, quick builds/tests, git, and system commands. Prefer terminal_start for installers, substantial builds, upgrades, long test suites, or anything that should survive an MCP/network interruption. The command runs unfiltered as the DevSpace service account without a terminal or input stream. In minimal tool mode, use command-line tools such as rg, find, and ls for inspection. Returns combined stdout and stderr; a nonzero exit or timeout is an error.`
         : `Execute a bounded non-interactive Bash command directly on the DevSpace host. Use it for inspection, targeted changes, dependency commands, quick builds/tests, git, and system commands. Prefer terminal_start for installers, substantial builds, upgrades, long test suites, or anything that should survive an MCP/network interruption. The command runs unfiltered as the DevSpace service account without a terminal or input stream. Returns combined stdout and stderr; a nonzero exit or timeout is an error.`,
-      inputSchema: z.object({
-        workspaceId: z.string().describe("Workspace identifier returned by open_workspace."),
-        command: z.string().describe("Bash command to execute directly on the DevSpace host."),
-        workingDirectory: z
-          .string()
-          .optional()
-          .describe(
-            "Starting directory relative to the workspace root. Defaults to the workspace root; it does not confine the command to that directory.",
-          ),
-        timeout: z.number().positive().max(300).optional().describe("Timeout in seconds. Defaults to 30, max 300."),
-      }),
+      inputSchema: TOOL_SCHEMAS.run_shell,
       outputSchema: resultOutputSchema(),
       ...toolWidgetDescriptorMeta(config, "shell", workspaceAppUri),
       annotations: toolAnnotationsForProfile(config.annotationProfile, SHELL_TOOL_ANNOTATIONS),
@@ -1980,15 +1825,7 @@ async function createMcpServer(
       title: "Start terminal",
       description:
         "Start a persistent terminal session in an open workspace. Prefer this for installers, substantial builds, upgrades, long test suites, interactive programs, and processes that must keep running across MCP or network interruptions. The process is detached from this MCP request and may survive DevSpace restart when user-systemd is available.",
-      inputSchema: z.object({
-        workspaceId: z.string(),
-        command: z.string().min(1),
-        workingDirectory: z.string().optional(),
-        cols: z.number().int().min(40).max(400).optional(),
-        rows: z.number().int().min(10).max(200).optional(),
-        shellMode: z.enum(["service", "login"]).optional(),
-        retainOnWorkspaceClose: z.boolean().optional(),
-      }),
+      inputSchema: TOOL_SCHEMAS.terminal_start,
       outputSchema: z.object({ terminal: terminalOutputSchema }),
       ...toolWidgetDescriptorMeta(config, "shell", workspaceAppUri),
       annotations: toolAnnotationsForProfile(config.annotationProfile, SHELL_TOOL_ANNOTATIONS),
@@ -2005,12 +1842,7 @@ async function createMcpServer(
     {
       title: "Read terminal",
       description: "Capture the current screen or bounded history from a persistent terminal session.",
-      inputSchema: z.object({
-        workspaceId: z.string(),
-        terminalId: z.string(),
-        mode: z.enum(["screen", "history"]).optional(),
-        lines: z.number().int().min(1).max(2000).optional(),
-      }),
+      inputSchema: TOOL_SCHEMAS.terminal_read,
       outputSchema: z.object({ terminal: terminalOutputSchema, output: z.string(), truncated: z.boolean() }),
       ...toolWidgetDescriptorMeta(config, "shell", workspaceAppUri),
       annotations: READ_ONLY_TOOL_ANNOTATIONS,
@@ -2027,13 +1859,7 @@ async function createMcpServer(
     {
       title: "Write terminal",
       description: "Send literal text, control keys, or Enter to a persistent terminal session.",
-      inputSchema: z.object({
-        workspaceId: z.string(),
-        terminalId: z.string(),
-        text: z.string().optional(),
-        keys: z.array(z.string()).max(32).optional(),
-        submit: z.boolean().optional(),
-      }),
+      inputSchema: TOOL_SCHEMAS.terminal_write,
       outputSchema: z.object({ terminal: terminalOutputSchema }),
       ...toolWidgetDescriptorMeta(config, "shell", workspaceAppUri),
       annotations: toolAnnotationsForProfile(config.annotationProfile, SHELL_TOOL_ANNOTATIONS),
@@ -2050,12 +1876,7 @@ async function createMcpServer(
     {
       title: "Resize terminal",
       description: "Resize a persistent terminal session.",
-      inputSchema: z.object({
-        workspaceId: z.string(),
-        terminalId: z.string(),
-        cols: z.number().int().min(40).max(400),
-        rows: z.number().int().min(10).max(200),
-      }),
+      inputSchema: TOOL_SCHEMAS.terminal_resize,
       outputSchema: z.object({ terminal: terminalOutputSchema }),
       ...toolWidgetDescriptorMeta(config, "shell", workspaceAppUri),
       annotations: toolAnnotationsForProfile(config.annotationProfile, {
@@ -2077,7 +1898,7 @@ async function createMcpServer(
     {
       title: "Terminal status",
       description: "List persistent terminals for a workspace or inspect one terminal.",
-      inputSchema: z.object({ workspaceId: z.string(), terminalId: z.string().optional() }),
+      inputSchema: TOOL_SCHEMAS.terminal_status,
       outputSchema: z.object({ terminals: z.array(terminalOutputSchema) }),
       ...toolWidgetDescriptorMeta(config, "shell", workspaceAppUri),
       annotations: READ_ONLY_TOOL_ANNOTATIONS,
@@ -2094,7 +1915,7 @@ async function createMcpServer(
     {
       title: "Close terminal",
       description: "Stop and close a persistent terminal session.",
-      inputSchema: z.object({ workspaceId: z.string(), terminalId: z.string(), force: z.boolean().optional() }),
+      inputSchema: TOOL_SCHEMAS.terminal_close,
       outputSchema: z.object({ terminal: terminalOutputSchema }),
       ...toolWidgetDescriptorMeta(config, "shell", workspaceAppUri),
       annotations: toolAnnotationsForProfile(config.annotationProfile, {

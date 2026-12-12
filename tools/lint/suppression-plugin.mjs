@@ -1,5 +1,5 @@
 /**
- * Oxlint JS plugin enforcing DevSpace's lint-suppression rules (`docs/coding-guidelines.md`):
+ * Oxlint JS plugin enforcing DevSpace's lint-suppression rules:
  * - Use `oxlint-disable-next-line` or `oxlint-disable-line` (never `eslint-disable*` or
  *   whole-file/block `oxlint-disable`).
  * - Name at least one specific rule and explain why after `--`.
@@ -48,8 +48,7 @@ export default {
                 context.report({
                   node: reportNode,
                   loc: scope ? comment.loc : { line: 1, column: 0 },
-                  message:
-                    "Use `oxlint-disable-next-line <rule> -- <reason>` instead of `eslint-disable*` (docs/coding-guidelines.md).",
+                  message: "Use `oxlint-disable-next-line <rule> -- <reason>` instead of `eslint-disable*`.",
                 });
                 continue;
               }
@@ -59,7 +58,7 @@ export default {
                   node: reportNode,
                   loc: { line: 1, column: 0 },
                   message:
-                    "Do not use whole-file or block `oxlint-disable`; suppress a single line with `oxlint-disable-next-line <rule> -- <reason>` (docs/coding-guidelines.md).",
+                    "Do not use whole-file or block `oxlint-disable`; suppress a single line with `oxlint-disable-next-line <rule> -- <reason>`.",
                 });
                 continue;
               }
@@ -68,10 +67,7 @@ export default {
               if (!rules) {
                 context.report({
                   node: comment,
-                  message:
-                    "Specify the lint rule name in `oxlint-disable" +
-                    scope +
-                    " <rule> -- <reason>` (docs/coding-guidelines.md).",
+                  message: "Specify the lint rule name in `oxlint-disable" + scope + " <rule> -- <reason>`.",
                 });
                 continue;
               }
@@ -84,7 +80,7 @@ export default {
                     scope +
                     " " +
                     rules +
-                    " -- <reason>` (docs/coding-guidelines.md).",
+                    " -- <reason>`.",
                 });
               }
             }

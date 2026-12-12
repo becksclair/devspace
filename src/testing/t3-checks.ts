@@ -242,6 +242,8 @@ function iso(ms: number): string {
 // Catalog: B2, B3, B12 (schema), B15 (schema), B17
 // ---------------------------------------------------------------------------------------------
 
+export const WEBHOOK_TOOLS = ["t3_subscribe_webhook", "t3_unsubscribe_webhook", "t3_list_webhooks"];
+
 export interface CatalogTool {
   name: string;
   description?: string;
@@ -262,14 +264,19 @@ export interface CatalogTool {
  */
 export function checkCatalog(
   tools: CatalogTool[],
-  options: { baseline?: ReadonlySet<string>; live?: boolean; annotationProfile?: "standard" | "trusted-owner" } = {},
+  options: {
+    baseline?: ReadonlySet<string>;
+    live?: boolean;
+    webhooks?: boolean;
+    annotationProfile?: "standard" | "trusted-owner";
+  } = {},
 ): void {
   const relaxed = (options.annotationProfile ?? "trusted-owner") === "trusted-owner";
   const baseline = options.baseline ?? new Set<string>();
   const added = tools.filter((tool) => !baseline.has(tool.name));
   assert.deepEqual(
     added.map((tool) => tool.name),
-    [...T3_TOOL_NAMES],
+    options.webhooks ? [...T3_TOOL_NAMES, ...WEBHOOK_TOOLS] : [...T3_TOOL_NAMES],
     "exactly the DevSpace T3 tools are exposed, in order",
   );
 
@@ -281,7 +288,8 @@ export function checkCatalog(
       assert.ok(!listed.has(name), `${name} must not be exposed`);
   }
 
-  for (const tool of added) {
+  // Webhook tools are registered by DevSpace after the bridge and have their own annotations and schemas.
+  for (const tool of added.slice(0, T3_TOOL_NAMES.length)) {
     const readOnly = READ_ONLY_T3_TOOLS.has(tool.name);
     if (tool.readOnly !== undefined) assert.equal(tool.readOnly, readOnly, `${tool.name} readOnly`);
     if (tool.annotations) {
