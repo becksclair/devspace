@@ -23,7 +23,7 @@ import { createGatewayServer, createServer, type T3EventsTestOptions } from "./s
 import { T3Bridge, t3SessionLabel } from "./t3-bridge.js";
 import { signWebhook } from "./t3-events/webhooks.js";
 import { FakeT3 } from "./testing/fake-t3.js";
-import { captureConsole, ok, waitFor } from "./testing/t3-checks.js";
+import { captureConsole, checkCatalog, ok, waitFor, WEBHOOK_TOOLS } from "./testing/t3-checks.js";
 
 const OWNER_TOKEN = "t3-events-e2e-owner-token-long-enough";
 const WHSEC = "whsec_MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
@@ -39,7 +39,6 @@ const TEST_SEAMS: T3EventsTestOptions = {
   quietWindowMs: QUIET_MS,
   maxCoalesceMs: MAX_MS,
 };
-const WEBHOOK_TOOLS = ["t3_subscribe_webhook", "t3_unsubscribe_webhook", "t3_list_webhooks"];
 
 process.env.DEVSPACE_WIDGETS = "off";
 process.env.DEVSPACE_LOG_LEVEL = "info";
@@ -1184,8 +1183,15 @@ async function gatewayMode(): Promise<void> {
   result(await rpc(origin, chatgpt.access, "events/subscribe", subscribeParams(hooks.url("/chatgpt"))));
 
   const client = await connect(origin, grok.access);
-  const names = (await client.listTools()).tools.map((tool) => tool.name);
-  for (const name of WEBHOOK_TOOLS) assert.ok(names.includes(name), `gateway lists ${name}`);
+  const disabled = await connect(origin, grok.access, { "x-disabled-capabilities": "t3" });
+  const baseline = new Set((await disabled.listTools()).tools.map((tool) => tool.name));
+  await disabled.close();
+
+  checkCatalog((await client.listTools()).tools, {
+    baseline,
+    webhooks: running.config.t3.events.enabled,
+    annotationProfile: running.config.annotationProfile,
+  });
   await ok(caller(client), "t3_subscribe_webhook", { url: hooks.url("/grok"), secret: HEX_SECRET });
   assert.equal((await health(origin)).t3EventsActiveSubscriptions, 2);
 
