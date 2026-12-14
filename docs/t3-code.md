@@ -16,7 +16,7 @@ full access to this machine through T3. See [Security](#security).
 
 - T3 Code running on the same machine as the DevSpace process that serves the tools. In gateway mode that is the gateway host; remote nodes are not involved.
 - The T3 CLI at `~/.t3/bin/t3`. The defaults assume DevSpace runs as the OS user that runs T3 Code.
-- Verified against T3 Code `v0.1.16-nightly.20261211.6081` with Claude Haiku. T3 Code ships nightly; run the live suite after T3 updates that touch MCP or auth.
+- Verified against T3 Code `v0.1.17-nightly.20261214.6183` with Claude Haiku. T3 Code ships nightly; run the live suite after T3 updates that touch MCP or auth.
 
 ### Settings
 
@@ -72,6 +72,17 @@ the list row and `t3_thread_read` detail carry `readOnly: true`. T3 refuses mess
 When `t3_thread_send` steers a running turn, `read` says whether the agent has read the message yet.
 Other deliveries omit the flag. To follow a launched thread, use `t3_thread_wait` or `t3_inbox`.
 DevSpace omits `notifyOnCompletion` from `t3_thread_launch` because only a calling T3 thread can receive the wake.
+
+Use `orchestrator_capabilities` with `refresh: true` to recheck the provider catalogs before choosing a model.
+When launching a new worktree, omit `workspaceStrategy.baseRef` to use the project's default branch.
+For a specific base, name it explicitly and set `startFromOrigin: true` for a remote branch.
+
+### Reading messages
+
+By default, `t3_thread_read` returns the latest six messages in chronological order. For older messages,
+pass `earlierPosition` as `beforePosition`. To start at the beginning, pass `afterPosition: -1` and
+continue with `afterPosition` set to `nextPosition` while `hasMore` is true. T3 now omits unused
+`earlierPosition` and `nextTextOffset` fields. DevSpace keeps both as `null` when absent.
 
 ### Connection and retries
 
