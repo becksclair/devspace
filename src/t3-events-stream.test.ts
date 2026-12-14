@@ -8,7 +8,7 @@ import { T3Bridge } from "./t3-bridge.js";
 import { T3EventStore, type T3Milestone } from "./t3-events/store.js";
 import { T3_EVENT_STREAM_NAMES, T3EventStreamFollower, type T3EventStreamGap } from "./t3-events/stream-follower.js";
 import { FakeT3 } from "./testing/fake-t3.js";
-import { ok, pairingCount, waitFor } from "./testing/t3-checks.js";
+import { forwarded, ok, pairingCount, waitFor } from "./testing/t3-checks.js";
 
 const stateDir = await mkdtemp(join(tmpdir(), "devspace-t3-events-stream-"));
 const fake = await FakeT3.start({ completionDelayMs: 5 });
@@ -368,7 +368,14 @@ try {
   assert.equal(finished?.preview, "Final reply");
 
   now = Date.now();
+  const recoveryMark = fake.calls.length;
   const afterSettled = await reader(bridge, "oauth:during-turn");
+  const recoveryPages = forwarded(fake, "t3_thread_read", recoveryMark).filter(
+    (args) => args.threadId === progressThread && args.view === "activity" && args.itemId === undefined,
+  );
+  assert.equal(recoveryPages[0]?.runLimit, 5);
+  assert.equal(recoveryPages[1]?.runLimit, undefined);
+
   const recovered = (afterSettled.new as Array<{ threadId: string; updates?: string[] }>).find(
     (entry) => entry.threadId === progressThread,
   );
