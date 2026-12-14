@@ -59,8 +59,6 @@ const WAIT_MAX_MS = 25_000;
 const WAIT_TIMEOUT_DESCRIPTION = `Default ${WAIT_DEFAULT_MS}, max ${WAIT_MAX_MS}.`;
 const READ_DEFAULT_LIMIT = 6;
 const READ_DEFAULT_MAX_CHARS = 1_500;
-const TAIL_INITIAL_WINDOW = 40;
-const TAIL_MAX_WIDENINGS = 3;
 const TAIL_MAX_PAGES = 40;
 const PROJECT_MAX_PAGES = 20;
 const INBOX_DEFAULT_LIMIT = 8;
@@ -277,7 +275,7 @@ const TOOL_SPECS: Record<string, ToolSpec> = {
     title: "List T3 models",
     readOnly: true,
     summary:
-      "List the agent providers and models T3 Code can run, with each model's options. The list is short; `search` finds other models.",
+      "List the agent providers and models T3 Code can run, with each model's options. Use `search` to find other models and `refresh: true` to recheck provider catalogs.",
     note: "Name models to the user by their `label`. A provider with `constraints` cannot run now; do not pick its models. Use a provider's `providerInstanceId` as `instanceId` and a model's `id` as `model` in t3_thread_launch or t3_thread_configure `modelSelection`.",
     ownDescription: true,
   },
@@ -1755,57 +1753,17 @@ export class T3Bridge {
     });
   }
 
-  /**
-   * Latest `limit` items. T3 pages forward from the start, so read the detail for `itemCount` and
-   * page from `itemCount - window`, widening the window while too few items were found.
-   */
+  /** T3 starts with the latest page. Walk backward if its item or byte limit cut the page short. */
   private async tailRead(
     label: string,
     threadId: string,
     options: { limit: number; maxCharsPerItem: number; view: unknown },
     signal?: AbortSignal,
   ): Promise<{ thread: Args; items: Args[]; olderAvailable: boolean; note: unknown }> {
-    const detail = await this.invokeData(label, "t3_thread_read", { threadId, limit: 1, maxCharsPerItem: 1 }, signal);
-    const thread = isRecord(detail.thread) ? detail.thread : {};
-    const itemCount = typeof thread.itemCount === "number" ? thread.itemCount : 0;
-    let window = TAIL_INITIAL_WINDOW;
-    for (let widenings = 0; ; widenings++) {
-      // The window starts at position `itemCount - window`. afterPosition is exclusive, so it is one
-      // before that start; omit it to include position 0 when the window covers the thread.
-      const start = itemCount - window;
-      const afterPosition = start > 0 ? start - 1 : undefined;
-      const { items, total, earlierInView, note } = await this.collectAfter(
-        label,
-        threadId,
-        afterPosition,
-        options,
-        signal,
-      );
-      if (total >= options.limit || afterPosition === undefined || widenings >= TAIL_MAX_WIDENINGS) {
-        // Older items exist in this view when the scan found more than it kept, or T3 reports items
-        // before the first one found. A window with nothing in view cannot tell, so it says yes.
-        const olderAvailable = total > options.limit || earlierInView || (afterPosition !== undefined && total === 0);
-
-        return { thread, items, olderAvailable, note };
-      }
-
-      window *= 4;
-    }
-  }
-
-  private async collectAfter(
-    label: string,
-    threadId: string,
-    afterPosition: number | undefined,
-    options: { limit: number; maxCharsPerItem: number; view: unknown },
-    signal?: AbortSignal,
-  ): Promise<{ items: Args[]; total: number; earlierInView: boolean; note: unknown }> {
     const items: Args[] = [];
-    let total = 0;
-    let earlierInView = false;
-    // T3 explains how to read the rest of cut-off items; any page that cut one off carries it.
+    let thread: Args = {};
+    let beforePosition: number | undefined;
     let note: unknown;
-    let cursor = afterPosition;
     for (let page = 0; page < TAIL_MAX_PAGES; page++) {
       const data = await this.invokeData(
         label,
@@ -1813,29 +1771,26 @@ export class T3Bridge {
         {
           threadId,
           view: options.view,
-          limit: 100,
+          limit: Math.min(100, options.limit - items.length),
           maxCharsPerItem: options.maxCharsPerItem,
-          ...(cursor !== undefined ? { afterPosition: cursor } : {}),
+          ...(beforePosition !== undefined ? { beforePosition } : {}),
         },
         signal,
       );
-      const pageItems = records(data.items);
+      if (page === 0 && isRecord(data.thread)) thread = data.thread;
       note ??= data.note;
-      // T3 sets `earlierPosition` when items in this view precede the first one it returned.
-      if (page === 0) earlierInView = typeof data.earlierPosition === "number";
-      for (const item of pageItems) {
-        items.push(item);
-        total += 1;
-        if (items.length > options.limit) items.shift();
-      }
-      const next = data.nextPosition;
-      if (data.hasMore !== true || pageItems.length === 0 || typeof next !== "number") break;
-      if (cursor !== undefined && next <= cursor) break;
 
-      cursor = next;
+      const batch = records(data.items);
+      const earlier = data.earlierPosition;
+      if (!batch.length || (beforePosition !== undefined && typeof earlier === "number" && earlier >= beforePosition))
+        break;
+
+      items.unshift(...batch);
+      beforePosition = typeof earlier === "number" ? earlier : undefined;
+      if (beforePosition === undefined || items.length >= options.limit) break;
     }
 
-    return { items, total, earlierInView, note };
+    return { thread, items, olderAvailable: beforePosition !== undefined, note };
   }
 
   // -- inbox -----------------------------------------------------------------------------------
@@ -2225,7 +2180,15 @@ export class T3Bridge {
         const data = await this.invokeData(
           T3_INBOX_TOOL,
           "t3_thread_read",
-          { threadId, view: "activity", limit: 40, maxCharsPerItem: 1024, beforePosition },
+          {
+            threadId,
+            view: "activity",
+            limit: 40,
+            maxCharsPerItem: 1024,
+            beforePosition,
+            // T3 now defaults to one run. Keep the inbox's five-run recovery window.
+            ...(page === 0 && includeSettledRuns ? { runLimit: 5 } : {}),
+          },
           signal,
         );
         if (page === 0) {
