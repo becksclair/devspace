@@ -120,7 +120,7 @@ interface PullRequestTarget {
 }
 
 interface PullRequestLink extends PullRequestTarget {
-  watching: boolean;
+  watchStartedAt: string | null;
   /** Link order, for the listing. */
   linked: number;
 }
@@ -2867,9 +2867,22 @@ export class FakeT3 {
       number: link.number,
       url: link.url,
       source: "agent",
-      watching: link.watching,
+      watching: link.watchStartedAt !== null,
       ...this.factsOf(link),
       stack: null,
+    };
+  }
+
+  private threadPullRequestEntry(link: PullRequestLink): JsonObject {
+    return {
+      host: link.host,
+      repository: link.repository,
+      number: link.number,
+      url: link.url,
+      source: "agent",
+      state: this.factsOf(link).state,
+      watching: link.watchStartedAt !== null,
+      watchStartedAt: link.watchStartedAt,
     };
   }
 
@@ -2886,7 +2899,8 @@ export class FakeT3 {
       thread.pullRequests.some((link) => pullRequestKey(link) === pullRequestKey(target));
     const alreadyLinked = targets.filter(isLinked);
     const fresh = targets.filter((target) => !isLinked(target));
-    for (const target of fresh) thread.pullRequests.push({ ...target, watching: false, linked: ++this.linkCounter });
+    for (const target of fresh)
+      thread.pullRequests.push({ ...target, watchStartedAt: null, linked: ++this.linkCounter });
 
     return {
       linked: numbersByRepository(fresh),
@@ -2968,7 +2982,7 @@ export class FakeT3 {
     }
 
     let link = thread.pullRequests.find((entry) => pullRequestKey(entry) === pullRequestKey(target));
-    const wasWatching = link?.watching === true;
+    const wasWatching = link?.watchStartedAt != null;
     if (watching) {
       const { state } = this.factsOf(target);
       if (state === "merged" || (state === "closed" && !wasWatching)) {
@@ -2985,11 +2999,11 @@ export class FakeT3 {
       }
 
       if (!link) {
-        link = { ...target, watching: false, linked: ++this.linkCounter };
+        link = { ...target, watchStartedAt: null, linked: ++this.linkCounter };
         thread.pullRequests.push(link);
       }
     }
-    if (link) link.watching = watching;
+    if (link) link.watchStartedAt = watching ? (link.watchStartedAt ?? nowIso()) : null;
     const checksState = watching && !wasWatching ? this.pullRequestChecks.get(pullRequestKey(target)) : undefined;
 
     return {
@@ -2997,7 +3011,7 @@ export class FakeT3 {
       repository: target.repository,
       number: target.number,
       url: target.url,
-      watching: link?.watching === true,
+      watching: link?.watchStartedAt != null,
       wasWatching,
       ...(checksState ? { checksState } : {}),
       // Since v0.1.16-nightly.20261210.6030, so a caller knows the thread is not back in the inbox yet.
@@ -3702,7 +3716,7 @@ export class FakeT3 {
       ...(open.length
         ? {
             openPullRequestCount: open.length,
-            pullRequests: open.slice(0, 5).map((link) => this.pullRequestEntry(link)),
+            pullRequests: open.slice(0, 5).map((link) => this.threadPullRequestEntry(link)),
           }
         : {}),
       titleRegeneration: thread.titleRegeneration ? { ...thread.titleRegeneration } : null,

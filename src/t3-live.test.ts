@@ -846,9 +846,31 @@ async function sampleExpansionShapes(call: T3Call, title: string, modelSelection
       },
       60_000,
     );
+    const checkWatchDetail = async (watching: boolean): Promise<void> => {
+      const read = await ok(call, "t3_thread_read", { threadId, limit: 1 });
+      const [entry] = records((read.thread as Json).pullRequests);
+      assert.ok(entry, "the open pull request appears in the latest thread detail");
+      assert.deepEqual(Object.keys(entry).sort(), [
+        "host",
+        "number",
+        "repository",
+        "source",
+        "state",
+        "url",
+        "watchStartedAt",
+        "watching",
+      ]);
+      assert.equal(entry.watching, watching);
+
+      if (watching) assert.equal(typeof entry.watchStartedAt, "string");
+      else assert.equal(entry.watchStartedAt, null);
+    };
+
     watchAttempted = true;
     const watched = await ok(call, "watch_pull_request", { threadId, url: CONTRACT_PULL_REQUEST });
+    await checkWatchDetail(true);
     const unwatched = await ok(call, "unwatch_pull_request", { threadId, url: CONTRACT_PULL_REQUEST });
+    await checkWatchDetail(false);
     const ended = await ok(call, "watch_pull_request", { threadId, url: CONTRACT_ENDED_PULL_REQUEST });
     // A watch T3 armed anyway is removed (and its removal checked) in `finally`.
     watchAttempted = unwatched.watching !== false || ended.watching !== false;
