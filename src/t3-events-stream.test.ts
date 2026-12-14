@@ -373,7 +373,9 @@ try {
   const recoveryPages = forwarded(fake, "t3_thread_read", recoveryMark).filter(
     (args) => args.threadId === progressThread && args.view === "activity" && args.itemId === undefined,
   );
+  assert.equal(recoveryPages[0]?.beforePosition, undefined);
   assert.equal(recoveryPages[0]?.runLimit, 5);
+  assert.equal(typeof recoveryPages[1]?.beforePosition, "number");
   assert.equal(recoveryPages[1]?.runLimit, undefined);
 
   const recovered = (afterSettled.new as Array<{ threadId: string; updates?: string[] }>).find(

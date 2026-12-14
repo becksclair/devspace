@@ -746,7 +746,13 @@ async function checkReadPaging(call: T3Call, sample: ShapeSample): Promise<void>
   const [first, ...rest] = positions;
   const last = positions.at(-1)!;
 
-  const page = async (args: Json, expected: number[], hasMore: boolean, earlier?: number): Promise<void> => {
+  const page = async (
+    args: Json,
+    expected: number[],
+    hasMore: boolean,
+    earlier?: number,
+    recentRuns = 0,
+  ): Promise<void> => {
     const data = await ok(call, "t3_thread_read", { threadId: sample.threadId, view: "messages", limit: 5, ...args });
     const items = records(data.items);
     assert.deepEqual(
@@ -756,15 +762,14 @@ async function checkReadPaging(call: T3Call, sample: ShapeSample): Promise<void>
     assert.equal(data.hasMore, hasMore);
     assert.equal(data.nextPosition, expected.at(-1) ?? null);
     assert.equal(data.earlierPosition, earlier, "omit earlierPosition unless earlier messages exist");
-    assert.equal(
-      records(data.recentRuns).length,
-      args.afterPosition === undefined && args.beforePosition === undefined ? 1 : 0,
-    );
+    assert.equal(records(data.recentRuns).length, recentRuns);
 
     for (const item of items) assert.ok(!("nextTextOffset" in item), "complete items omit nextTextOffset");
   };
 
-  await page({ limit: 1 }, [last], false, last);
+  await page({ limit: 1 }, [last], false, last, 1);
+  await page({ beforePosition: Number.MAX_SAFE_INTEGER }, positions, false, undefined, 1);
+  await page({ beforePosition: last, runLimit: 5 }, positions.slice(0, -1), true, undefined, 1);
   await page({ afterPosition: -1 }, positions, false);
   await page({ afterPosition: first }, rest, false, rest[0]);
   await page({ afterPosition: last }, [], false);

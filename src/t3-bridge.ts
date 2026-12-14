@@ -2174,7 +2174,8 @@ export class T3Bridge {
     const settledRuns = new Set<string>();
     const inSettledRun = (item: Args) => typeof item.runId === "string" && settledRuns.has(item.runId);
     const updatedSince = (item: Args) => Date.parse(String(item.updatedAt)) > since;
-    let beforePosition = Number.MAX_SAFE_INTEGER;
+    // Start on the latest page and use its cursor for older activity.
+    let beforePosition: number | undefined;
     try {
       for (let page = 0; page < TAIL_MAX_PAGES; page++) {
         const data = await this.invokeData(
@@ -2185,7 +2186,7 @@ export class T3Bridge {
             view: "activity",
             limit: 40,
             maxCharsPerItem: 1024,
-            beforePosition,
+            ...(beforePosition !== undefined ? { beforePosition } : {}),
             // T3 now defaults to one run. Keep the inbox's five-run recovery window.
             ...(page === 0 && includeSettledRuns ? { runLimit: 5 } : {}),
           },
@@ -2238,7 +2239,7 @@ export class T3Bridge {
         if (!items.some((item) => updatedSince(item) || inSettledRun(item))) break;
 
         const earlier = data.earlierPosition;
-        if (typeof earlier !== "number" || earlier >= beforePosition) break;
+        if (typeof earlier !== "number" || (beforePosition !== undefined && earlier >= beforePosition)) break;
 
         beforePosition = earlier;
       }
