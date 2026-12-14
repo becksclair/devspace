@@ -143,7 +143,8 @@ interface ThreadItem {
 interface ThreadReadResult {
   thread: ThreadSummary;
   items: ThreadItem[];
-  olderAvailable?: boolean;
+  olderAvailable: boolean;
+  earlierPosition: number | null;
 }
 interface LaunchResult {
   threadId: string;
@@ -703,6 +704,15 @@ async function findAndRead(run: ScenarioRun): Promise<Record<string, unknown>> {
   const last = read.items[read.items.length - 1];
   assert.equal(last.type, "assistant_message", "the latest item must be the assistant reply");
   assert.equal(last.text?.trim(), "OK");
+
+  const latest = await readThread(ctx, threadId, 1);
+  assert.deepEqual(latest.items, [last]);
+  assert.equal(latest.earlierPosition, last.position);
+
+  const first = await callTool<ThreadReadResult>(ctx, "t3_thread_read", { threadId, afterPosition: -1, limit: 1 });
+  assert.equal(first.items[0]?.type, "user_message");
+  assert.equal(first.earlierPosition, null);
+  assert.equal(first.olderAvailable, false);
 
   const list = await callTool<ThreadListResult>(ctx, "t3_thread_list", {});
   assert.ok(Array.isArray(list.threads), "t3_thread_list must return a threads array");

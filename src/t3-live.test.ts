@@ -112,6 +112,7 @@ const BRIDGE_PROPERTIES: Record<string, Record<string, string>> = {
     view: "string",
     afterPosition: "integer",
     beforePosition: "integer",
+    runLimit: "integer",
     limit: "integer",
     maxCharsPerItem: "integer",
   },
@@ -153,7 +154,7 @@ const BRIDGE_PROPERTIES: Record<string, Record<string, string>> = {
     title: "string",
     clientRequestId: "string",
   },
-  orchestrator_capabilities: { environmentId: "string", search: "string" },
+  orchestrator_capabilities: { environmentId: "string", search: "string", refresh: "boolean" },
   t3_project_create: {
     environmentId: "string",
     title: "string",
@@ -248,7 +249,7 @@ const REQUIRED_ENUM_VALUES: Record<string, string[]> = {
 const BRIDGE_READS = {
   listRow: ["threadId", "projectId", "title", "status", "settled", "snoozed", "updatedAt", "link"],
   listEnvelope: ["threads", "nextCursor", "total"],
-  readEnvelope: ["thread", "items", "nextPosition", "hasMore", "earlierPosition"],
+  readEnvelope: ["thread", "items", "nextPosition", "hasMore"],
   readThread: [
     "threadId",
     "projectId",
@@ -261,7 +262,7 @@ const BRIDGE_READS = {
     "link",
     "itemCount",
   ],
-  readItem: ["position", "itemId", "type", "createdBy", "text", "textTruncated", "nextTextOffset", "updatedAt"],
+  readItem: ["position", "itemId", "type", "createdBy", "text", "textTruncated", "updatedAt"],
   searchMatch: ["threadId", "projectId", "title", "source", "link"],
   projectRow: ["id", "title", "workspaceRoot"],
   waitResult: ["threadId", "runId", "status", "timedOut"],
@@ -738,27 +739,42 @@ async function rpcFailure(call: T3Call, tool: string, args: Json): Promise<Json>
  * first item; `beforePosition` returns the items just before it, oldest first; `earlierPosition`
  * is the first returned position while earlier items exist.
  */
-async function readPaging(call: T3Call, sample: ShapeSample): Promise<Json> {
+async function checkReadPaging(call: T3Call, sample: ShapeSample): Promise<void> {
   const positions = records(sample.read.items).map((item) => item.position as number);
   assert.ok(positions.length >= 2, "the sampled thread has at least two messages");
 
-  const page = async (args: Json): Promise<Json> => {
+  const [first, ...rest] = positions;
+  const last = positions.at(-1)!;
+
+  const page = async (
+    args: Json,
+    expected: number[],
+    hasMore: boolean,
+    earlier?: number,
+    recentRuns = 0,
+  ): Promise<void> => {
     const data = await ok(call, "t3_thread_read", { threadId: sample.threadId, view: "messages", limit: 5, ...args });
+    const items = records(data.items);
+    assert.deepEqual(
+      items.map((item) => item.position),
+      expected,
+    );
+    assert.equal(data.hasMore, hasMore);
+    assert.equal(data.nextPosition, expected.at(-1) ?? null);
+    assert.equal(data.earlierPosition, earlier, "omit earlierPosition unless earlier messages exist");
+    assert.equal(records(data.recentRuns).length, recentRuns);
 
-    return {
-      positions: records(data.items).map((item) => item.position),
-      earlierPosition: data.earlierPosition,
-      hasMore: data.hasMore,
-    };
+    for (const item of items) assert.ok(!("nextTextOffset" in item), "complete items omit nextTextOffset");
   };
 
-  return {
-    all: positions,
-    fromStart: await page({ afterPosition: -1 }),
-    afterFirst: await page({ afterPosition: positions[0] }),
-    beforeLast: await page({ beforePosition: positions.at(-1) }),
-    beforeFirst: await page({ beforePosition: positions[0] }),
-  };
+  await page({ limit: 1 }, [last], false, last, 1);
+  await page({ beforePosition: Number.MAX_SAFE_INTEGER }, positions, false, undefined, 1);
+  await page({ beforePosition: last, runLimit: 5 }, positions.slice(0, -1), true, undefined, 1);
+  await page({ afterPosition: -1 }, positions, false);
+  await page({ afterPosition: first }, rest, false, rest[0]);
+  await page({ afterPosition: last }, [], false);
+  await page({ beforePosition: last }, positions.slice(0, -1), true);
+  await page({ beforePosition: first }, [], true);
 }
 
 interface ExpansionSample {
@@ -830,9 +846,31 @@ async function sampleExpansionShapes(call: T3Call, title: string, modelSelection
       },
       60_000,
     );
+    const checkWatchDetail = async (watching: boolean): Promise<void> => {
+      const read = await ok(call, "t3_thread_read", { threadId, limit: 1 });
+      const [entry] = records((read.thread as Json).pullRequests);
+      assert.ok(entry, "the open pull request appears in the latest thread detail");
+      assert.deepEqual(Object.keys(entry).sort(), [
+        "host",
+        "number",
+        "repository",
+        "source",
+        "state",
+        "url",
+        "watchStartedAt",
+        "watching",
+      ]);
+      assert.equal(entry.watching, watching);
+
+      if (watching) assert.equal(typeof entry.watchStartedAt, "string");
+      else assert.equal(entry.watchStartedAt, null);
+    };
+
     watchAttempted = true;
     const watched = await ok(call, "watch_pull_request", { threadId, url: CONTRACT_PULL_REQUEST });
+    await checkWatchDetail(true);
     const unwatched = await ok(call, "unwatch_pull_request", { threadId, url: CONTRACT_PULL_REQUEST });
+    await checkWatchDetail(false);
     const ended = await ok(call, "watch_pull_request", { threadId, url: CONTRACT_ENDED_PULL_REQUEST });
     // A watch T3 armed anyway is removed (and its removal checked) in `finally`.
     watchAttempted = unwatched.watching !== false || ended.watching !== false;
@@ -1105,36 +1143,22 @@ async function contractAssertions(options: {
     const lastItem = records(real.read.items).at(-1);
     assert.equal(lastItem?.type, "assistant_message");
 
-    const paging = await readPaging(realCall, real);
-    const [first, ...rest] = paging.all as number[];
-    assert.deepEqual(
-      {
-        fromStart: paging.fromStart,
-        afterFirst: paging.afterFirst,
-        beforeLast: paging.beforeLast,
-        beforeFirst: paging.beforeFirst,
-      },
-      {
-        fromStart: { positions: paging.all, earlierPosition: null, hasMore: false },
-        afterFirst: { positions: rest, earlierPosition: rest[0], hasMore: false },
-        beforeLast: { positions: [first, ...rest.slice(0, -1)], earlierPosition: null, hasMore: true },
-        beforeFirst: { positions: [], earlierPosition: null, hasMore: true },
-      },
-      "t3_thread_read paging in T3",
-    );
+    await checkReadPaging(realCall, real);
+    await checkReadPaging(fakeCall, fake);
 
-    const fakePaging = await readPaging(fakeCall, fake);
-    const relative = (sample: Json): Json =>
-      JSON.parse(
-        JSON.stringify(sample, (_key, value: unknown) =>
-          typeof value === "number" ? (sample.all as number[]).indexOf(value) : value,
-        ),
-      ) as Json;
-    assert.deepEqual(relative(fakePaging), relative(paging), "t3_thread_read paging: the fake must page like T3");
+    // Cut-off items carry the offset for continuing the read and a note explaining it.
+    const truncatedNote = async (call: T3Call, sample: ShapeSample): Promise<unknown> => {
+      const data = await ok(call, "t3_thread_read", {
+        threadId: sample.threadId,
+        afterPosition: -1,
+        maxCharsPerItem: 1,
+      });
+      const [prompt] = records(data.items);
+      assert.equal(prompt?.textTruncated, true);
+      assert.equal(prompt?.nextTextOffset, 1);
 
-    // T3 explains how to read the rest of cut-off items in `note`, and the fake must say the same.
-    const truncatedNote = async (call: T3Call, sample: ShapeSample): Promise<unknown> =>
-      (await ok(call, "t3_thread_read", { threadId: sample.threadId, afterPosition: -1, maxCharsPerItem: 1 })).note;
+      return data.note;
+    };
     const realNote = await truncatedNote(realCall, real);
     assert.equal(typeof realNote, "string", "T3 notes a read with cut-off items");
     assert.equal(await truncatedNote(fakeCall, fake), realNote, "the fake must note cut-off items like T3");

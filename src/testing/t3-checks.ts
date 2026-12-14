@@ -334,6 +334,7 @@ export function checkCatalog(
       assert.ok(!("notifyOnCompletion" in properties), "only a calling thread can receive a completion wake");
       assert.ok("message" in properties && "scratch" in properties && "projectId" in properties);
     }
+    if (tool.name === "orchestrator_capabilities") assert.equal((properties.refresh as Json).type, "boolean");
     if (tool.name === "t3_thread_send") assert.match(description, /readOnly.*parentThreadId/);
     if (tool.name === "t3_pending_request") {
       assert.match(description, /keyed by each question's `id` whose value is the chosen option's `label`/);
@@ -1123,10 +1124,10 @@ export async function checkReading(call: T3Call, fake: FakeT3): Promise<void> {
   assert.equal(latest.olderAvailable, true);
   assert.equal(latest.earlierPosition, items[0]!.position, "earlierPosition is the first returned item's position");
 
-  const reads = forwarded(fake, "t3_thread_read", mark);
-  assert.deepEqual(reads[0], { threadId, limit: 1, maxCharsPerItem: 1 }, "the detail read comes first");
-
-  for (const read of reads.slice(1)) assert.equal(read.maxCharsPerItem, 1500);
+  assert.deepEqual(forwarded(fake, "t3_thread_read", mark), [
+    { threadId, view: "messages", limit: 6, maxCharsPerItem: 1500 },
+  ]);
+  assert.equal(items[0]!.nextTextOffset, null, "complete items keep the bridge's null offset");
 
   assert.deepEqual(
     records((await ok(call, "t3_thread_read", { threadId, limit: 2 })).items).map((item) => item.text),
@@ -1191,7 +1192,34 @@ export async function checkReading(call: T3Call, fake: FakeT3): Promise<void> {
     "text offsets preserve surrogate pairs",
   );
 
-  // The tail window widens when the latest items are mostly activity.
+  // More than one T3 page, with gaps between messages and a truncation on the older page.
+  const many = fake.addThread({
+    title: "Reading across pages",
+    messages: Array.from({ length: 106 }, (_, index) => ({
+      role: "user" as const,
+      text: index === 1 ? "x".repeat(1600) : String(index),
+    })),
+  });
+  mark = fake.calls.length;
+  const multi = await ok(call, "t3_thread_read", { threadId: many.threadId, limit: 105 });
+  const batch = records(multi.items);
+  assert.equal(batch.length, 105);
+  assert.deepEqual(
+    batch.slice(1).map((item) => item.text),
+    Array.from({ length: 104 }, (_, index) => String(index + 2)),
+  );
+  assert.equal(batch[0]!.nextTextOffset, 1500);
+  assert.match(String(multi.note), /textOffset=nextTextOffset/);
+  assert.equal(multi.earlierPosition, batch[0]!.position);
+  assert.deepEqual(
+    forwarded(fake, "t3_thread_read", mark).map(({ limit, beforePosition }) => [limit, beforePosition]),
+    [
+      [100, undefined],
+      [5, batch[5]!.position],
+    ],
+  );
+
+  // Activity between messages does not count toward the page size.
   const sparse = fake.addThread({
     title: "Reading sparse thread",
     messages: Array.from({ length: 30 }, (_, index) => ({ role: "assistant" as const, text: `note ${index}` })),
@@ -1203,17 +1231,11 @@ export async function checkReading(call: T3Call, fake: FakeT3): Promise<void> {
   );
   assert.equal(sparseRead.olderAvailable, false);
 
-  // The tail window can leave out leading items that are not in the view. Only items in the view
-  // count as older: without one, no backward cursor; with one, the cursor reaches it.
+  // Only items in the requested view count as earlier.
   const assistants = Array.from({ length: 20 }, (_, index) => ({ role: "assistant" as const, text: `step ${index}` }));
   const tailMessages = [...assistants, { role: "user" as const, text: "last" }];
   const noPrefix = fake.addThread({ title: "Reading activity prefix", messages: tailMessages });
-  mark = fake.calls.length;
   const noPrefixRead = await ok(call, "t3_thread_read", { threadId: noPrefix.threadId, limit: 21 });
-  assert.ok(
-    forwarded(fake, "t3_thread_read", mark).some((read) => typeof read.afterPosition === "number"),
-    "the tail window starts after position 0",
-  );
   assert.equal(records(noPrefixRead.items).length, 21);
   assert.equal(noPrefixRead.olderAvailable, false, "only activity precedes the first message");
   assert.equal(noPrefixRead.earlierPosition, null);
@@ -1227,7 +1249,7 @@ export async function checkReading(call: T3Call, fake: FakeT3): Promise<void> {
     records(prefixedRead.items).map((item) => item.text),
     tailMessages.map((message) => message.text),
   );
-  assert.equal(prefixedRead.olderAvailable, true, "T3 reports a message before the window");
+  assert.equal(prefixedRead.olderAvailable, true, "T3 reports a message before the page");
 
   const prefixedOlder = await ok(call, "t3_thread_read", {
     threadId: prefixed.threadId,
@@ -1526,7 +1548,9 @@ export async function checkThreadUpdate(call: T3Call, fake: FakeT3): Promise<voi
 /** B29, B30, B31: project creation, cloning, the default model, and the model catalog. */
 export async function checkProjects(call: T3Call, fake: FakeT3): Promise<Json> {
   // B31: providers and models only, without the delegation details.
-  const capabilities = await ok(call, "orchestrator_capabilities");
+  const catalogMark = fake.calls.length;
+  const capabilities = await ok(call, "orchestrator_capabilities", { refresh: true });
+  assert.deepEqual(forwarded(fake, "orchestrator_capabilities", catalogMark), [{ refresh: true }]);
   assert.deepEqual(Object.keys(capabilities), ["providers"]);
 
   const providers = records(capabilities.providers);

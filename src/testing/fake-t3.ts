@@ -120,7 +120,7 @@ interface PullRequestTarget {
 }
 
 interface PullRequestLink extends PullRequestTarget {
-  watching: boolean;
+  watchStartedAt: string | null;
   /** Link order, for the listing. */
   linked: number;
 }
@@ -2336,9 +2336,13 @@ export class FakeT3 {
   private threadRead(args: JsonObject): JsonObject {
     const thread = this.requireThread(args.threadId, true);
     const view = args.view === "activity" ? "activity" : "messages";
-    const limit = clamp(optInt(args.limit) ?? 20, 1, 100);
-    const runLimit = clamp(optInt(args.runLimit) ?? 5, 1, 50);
-    const maxChars = clamp(optInt(args.maxCharsPerItem) ?? 4000, 1, 50_000);
+    const limit = clamp(optInt(args.limit) ?? 10, 1, 100);
+    const latest =
+      args.afterPosition === undefined &&
+      args.itemId === undefined &&
+      (args.beforePosition === undefined || Number(args.beforePosition) >= thread.items.length);
+    const runLimit = clamp(optInt(args.runLimit) ?? (latest ? 1 : 0), 0, 50);
+    const maxChars = clamp(optInt(args.maxCharsPerItem) ?? 500, 1, 20_000);
     const visible = thread.items.filter(
       (item) => view === "activity" || item.type === "user_message" || item.type === "assistant_message",
     );
@@ -2353,7 +2357,7 @@ export class FakeT3 {
       hasMore = visible.some((candidate) => candidate.position > item.position);
     } else {
       // `afterPosition` (exclusive, -1 for the start) pages forward; `beforePosition` alone returns
-      // the `limit` items just before it. Both orders are oldest first.
+      // the `limit` items just before it. With neither, take the latest page, oldest first.
       const afterPosition = optInt(args.afterPosition);
       const beforePosition = optInt(args.beforePosition);
       const range = visible.filter(
@@ -2361,8 +2365,7 @@ export class FakeT3 {
           (afterPosition === undefined || item.position > afterPosition) &&
           (beforePosition === undefined || item.position < beforePosition),
       );
-      const selected =
-        beforePosition !== undefined && afterPosition === undefined ? range.slice(-limit) : range.slice(0, limit);
+      const selected = afterPosition === undefined ? range.slice(-limit) : range.slice(0, limit);
       page = selected.map((item) => ({ item, offset: 0 }));
       // Whether items follow the page; an empty page before `beforePosition` still has that item on.
       const end = selected.at(-1)?.position ?? (beforePosition !== undefined ? beforePosition - 1 : undefined);
@@ -2370,12 +2373,10 @@ export class FakeT3 {
     }
     const first = page[0]?.item.position;
     const last = page.at(-1)?.item.position;
-    const positioned =
-      args.afterPosition !== undefined || args.beforePosition !== undefined || args.itemId !== undefined;
     const items = page.map(({ item, offset }) => this.renderItem(thread, item, offset, maxChars));
 
     return {
-      thread: this.threadDetail(thread, positioned),
+      thread: this.threadDetail(thread, latest),
       recentRuns: [...thread.runs]
         .reverse()
         .slice(0, runLimit)
@@ -2391,10 +2392,10 @@ export class FakeT3 {
           completedAt: run.completedAt,
         })),
       items,
-      nextPosition: last ?? optInt(args.afterPosition) ?? null,
+      nextPosition: last ?? null,
       hasMore,
       // The first returned position while earlier items exist; pass it as `beforePosition`.
-      earlierPosition: first !== undefined && visible.some((item) => item.position < first) ? first : null,
+      ...(first !== undefined && visible.some((item) => item.position < first) ? { earlierPosition: first } : {}),
       ...(items.some((item) => item.textTruncated === true) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
     };
   }
@@ -2866,9 +2867,22 @@ export class FakeT3 {
       number: link.number,
       url: link.url,
       source: "agent",
-      watching: link.watching,
+      watching: link.watchStartedAt !== null,
       ...this.factsOf(link),
       stack: null,
+    };
+  }
+
+  private threadPullRequestEntry(link: PullRequestLink): JsonObject {
+    return {
+      host: link.host,
+      repository: link.repository,
+      number: link.number,
+      url: link.url,
+      source: "agent",
+      state: this.factsOf(link).state,
+      watching: link.watchStartedAt !== null,
+      watchStartedAt: link.watchStartedAt,
     };
   }
 
@@ -2885,7 +2899,8 @@ export class FakeT3 {
       thread.pullRequests.some((link) => pullRequestKey(link) === pullRequestKey(target));
     const alreadyLinked = targets.filter(isLinked);
     const fresh = targets.filter((target) => !isLinked(target));
-    for (const target of fresh) thread.pullRequests.push({ ...target, watching: false, linked: ++this.linkCounter });
+    for (const target of fresh)
+      thread.pullRequests.push({ ...target, watchStartedAt: null, linked: ++this.linkCounter });
 
     return {
       linked: numbersByRepository(fresh),
@@ -2967,7 +2982,7 @@ export class FakeT3 {
     }
 
     let link = thread.pullRequests.find((entry) => pullRequestKey(entry) === pullRequestKey(target));
-    const wasWatching = link?.watching === true;
+    const wasWatching = link?.watchStartedAt != null;
     if (watching) {
       const { state } = this.factsOf(target);
       if (state === "merged" || (state === "closed" && !wasWatching)) {
@@ -2984,11 +2999,11 @@ export class FakeT3 {
       }
 
       if (!link) {
-        link = { ...target, watching: false, linked: ++this.linkCounter };
+        link = { ...target, watchStartedAt: null, linked: ++this.linkCounter };
         thread.pullRequests.push(link);
       }
     }
-    if (link) link.watching = watching;
+    if (link) link.watchStartedAt = watching ? (link.watchStartedAt ?? nowIso()) : null;
     const checksState = watching && !wasWatching ? this.pullRequestChecks.get(pullRequestKey(target)) : undefined;
 
     return {
@@ -2996,7 +3011,7 @@ export class FakeT3 {
       repository: target.repository,
       number: target.number,
       url: target.url,
-      watching: link?.watching === true,
+      watching: link?.watchStartedAt != null,
       wasWatching,
       ...(checksState ? { checksState } : {}),
       // Since v0.1.16-nightly.20261210.6030, so a caller knows the thread is not back in the inbox yet.
@@ -3632,7 +3647,7 @@ export class FakeT3 {
       title: item.title,
       text: item.text.slice(start, end),
       textTruncated: truncated,
-      nextTextOffset: truncated ? end : null,
+      ...(truncated ? { nextTextOffset: end } : {}),
       updatedAt: item.updatedAt,
     };
   }
@@ -3672,8 +3687,16 @@ export class FakeT3 {
     };
   }
 
-  /** A positioned read (`afterPosition`, `beforePosition`, or `itemId`) leaves out the pull request list, like T3. */
-  private threadDetail(thread: ThreadRecord, positioned = false): JsonObject {
+  private threadDetail(thread: ThreadRecord, latest: boolean): JsonObject {
+    const links = this.sortedLinks(thread);
+    const open = latest
+      ? links.filter((link) => {
+          const { state } = this.factsOf(link);
+
+          return state !== "merged" && state !== "closed";
+        })
+      : [];
+
     return {
       threadId: thread.threadId,
       projectId: thread.projectId,
@@ -3689,11 +3712,14 @@ export class FakeT3 {
       runtimeMode: thread.runtimeMode,
       interactionMode: thread.interactionMode,
       linkedPullRequest: null,
-      ...(positioned ? {} : { pullRequests: [] }),
-      pullRequestCount: 0,
-      ...(positioned ? {} : { openPullRequestCount: 0 }),
+      ...(links.length ? { pullRequestCount: links.length } : {}),
+      ...(open.length
+        ? {
+            openPullRequestCount: open.length,
+            pullRequests: open.slice(0, 5).map((link) => this.threadPullRequestEntry(link)),
+          }
+        : {}),
       titleRegeneration: thread.titleRegeneration ? { ...thread.titleRegeneration } : null,
-      lastTitleRegeneration: null,
       branch: thread.branch,
       worktreePath: thread.worktreePath,
       parentThreadId: thread.parentThreadId,
@@ -3707,9 +3733,7 @@ export class FakeT3 {
       settledAt: thread.settledAt,
       snoozed: this.isSnoozed(thread),
       snoozedUntil: this.isSnoozed(thread) ? thread.snoozedUntil : null,
-      pinned: thread.pinnedAt !== null,
-      blockedOnThreadWait: false,
-      pendingBackgroundTasks: [],
+      ...(thread.pinnedAt !== null ? { pinned: true } : {}),
       createdAt: thread.createdAt,
       updatedAt: thread.updatedAt,
     };

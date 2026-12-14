@@ -4,10 +4,10 @@
     "Captured 2026-11-19 from T3 Code v0.1.11 by an MCP client signed in from outside a thread with a full-access token, using scratch threads, projects, and scheduled tasks that the capture probe created and then archived or deleted; no user data.",
     "Thread-only tools (task_status, create_threads, preview_open) are not listed for MCP clients signed in from outside a thread (tools/list returns 62 tools in v0.1.11-nightly.20261119.4954); calling one fails with JSON-RPC -32602 \"Tool '<name>' not found\".",
     "A pending user question leaves the thread status 'running'; pendingRequestCount on the thread detail becomes > 0.",
-    "t3_thread_read without a position pages from the start, oldest first. Its default view is 'messages' (user and assistant messages only); view 'activity' adds command_execution, checkpoint, and other items, so positions in the messages view have gaps.",
+    "t3_thread_read returns the latest page by default, oldest first within the page. The default messages view has gaps in its positions because it leaves out activity such as command execution and checkpoints.",
     "afterPosition is exclusive; afterPosition -1 reads from the start.",
-    "beforePosition N returns up to limit items just before position N, in ascending order. earlierPosition is the first returned item's position when earlier items exist, otherwise null; it is present on every read. nextPosition is the last returned position, and a beforePosition page reports hasMore true when later items exist.",
-    "Reads that pass afterPosition or beforePosition return a thread detail without pullRequests and openPullRequestCount; pullRequestCount stays.",
+    "beforePosition N returns up to limit items just before N in ascending order. earlierPosition is the first returned position if older items exist and is omitted otherwise. nextPosition is the last returned position or null on an empty page. hasMore indicates newer items.",
+    "A thread with no linked pull requests omits pullRequests, openPullRequestCount and pullRequestCount from read detail. With links, pullRequestCount stays on older pages. Only the latest page includes the open list and count when nonempty.",
     "t3_thread_list rows carry no branch key (none of 60 rows had one); the thread detail still carries branch.",
     "Interrupting a running turn ends that run 'interrupted' (0.1.8 also observed 'cancelled', depending on timing). A queued run that is cancelled stays the thread's latestRunId, so t3_thread_wait without runId returns that cancelled run at once and the thread status reads 'cancelled' even while the interrupted run is still winding down.",
     "Archiving also settles (the archived thread reads archived true, settled true); archived threads disappear from t3_thread_list.",
@@ -39,7 +39,8 @@
     "First seen in v0.1.14-nightly.20261203.5651 (absent in 20261202.5597): a request naming an unknown or expired MCP session answers HTTP 404 with a JSON-RPC error body (code -32600, id echoed from a single request, otherwise null) instead of an empty body; GET answers 405 before the session is looked up. t3_thread_read adds `note` (how to read the rest) only when a returned item is cut off (probed 2026-12-03).",
     "T3 Code v0.1.16-nightly.20261208.5941 (probed 2026-12-09) declares a nullable group { id, name } on t3_thread_list rows and the t3_thread_read thread, but omits the key for a thread without a group. t3_queue reorder with beforeRunId null moves a message to the end; a reorder that leaves the queue unchanged fails with orchestration_error \"Command produced no domain events.\"",
     "T3 Code v0.1.16-nightly.20261210.6030 (probed 2026-12-11) adds a nullable waitingForInput boolean to t3_thread_list rows, and list_scheduled_tasks rows leave out prompt unless the call passes scheduledTaskId (prompt is declared nullable and no longer required). watch_pull_request and unwatch_pull_request declare a nullable snoozedUntil for a snoozed thread. modelSelection and defaultModelSelection on t3_thread_launch, t3_thread_configure, t3_project_create, and t3_project_update drop the untyped provider field and require a string instanceId alongside model. t3_project_list pages oldest project first.",
-    "T3 Code v0.1.16-nightly.20261211.6081 (tools/list and bundled server, 2026-12-12) adds readOnly to t3_thread_list rows and t3_thread_read detail for provider-native subagents. Sending to one fails with thread_not_sendable and directs the caller to its parent. A steered t3_thread_send returns a boolean read flag. Other deliveries omit it. The optional notifyOnCompletion flag on t3_thread_launch only wakes a calling T3 thread."
+    "T3 Code v0.1.16-nightly.20261211.6081 (tools/list and bundled server, 2026-12-12) adds readOnly to t3_thread_list rows and t3_thread_read detail for provider-native subagents. Sending to one fails with thread_not_sendable and directs the caller to its parent. A steered t3_thread_send returns a boolean read flag. Other deliveries omit it. The optional notifyOnCompletion flag on t3_thread_launch only wakes a calling T3 thread.",
+    "T3 Code v0.1.17-nightly.20261214.6183 (outside client and bundled server, 2026-12-14) omits nextTextOffset unless text is truncated, as well as empty thread detail fields. The default read includes one recent run on the latest page and none on forward or older pages. A beforePosition at or above itemCount still selects the latest page. An explicit runLimit also requests runs on older pages. Read examples retain the original data with these omissions and record empty recentRuns on forward and older pages. orchestrator_capabilities accepts refresh to recheck provider catalogs."
   ],
   "results": {
     "t3_thread_launch": {
@@ -92,11 +93,7 @@
         "runtimeMode": "full-access",
         "interactionMode": "default",
         "linkedPullRequest": null,
-        "pullRequests": [],
-        "pullRequestCount": 0,
-        "openPullRequestCount": 0,
         "titleRegeneration": null,
-        "lastTitleRegeneration": null,
         "branch": null,
         "worktreePath": "/Users/rclair/.t3/scratch/2026-11-19-reply-with-exactly-ok-4d007e11",
         "parentThreadId": null,
@@ -109,9 +106,6 @@
         "settledAt": null,
         "snoozed": false,
         "snoozedUntil": null,
-        "pinned": false,
-        "blockedOnThreadWait": false,
-        "pendingBackgroundTasks": [],
         "createdAt": "2026-11-19T02:22:32.347Z",
         "updatedAt": "2026-11-19T02:22:33.934Z"
       },
@@ -143,7 +137,6 @@
           "title": null,
           "text": "Reply with exactly OK",
           "textTruncated": false,
-          "nextTextOffset": null,
           "updatedAt": "2026-11-19T02:22:32.348Z"
         },
         {
@@ -160,20 +153,19 @@
           "title": null,
           "text": "OK",
           "textTruncated": false,
-          "nextTextOffset": null,
           "updatedAt": "2026-11-19T02:22:33.903Z"
         }
       ],
       "nextPosition": 2,
-      "hasMore": false,
-      "earlierPosition": null
+      "hasMore": false
     },
     "t3_thread_read.afterPositionExclusive": {
       "afterPosition": 0,
       "returnedPositions": [
         2
       ],
-      "earlierPosition": 2
+      "earlierPosition": 2,
+      "recentRuns": []
     },
     "t3_thread_read.afterPositionFromStart": {
       "afterPosition": -1,
@@ -182,7 +174,7 @@
         0,
         2
       ],
-      "earlierPosition": null
+      "recentRuns": []
     },
     "t3_thread_read.beforePosition": {
       "beforePosition": 2,
@@ -192,12 +184,8 @@
       ],
       "nextPosition": 0,
       "hasMore": true,
-      "earlierPosition": null
+      "recentRuns": []
     },
-    "t3_thread_read.positionedThreadOmits": [
-      "pullRequests",
-      "openPullRequestCount"
-    ],
     "t3_thread_send.auto": {
       "threadId": "mcp:launch:a7353059cb6378b369619f81122a16a7ec1bfecac198f6ff02cd08824d007e11",
       "link": "https://app.t3.codes/threads/00000000-0000-4000-8000-0000000000e1/mcp%3Alaunch%3Aa7353059cb6378b369619f81122a16a7ec1bfecac198f6ff02cd08824d007e11",
@@ -640,14 +628,10 @@
       "runtimeMode": "full-access",
       "interactionMode": "default",
       "linkedPullRequest": null,
-      "pullRequests": [],
-      "pullRequestCount": 0,
-      "openPullRequestCount": 0,
       "titleRegeneration": {
         "requestId": "command:mcp:client%3A64f2bd5e-379d-4c16-9313-5afe703e3de0:thread-update:mcp%3Alaunch%3Aa7353059cb6378b369619f81122a16a7ec1bfecac198f6ff02cd08824d007e11:regenerate_title:dd8b298f-9195-4131-9051-4b0bacd27c06",
         "startedAt": "2026-11-19T02:22:35.119Z"
       },
-      "lastTitleRegeneration": null,
       "branch": null,
       "worktreePath": "/Users/rclair/.t3/scratch/2026-11-19-reply-with-exactly-ok-4d007e11",
       "parentThreadId": null,
@@ -660,9 +644,6 @@
       "settledAt": null,
       "snoozed": false,
       "snoozedUntil": null,
-      "pinned": false,
-      "blockedOnThreadWait": false,
-      "pendingBackgroundTasks": [],
       "createdAt": "2026-11-19T02:22:32.347Z",
       "updatedAt": "2026-11-19T02:22:35.119Z"
     },
@@ -998,11 +979,7 @@
         "runtimeMode": "full-access",
         "interactionMode": "default",
         "linkedPullRequest": null,
-        "pullRequests": [],
-        "pullRequestCount": 0,
-        "openPullRequestCount": 0,
         "titleRegeneration": null,
-        "lastTitleRegeneration": null,
         "branch": "bex/reply-with-ok",
         "worktreePath": "/Users/rclair/.t3/worktrees/devspace-probe-20261119032229/bex-eaacd55f-12dd1575b3802863",
         "parentThreadId": null,
@@ -1015,9 +992,6 @@
         "settledAt": null,
         "snoozed": false,
         "snoozedUntil": null,
-        "pinned": false,
-        "blockedOnThreadWait": false,
-        "pendingBackgroundTasks": [],
         "createdAt": "2026-11-19T02:22:54.620Z",
         "updatedAt": "2026-11-19T02:22:59.734Z"
       },
@@ -1049,7 +1023,6 @@
           "title": null,
           "text": "Reply with exactly OK",
           "textTruncated": false,
-          "nextTextOffset": null,
           "updatedAt": "2026-11-19T02:22:54.620Z"
         },
         {
@@ -1066,13 +1039,11 @@
           "title": null,
           "text": "OK",
           "textTruncated": false,
-          "nextTextOffset": null,
           "updatedAt": "2026-11-19T02:22:59.701Z"
         }
       ],
       "nextPosition": 2,
-      "hasMore": false,
-      "earlierPosition": null
+      "hasMore": false
     },
     "scheduledRun.nonGitRepositoryThreadDetail": {
       "thread": {
@@ -1090,11 +1061,7 @@
         "runtimeMode": "full-access",
         "interactionMode": "default",
         "linkedPullRequest": null,
-        "pullRequests": [],
-        "pullRequestCount": 0,
-        "openPullRequestCount": 0,
         "titleRegeneration": null,
-        "lastTitleRegeneration": null,
         "branch": null,
         "worktreePath": null,
         "parentThreadId": null,
@@ -1107,9 +1074,6 @@
         "settledAt": null,
         "snoozed": false,
         "snoozedUntil": null,
-        "pinned": false,
-        "blockedOnThreadWait": false,
-        "pendingBackgroundTasks": [],
         "createdAt": "2026-11-19T02:22:52.135Z",
         "updatedAt": "2026-11-19T02:22:54.494Z"
       },
@@ -1141,7 +1105,6 @@
           "title": null,
           "text": "Reply with exactly OK",
           "textTruncated": false,
-          "nextTextOffset": null,
           "updatedAt": "2026-11-19T02:22:52.135Z"
         },
         {
@@ -1158,13 +1121,11 @@
           "title": null,
           "text": "OK",
           "textTruncated": false,
-          "nextTextOffset": null,
           "updatedAt": "2026-11-19T02:22:54.460Z"
         }
       ],
       "nextPosition": 2,
-      "hasMore": false,
-      "earlierPosition": null
+      "hasMore": false
     },
     "scheduledRun.failedThreadDetail": {
       "thread": {
