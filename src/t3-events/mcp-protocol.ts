@@ -22,6 +22,7 @@ const RPC_NAME_MISMATCH = -32043;
 const RPC_VERIFICATION_FAILED = -32044;
 
 export interface T3EventsProtocolDeps {
+  hasResources: boolean;
   store: T3EventStore;
   dispatcher: Pick<T3WebhookDispatcher, "cancel">;
   policy: WebhookUrlPolicy;
@@ -125,7 +126,7 @@ const DISCOVER_RESULT = {
   resultType: "complete",
   supportedVersions: [EVENTS_PROTOCOL_VERSION, "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"],
   ttlMs: 3_600_000,
-  cacheScope: "client",
+  cacheScope: "private",
   capabilities: { tools: {}, events: {}, extensions: { "io.modelcontextprotocol/events": {} } },
   instructions:
     "DevSpace works in local development workspaces and orchestrates T3 Code threads. Subscribe to t3.inbox_activity (or t3.thread_activity for specific threads) to receive signed webhook pointers, then call t3_inbox or t3_thread_read to see what changed.",
@@ -232,7 +233,10 @@ export function createT3EventsProtocol(deps: T3EventsProtocolDeps): T3EventsProt
     string,
     (req: Request, params: EventParams, principal: T3Principal | undefined) => unknown | Promise<unknown>
   > = {
-    "server/discover": () => DISCOVER_RESULT,
+    "server/discover": () => ({
+      ...DISCOVER_RESULT,
+      capabilities: { ...DISCOVER_RESULT.capabilities, ...(deps.hasResources && { resources: {} }) },
+    }),
     "events/list": () => EVENTS_LIST_RESULT,
     "events/subscribe": subscribe,
     "events/unsubscribe": unsubscribe,

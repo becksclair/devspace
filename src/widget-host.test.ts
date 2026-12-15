@@ -3,8 +3,8 @@
 // Starts the harness's server pieces, runs every scenario's tool calls through the same /api
 // proxy the host page uses, and checks each display result against the widget's own card
 // validators (src/ui/card-types.ts). With a built widget bundle (dist/ui) it also checks the
-// widget resource (MIME type, CSP metadata, asset reachability); without one, as in CI before the
-// build, it runs the servers with widgets off and skips those checks.
+// widget resource (MIME type, CSP metadata, asset reachability); without one, it runs the
+// servers with widgets off and skips those checks.
 
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";

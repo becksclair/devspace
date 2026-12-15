@@ -2206,7 +2206,11 @@ function startT3Events(
   return {
     bridge,
     tools,
-    protocol: createT3EventsProtocol({ ...tools, webhookTimeoutMs: events.webhookTimeoutMs }),
+    protocol: createT3EventsProtocol({
+      ...tools,
+      webhookTimeoutMs: events.webhookTimeoutMs,
+      hasResources: config.widgets !== "off",
+    }),
     health: () => ({
       t3EventsActiveSubscriptions: store.listActiveWebhooks(Date.now()).length,
       t3EventsPendingCoalescers: dispatcher.pendingCount(),
@@ -2409,6 +2413,23 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
       sessionIdGenerator: undefined,
       enableJsonResponse: !acceptsSse,
     });
+    // The 2025 transport omits the 2026 result discriminator and cache policy. Restore both
+    // before it serializes the reply as JSON or SSE.
+    const method = req.body?.method;
+    const cacheable = ["tools/list", "resources/list", "resources/templates/list", "resources/read"].includes(method);
+    const send = transport.send.bind(transport);
+    transport.send = (message, options) => {
+      if (!("result" in message)) return send(message, options);
+
+      const result = {
+        resultType: "complete",
+        ...(cacheable && { ttlMs: 0, cacheScope: "private" }),
+        ...message.result,
+      };
+
+      return send({ ...message, result }, options);
+    };
+
     try {
       await server.connect(transport);
       // The SDK answers 2025-11-25 and wants both media types even when it replies with JSON only.

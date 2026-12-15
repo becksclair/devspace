@@ -22,6 +22,8 @@ import { normalizeRootPolicies } from "./roots.js";
 import { createGatewayServer, createServer, type T3EventsTestOptions } from "./server.js";
 import { T3Bridge, t3SessionLabel } from "./t3-bridge.js";
 import { signWebhook } from "./t3-events/webhooks.js";
+import { widgetBundleExists } from "./testing/widget-host/harness-server.js";
+import { toolResourceUri, type ToolDefinition } from "./testing/widget-host/scenarios.js";
 import { FakeT3 } from "./testing/fake-t3.js";
 import { captureConsole, checkCatalog, ok, waitFor, WEBHOOK_TOOLS } from "./testing/t3-checks.js";
 
@@ -40,7 +42,9 @@ const TEST_SEAMS: T3EventsTestOptions = {
   maxCoalesceMs: MAX_MS,
 };
 
-process.env.DEVSPACE_WIDGETS = "off";
+const widgets = widgetBundleExists();
+if (process.env.CI) assert.ok(widgets, "Build the widget before running the ChatGPT gateway test in CI.");
+process.env.DEVSPACE_WIDGETS = widgets ? "workspace" : "off";
 process.env.DEVSPACE_LOG_LEVEL = "info";
 delete process.env.DISABLED_CAPABILITIES;
 
@@ -502,6 +506,7 @@ async function serveMode(): Promise<void> {
 
   // --- ChatGPT: discovery, listing, and the stateless method gate -------------------------------
   const discovered = result(await rpc(origin, chatgpt.access, "server/discover"));
+  assert.equal(discovered.cacheScope, "private");
   assert.deepEqual(discovered.supportedVersions, [
     "2026-07-28",
     "2025-11-25",
@@ -664,7 +669,10 @@ async function serveMode(): Promise<void> {
   );
   assert.match(sseReply.headers.get("content-type") ?? "", /^text\/event-stream/);
 
-  const sseInbox = (result(sseReply) as unknown as CallToolResult).structuredContent as Record<string, unknown>;
+  const sseResult = result(sseReply);
+  assert.equal(sseResult.resultType, "complete");
+
+  const sseInbox = (sseResult as unknown as CallToolResult).structuredContent as Record<string, unknown>;
   assert.ok(Array.isArray(sseInbox.new) && sseInbox.new.length >= 6, "the SSE reply carries the whole inbox");
 
   const jsonList = await statelessTool(origin, chatgpt.access, "t3_list_webhooks", {});
@@ -1105,6 +1113,37 @@ async function disabledMode(): Promise<void> {
 // Gateway mode: Svartal's path, settings from role-config-source/config.json
 // -------------------------------------------------------------------------------------------
 
+async function checkWorkspaceCard(origin: string, token: string): Promise<void> {
+  const cacheable = { resultType: "complete", ttlMs: 0, cacheScope: "private" };
+  const catalog = result(await rpc(origin, token, "tools/list"));
+  const uri = toolResourceUri((catalog.tools as ToolDefinition[]).find((tool) => tool.name === "open_workspace"));
+  assert.ok(uri, "open_workspace must point to a widget");
+
+  for (const accept of ["application/json", "application/json, text/event-stream"]) {
+    const reply = await rpc(origin, token, "resources/read", { uri }, { accept });
+    const expected = accept.includes("text/event-stream") ? "text/event-stream" : "application/json";
+    assert.ok(reply.headers.get("content-type")?.startsWith(expected));
+
+    const read = result(reply);
+    assert.partialDeepStrictEqual(read, cacheable, "resources/read must return a complete result with cache metadata");
+
+    const [card] = read.contents as Array<{ uri: string; mimeType: string; text: string }>;
+    assert.equal(card.uri, uri);
+    assert.equal(card.mimeType, "text/html;profile=mcp-app");
+    assert.ok(card.text.includes(origin + "/mcp-app-assets/"));
+  }
+
+  assert.partialDeepStrictEqual(catalog, cacheable);
+
+  for (const method of ["resources/list", "resources/templates/list"]) {
+    assert.partialDeepStrictEqual(result(await rpc(origin, token, method)), cacheable);
+  }
+
+  assert.equal(rpcError(await rpc(origin, token, "resources/read", { uri: "ui://devspace/missing" })).code, -32602);
+
+  progress("ok - ChatGPT: stateless workspace card loads over JSON and SSE");
+}
+
 async function gatewayMode(): Promise<void> {
   const fake = await FakeT3.start({ completionDelayMs: 5 });
   cleanups.push(() => fake.stop());
@@ -1173,11 +1212,14 @@ async function gatewayMode(): Promise<void> {
   const ownerToken = running.config.oauth.ownerToken;
   const chatgpt = await oauthGrant(origin, ownerToken);
   const grok = await oauthGrant(origin, ownerToken);
-  assert.equal(
-    (result(await rpc(origin, chatgpt.access, "server/discover")).capabilities as Record<string, unknown>).events !==
-      undefined,
-    true,
-  );
+  const discovery = result(await rpc(origin, chatgpt.access, "server/discover"));
+  const capabilities = discovery.capabilities as Record<string, unknown>;
+  assert.ok(capabilities.events);
+
+  if (widgets) {
+    await checkWorkspaceCard(origin, chatgpt.access);
+    assert.deepEqual(capabilities.resources, {});
+  }
   assert.equal((result(await rpc(origin, chatgpt.access, "events/list")).events as unknown[]).length, 2);
 
   result(await rpc(origin, chatgpt.access, "events/subscribe", subscribeParams(hooks.url("/chatgpt"))));
