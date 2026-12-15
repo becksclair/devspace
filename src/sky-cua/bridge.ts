@@ -40,6 +40,30 @@ export interface SkyBridge {
   ): Promise<{ content: unknown[]; structuredContent?: unknown; isError?: boolean }>;
 }
 
+export function skyBridgeEnvironment(
+  baseEnvironment: NodeJS.ProcessEnv,
+  secretNames: string[],
+  platform = process.platform,
+): Record<string, string> {
+  const env = bridgeChildEnvironment(baseEnvironment, secretNames);
+  // Linux system services can lack XDG_RUNTIME_DIR. Elsewhere Sky CUA resolves
+  // its own service and browser sockets from the native environment.
+  if (platform !== "linux") return env;
+
+  if (!env.XDG_RUNTIME_DIR) {
+    try {
+      env.XDG_RUNTIME_DIR = `/run/user/${process.getuid?.() ?? 1000}`;
+    } catch {
+      env.XDG_RUNTIME_DIR = "/run/user/1000";
+    }
+  }
+  if (!env.SKY_CUA_SERVICE_SOCKET_PATH) {
+    env.SKY_CUA_SERVICE_SOCKET_PATH = `${env.XDG_RUNTIME_DIR}/sky-cua/service.sock`;
+  }
+
+  return env;
+}
+
 export async function createSkyBridge(config: SkyCuaConfig, secretNames: string[]): Promise<SkyBridge> {
   const binPath = config.binPath;
   if (!existsSync(binPath)) {
@@ -55,28 +79,10 @@ export async function createSkyBridge(config: SkyCuaConfig, secretNames: string[
     };
   }
 
-  const env = bridgeChildEnvironment(process.env, secretNames);
-  // System services (devspace.service User=ubuntu) don't inherit XDG_RUNTIME_DIR, so sky-cua falls back to /run/saga-brave-origin and times out 24s.
-  // Ensure a sane default so initialize is <1s even when the parent has no XDG_RUNTIME_DIR.
-  if (!env.XDG_RUNTIME_DIR) {
-    try {
-      const uid =
-        typeof (process as unknown as { getuid?: () => number }).getuid === "function"
-          ? (process as unknown as { getuid: () => number }).getuid()
-          : 1000;
-      env.XDG_RUNTIME_DIR = `/run/user/${uid}`;
-    } catch {
-      env.XDG_RUNTIME_DIR = "/run/user/1000";
-    }
-  }
-  if (!env.SKY_CUA_SERVICE_SOCKET_PATH) {
-    env.SKY_CUA_SERVICE_SOCKET_PATH = `${env.XDG_RUNTIME_DIR}/sky-cua/service.sock`;
-  }
-
   const transport = new StdioClientTransport({
     command: binPath,
     args: ["mcp"],
-    env,
+    env: skyBridgeEnvironment(process.env, secretNames),
     stderr: "inherit",
   });
 
