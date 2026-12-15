@@ -1,10 +1,10 @@
 ---
 name: computer-use
-description: Use when DevSpace needs to inspect or operate a browser tab, desktop window, system dialog or Android device through the available Sky CUA bridge.
+description: Use for DevSpace browser, desktop, native dialog or Android interactions through Sky CUA.
 ---
 
 # Choose a surface
 
-Use a connected API when it can complete the request unless the user asks for UI work. UI tools operate independently of the open workspace. Check the live catalog and matching server-provided browser, desktop or phone guidance. If the required surface is missing, report that limit.
+Prefer a connected API unless UI work is requested. Browser for page content, desktop for native UI, phone for Android including its browser. These tools operate independently of workspace selection.
 
-Use the [surface examples](references/targets.md) before input. Confirm the intended account and target, keep one driver per target and respect handoff. Observe again after each action and verify the visible outcome. On stale state, reacquire the target before retrying. Never replay a possibly completed submission without checking its result.
+Follow live surface guidance. Confirm the account and target, keep one driver and pause on handoff. Verify visible state after input. For [device choice, surface changes or stale observations](references/targets.md), reacquire the target before retrying. Report unavailable surfaces.

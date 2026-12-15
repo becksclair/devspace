@@ -1,0 +1,8 @@
+# Fewer round trips
+
+- **Find then read.** Use the advertised search tools to narrow paths. In minimal mode use the bounded shell for search and listings. Batch up to 20 text ranges in one `multi_read`, with relative paths, one-based offsets and line limits. Put essential files first. A successful batch can contain errors or truncated entries. Retry only missing ranges. Use the single-file reader for images and to load a skill before its references.
+- **Edit once per file.** Combine non-overlapping replacements against the original text. Expand ambiguous matches with context. Use a whole-file write only for creation or deliberate replacement.
+- **Run a quick check.** The bounded shell has no interactive input, defaults to 30 seconds and caps at 300. Shell and terminals run with service-account authority. Stay within scope even when the working directory permits wider access.
+- **Run a long build.** The terminal can disappear with its output when the command exits. Use `terminal_start` with `your-build; echo "exit=$?"; read -r` and keep both IDs. The final read holds the pane open. After a disconnect, check `terminal_status` before restarting. Use `terminal_read` to verify the exit marker, then `terminal_close`. A missing terminal leaves the outcome unknown. Use `terminal_write` only at the intended prompt.
+- **Analyze repeated results.** When available, use `js` for persistent JavaScript calculations in this MCP session. Keep output small. The kernel is independent of the selected workspace machine.
+- **Review a batch.** The workspace card updates in place. Check tool results even without a new card. For a preview without moving the review checkpoint use `markReviewed: false`. For the full session use `since: "workspace_open"`.

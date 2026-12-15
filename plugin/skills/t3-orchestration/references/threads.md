@@ -1,9 +1,11 @@
-# Thread examples
+# Thread operations
 
-**“Which model is it using?”** Call `t3_thread_configure` with just `threadId`. To choose a model, check `orchestrator_capabilities`. Refresh stale results, skip constrained providers and honor the requested model. Use the provider's `providerInstanceId` as `modelSelection.instanceId` and the model ID as `modelSelection.model`. Use only advertised options at standard speed unless asked otherwise. Report the label and verify the saved selection.
+**Pick the smallest read.** Follow project cursors before assuming a folder is absent. Subagents require `includeSubagents: true` in thread lists. For older messages pass `earlierPosition` as `beforePosition`. For a clipped item use its ID and `nextTextOffset` as `textOffset`. For a complete history start at `afterPosition: -1` and advance to `nextPosition` while more remain.
 
-**“Start a separate fix.”** Use `t3_thread_launch` with the verified `projectId` and task message. Set `workspaceStrategy` to a worktree for independent edits. Omit its base for the project default, or use the requested remote ref with `startFromOrigin: true`. Verify the returned branch and path. A separate DevSpace checkout does not bind this thread. After a timeout, search for the launch before repeating it.
+**Choose a model.** Inspect with `t3_thread_configure` and just `threadId`. For a change, consult `orchestrator_capabilities` once and refresh stale results. Skip constrained providers. Map `providerInstanceId` to `modelSelection.instanceId` and the model ID to `modelSelection.model`. Use advertised options at standard speed unless asked otherwise. Verify the saved selection. Report the label and flag unavailable choices instead of substituting.
 
-**“Branch this conversation.”** Use `t3_thread_transfer` with the fork action. The returned `targetThreadId` inherits context and waits for a message. Check the checkout before authorizing edits.
+**Continue or steer.** Use `t3_thread_send` with the exact ID. Address a read-only subagent through its parent. A steer can be unread, and a queued turn can still be waiting. Inspect delivery and `t3_queue` before resending. For a fork, `t3_thread_transfer` returns a new `targetThreadId` with history. It waits for a message.
 
-**“What happened earlier?”** Pass `earlierPosition` as `beforePosition` on the next read. For a long item, use its ID and continue from `nextTextOffset`.
+**Start independent work.** Confirm authority, then `t3_thread_launch` with the verified `projectId` and a brief covering scope, constraints, proof and stopping point. Set `workspaceStrategy` to a worktree. Omit the base for the project default or specify a remote ref with `startFromOrigin: true`. A DevSpace checkout does not bind T3. Check branch and path with `t3_worktree_list` if unclear. After a timeout, look for the launch before retrying.
+
+**Register an existing folder.** Check for duplicates. On explicit request use `t3_project_create` with `workspaceRoot` and `createWorkspaceRootIfMissing: false` to prevent a typo creating a folder.
