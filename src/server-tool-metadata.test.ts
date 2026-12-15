@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, glob, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -353,6 +353,18 @@ async function listTools(
   }
 }
 
+// Bare lowercase code spans in the plugin are tool names. Check the names advertised to
+// clients, including the offline T3 catalog and the simulated Sky CUA bridge.
+async function checkPluginTools(names: Set<string>) {
+  const cwd = join(import.meta.dirname, "../plugin/skills");
+  for await (const path of glob("**/*.md", { cwd })) {
+    const content = await readFile(join(cwd, path), "utf8");
+    for (const [, name] of content.matchAll(/`([a-z][a-z0-9_]*)`/g)) {
+      assert.ok(names.has(name), path + " references unknown tool " + name);
+    }
+  }
+}
+
 const cases: Array<{ widgets: WidgetMode; gateway: boolean }> = [
   { widgets: "off", gateway: false },
   { widgets: "changes", gateway: false },
@@ -372,8 +384,11 @@ try {
           assert.ok(names.has(name), `${label}: bridged tool ${name} is listed`);
         }
         if (gateway) assert.ok(names.has("show_changes"), `${label}: show_changes is listed`);
-        if (widgets === "workspace")
+        if (widgets === "workspace") {
           assert.ok(names.has("workspace_activity"), `${label}: workspace_activity is listed`);
+
+          if (!minimalTools && profile === "standard") await checkPluginTools(names);
+        }
 
         for (const tool of tools) {
           for (const hint of HINTS) {

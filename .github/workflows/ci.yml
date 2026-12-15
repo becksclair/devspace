@@ -3,15 +3,19 @@ on:
   push:
     branches:
       - main
-    paths-ignore:
-      - "docs/**"
-      - "plans/**"
-      - "**.md"
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!plans/**"
+      - "!**.md"
+      - "plugin/**"
   pull_request:
-    paths-ignore:
-      - "docs/**"
-      - "plans/**"
-      - "**.md"
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!plans/**"
+      - "!**.md"
+      - "plugin/**"
   workflow_dispatch:
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
