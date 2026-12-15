@@ -880,34 +880,42 @@ export function formatAgentsPath(path: string, workspaceRoot: string | undefined
   return relationship.split(sep).join("/");
 }
 
+// Overlap slow directory reads on network mounts without opening an entire tree at once.
+const DIRECTORY_BATCH_SIZE = 4;
+
 export async function walkWorkspace(
   directory: string,
   visit: (path: string, entry: { name: string; isFile(): boolean; isDirectory(): boolean }) => Promise<void> | void,
   skipDirectory?: (path: string) => boolean,
   options?: { maxDepth?: number; extraSkippedDirs?: Set<string> },
-  depth: number = 0,
 ): Promise<void> {
-  let entries;
-  try {
-    entries = await opendir(directory);
-  } catch {
-    return;
+  const pending = [{ directory, depth: 0 }];
+  while (pending.length > 0) {
+    const batch = pending.splice(-DIRECTORY_BATCH_SIZE);
+    await Promise.all(batch.map(({ directory, depth }) => scan(directory, depth)));
   }
 
-  for await (const entry of entries) {
-    const path = join(directory, entry.name);
-    if (entry.isDirectory()) {
+  async function scan(dir: string, depth: number): Promise<void> {
+    let entries;
+    try {
+      entries = await opendir(dir);
+    } catch {
+      return;
+    }
+
+    for await (const entry of entries) {
+      const path = join(dir, entry.name);
+      if (!entry.isDirectory()) {
+        await visit(path, entry);
+        continue;
+      }
+
       if (SKIPPED_CONTEXT_DIRS.has(entry.name) || options?.extraSkippedDirs?.has(entry.name) || skipDirectory?.(path)) {
         continue;
       }
-      if (options?.maxDepth !== undefined && depth >= options.maxDepth) {
-        continue;
-      }
+      if (options?.maxDepth !== undefined && depth >= options.maxDepth) continue;
 
-      await walkWorkspace(path, visit, skipDirectory, options, depth + 1);
-      continue;
+      pending.push({ directory: path, depth: depth + 1 });
     }
-
-    await visit(path, entry);
   }
 }
