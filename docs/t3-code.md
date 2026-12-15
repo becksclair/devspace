@@ -16,7 +16,7 @@ full access to this machine through T3. See [Security](#security).
 
 - T3 Code running on the same machine as the DevSpace process that serves the tools. In gateway mode that is the gateway host; remote nodes are not involved.
 - The T3 CLI at `~/.t3/bin/t3`. The defaults assume DevSpace runs as the OS user that runs T3 Code.
-- Verified against T3 Code `v0.1.17-nightly.20261214.6183` with Claude Haiku. T3 Code ships nightly; run the live suite after T3 updates that touch MCP or auth.
+- Verified against T3 Code `v0.1.17-nightly.20261214.6235` with Claude Haiku. T3 Code ships nightly; run the live suite after T3 updates that touch MCP or auth.
 
 ### Settings
 
@@ -99,9 +99,18 @@ for webhook processing so automatic checks do not consume updates intended for a
 T3 runs scheduled tasks itself; the bridge creates, updates, lists, runs, and deletes them. Creating a task needs a `projectId`; without it T3 returns `target_required`.
 
 - **Model.** `schedule_task` has no model argument. T3 fixes the task's model when the task is created, from its own settings: the project's default model there, otherwise T3's default model. DevSpace cannot set a project's default model. Expect a scheduled run to cost what T3's own default model costs. When T3's settings hold no default model for the project and none of their own, T3 still refuses the task (see [Troubleshooting](#troubleshooting)).
-- **Folder.** In a git repository each run gets its own worktree under `~/.t3/worktrees/<folder>/`. In any other folder the run works in the project folder itself.
+- **Folder.** In a git repository each new thread gets its own worktree under `~/.t3/worktrees/<folder>/`. Runs that share a thread reuse its worktree. Outside a git repository, runs use the project folder itself.
 
-Each run of a task created through DevSpace starts a new thread (unless the task sets `freshSession`, when runs share the thread the first run made) in `full-access` mode. Tasks created through DevSpace are never bound to a calling thread, and their creation carries a `clientRequestId`, so a retried creation returns the same `scheduledTaskId`. An update (`scheduledTaskId` given) changes only the fields it names. `run_scheduled_task_now` also runs a disabled task. A task created in the T3 app keeps its own thread binding, runtime mode, and model when DevSpace updates it.
+Tasks created through DevSpace run in `full-access` mode. By default, each run starts a new thread.
+With `freshSession` on, each run starts a fresh session in the thread created by the first run.
+Turning it off keeps the shared thread and continues its conversation.
+
+Tasks created through DevSpace are never bound to a calling thread, and their creation carries a `clientRequestId`, so a retried creation returns the same `scheduledTaskId`. An update (`scheduledTaskId` given) changes only the fields it names. `run_scheduled_task_now` also runs a disabled task. A task created in the T3 app keeps its own thread binding, runtime mode, and model when DevSpace updates it.
+
+Task results show the effective `sendMode`. New threads and fresh sessions always use `queue`.
+Only tasks that continue a conversation can use `auto` to steer a busy turn. Configure that in T3.
+DevSpace leaves the stored mode alone on updates. When `lastRunQueued` is true, the message is
+still waiting in the thread queue, even if `lastRunStatus` says `running`.
 
 ### Pull requests
 

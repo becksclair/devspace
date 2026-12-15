@@ -179,6 +179,7 @@ const BRIDGE_PROPERTIES: Record<string, Record<string, string>> = {
     title: "string",
     enabled: "boolean",
     bindToCurrentThread: "boolean",
+    sendMode: "string",
     clientRequestId: "string",
     scheduledTaskId: "string",
   },
@@ -243,6 +244,7 @@ const REQUIRED_ENUM_VALUES: Record<string, string[]> = {
   "t3_queue.action": ["list", "read", "edit", "cancel"],
   "t3_thread_update.action": ["rename", "regenerate_title"],
   "t3_thread_transfer.action": ["fork", "merge_back", "status"],
+  "schedule_task.sendMode": ["queue", "auto"],
   "watch_pull_request.until": ["checks", "merged"],
 };
 /** Fields the bridge reads from T3's results; every real result must carry them. */
@@ -1257,6 +1259,8 @@ async function phase2Contract(
         enabled: false,
       });
       await ok(call, "delete_scheduled_task", { scheduledTaskId: unmodeled.scheduledTaskId });
+      assert.equal(unmodeled.sendMode, "queue", `${side}: unbound tasks queue by default`);
+
       // Since v0.1.12-nightly.20261124.5204 T3 saves a default model given to t3_project_update in
       // its server settings, where it resolves project defaults. DevSpace still does not forward the
       // field (an operator decision, see docs/t3-code.md), so the bridge's stripping is what keeps it out.
