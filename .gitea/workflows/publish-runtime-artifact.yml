@@ -35,9 +35,9 @@ jobs:
             set -Eeuo pipefail
             cd "$GITHUB_WORKSPACE"
             bun install --frozen-lockfile
-            bun run test
             bun run typecheck
             bun run build:check
+            bun run test
           '
       - name: Package deterministic artifact
         id: package
