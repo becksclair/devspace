@@ -249,6 +249,7 @@ interface ScheduledTask {
   enabled?: boolean;
   projectId?: string;
   boundThreadId?: string | null;
+  sendMode: "queue" | "auto";
 }
 interface ScheduledTaskList {
   tasks: ScheduledTask[];
@@ -1155,11 +1156,10 @@ async function scheduledTask(run: ScenarioRun): Promise<Record<string, unknown>>
     assert.equal(typeof taskId, "string", "schedule_task must return a scheduledTaskId");
     assert.equal(task.boundThreadId ?? null, null, "a task created through DevSpace is not bound to a thread");
 
+    assert.equal(task.sendMode, "queue", "new threads always queue");
+
     const listed = await callTool<ScheduledTaskList>(ctx, "list_scheduled_tasks", { projectId: project.id });
-    assert.ok(
-      listed.tasks.some((entry) => entry.scheduledTaskId === taskId),
-      "the task is listed",
-    );
+    assert.equal(listed.tasks.find((entry) => entry.scheduledTaskId === taskId)?.sendMode, "queue");
 
     for (const entry of listed.tasks) assert.ok(!("webhookUrl" in entry), "webhook URLs are never returned");
 
@@ -1168,6 +1168,8 @@ async function scheduledTask(run: ScenarioRun): Promise<Record<string, unknown>>
 
     const threadId = started.threadId as string;
     run.launched.push(threadId);
+    assert.ok(!("lastRunQueued" in started), "a new thread has no busy turn to queue behind");
+
     const wait = await waitForRun(run, threadId);
     const read = await readThread(ctx, threadId);
     assert.equal(read.thread.runtimeMode, "full-access", "scheduled runs run in full-access mode");

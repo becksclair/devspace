@@ -3291,6 +3291,8 @@ export class FakeT3 {
       projectId: task.projectId,
       boundThreadId: null,
       freshSession: task.freshSession,
+      // The fake creates only unbound tasks, which always queue.
+      sendMode: "queue",
       schedule: structuredClone(task.schedule),
       nextRunAt: task.nextRunAt,
       lastRunStatus: task.lastRunStatus,

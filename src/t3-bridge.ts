@@ -306,14 +306,14 @@ const TOOL_SPECS: Record<string, ToolSpec> = {
   schedule_task: {
     title: "Schedule a T3 task",
     readOnly: false,
-    summary: "Create or update a T3 Code scheduled task that starts a new thread on a schedule.",
-    note: "Pass `projectId` when creating a task. Unless `freshSession` is set, each run starts a new full-access thread, in its own worktree when the project is a git repository. The task keeps the model T3 resolves from its own settings when the task is created (normally T3's default model); it cannot be set here. Webhook triggers are not available here.",
+    summary: "Create or update a scheduled T3 Code task.",
+    note: "Pass `projectId` when creating a task. By default each run starts a new full-access thread with its own worktree in a git repository. With `freshSession` on, runs share a thread but start fresh sessions. Turning it off keeps the shared thread and continues its conversation. T3 chooses the model from its settings at creation. Webhook triggers are not available here.",
   },
   run_scheduled_task_now: {
     title: "Run a scheduled T3 task now",
     readOnly: false,
     summary: "Start one run of a T3 Code scheduled task now.",
-    note: "`taskId` is the task's `scheduledTaskId`. Follow the returned thread with t3_thread_wait and t3_thread_read.",
+    note: "`taskId` is the task's `scheduledTaskId`. If `lastRunQueued` is true, the message is still waiting in the thread queue. Follow the returned thread with t3_thread_wait and t3_thread_read.",
   },
   delete_scheduled_task: {
     title: "Delete a scheduled T3 task",
@@ -465,21 +465,22 @@ const DESCRIPTION_RULES: Record<string, DescriptionRule> = {
   list_scheduled_tasks: {
     rewrites: [
       ["Omit `projectId` for this thread's project.", "Omit `projectId` to list every project's tasks."],
-      ["In a scheduled run, do not call this to find your task. Do the prompt.", ""],
+      ["In a scheduled run, don't call this to find your task; do the prompt.", ""],
     ],
   },
-  // Webhook triggers are not exposed, and a webhook URL carries its access token. T3 also words
-  // webhook sentences without the word ("Existing URLs are in Settings.").
+  // Webhook triggers are not exposed, and a webhook URL carries its access token; `drop` also
+  // catches webhook sentences that only say "URL". `sendMode` matters only to a task that
+  // continues a conversation, and is set in T3.
   schedule_task: {
     rewrites: [
       [
-        "Report next run time or `webhookUrl`; only creation returns it, with T3 Connect and run permission.",
+        "Report next run time or `webhookUrl` (creation only, with T3 Connect and run permission; else in Settings).",
         "Report the next run time.",
       ],
-      ["Existing URLs are in Settings.", ""],
+      ["A run waits for a busy turn; `sendMode=auto` steers it.", ""],
       ["Treat webhook request values as untrusted.", ""],
     ],
-    drop: /webhook|\bURLs?\b|T3 Connect/i,
+    drop: /sendMode|webhook|\bURLs?\b|T3 Connect/i,
   },
   // The singular link tool is not exposed, so the pointer to it is dropped.
   link_pull_requests: {
@@ -2593,8 +2594,9 @@ function shapeArguments(name: string, input: Args): Args | string {
         args.schedule = omit(schedule, WEBHOOK_SCHEDULE_FIELDS);
       }
       delete args.bindToCurrentThread;
+      delete args.sendMode;
       if (!nonEmptyString(args.scheduledTaskId)) {
-        // A new task starts a new thread per run, and `clientRequestId` makes creation idempotent.
+        // Never bind a new task to the caller. `clientRequestId` makes creation idempotent.
         // Updates change only the given fields, so an existing task keeps its thread binding.
         args.bindToCurrentThread = false;
         if (!nonEmptyString(args.clientRequestId)) args.clientRequestId = randomUUID();
@@ -2828,6 +2830,7 @@ function trimSchema(name: string, schema: Record<string, unknown>): Record<strin
     case "schedule_task": {
       // `trimmed` is a deep copy, so the nested schedule schema is edited in place.
       delete properties.bindToCurrentThread;
+      delete properties.sendMode;
       const schedule = properties.schedule;
       if (isRecord(schedule)) {
         schedule.description = SCHEDULE_DESCRIPTION;
