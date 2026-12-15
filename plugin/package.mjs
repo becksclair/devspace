@@ -56,7 +56,10 @@ export async function buildUpdate(base, skills) {
   validateSkills(skills);
 
   const legacy = JSON.parse(base[legacyPath]);
-  const { apps, interface: presentation, ...metadata } = legacy;
+  // ChatGPT adds these defaults to the compatibility manifest after the first skill upload.
+  const { apps, interface: presentation, skills: skillPath = "./skills", keywords = [], ...metadata } = legacy;
+  assert.equal(skillPath, "./skills");
+  assert.deepEqual(keywords, []);
   assert.equal(apps, "./.app.json");
   assert.equal(presentation.displayName, "DevSpace Gateway");
   assert.deepEqual(Object.keys(metadata).sort(), ["author", "description", "name", "version"]);
