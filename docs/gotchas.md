@@ -211,6 +211,8 @@ Without those conditions, terminal sessions still survive individual MCP calls b
 
 Use the terminal tools' explicit IDs rather than the default tmux socket. DevSpace uses a private configured socket.
 
+When the command exits, tmux can remove the pane and its scrollback. Terminal status does not include an exit code. For a long build, use `your-build; echo "exit=$?"; read -r` as the command to keep the result visible. Read the exit marker with `terminal_read`, then use `terminal_close`. For output that must survive a restart, save a log and exit status to an approved location.
+
 ## Remote Node Connection Drops Mid-Command
 
 When both gateway and node advertise resumable calls, DevSpace gives each remote execute call a gateway-generated operation UUID (separate from the session-scoped MCP JSON-RPC ID) and binds it to the node's current instance ID. A transient Saga-to-node tunnel failure may reconnect and replay that exact envelope without executing the operation twice. If the node itself restarted while the result was uncertain, the old instance ID fails closed instead of replaying the mutation into the new process. An upstream MCP caller cancellation is different and triggers best-effort remote cancellation so abandoned callers do not leave orphaned commands.

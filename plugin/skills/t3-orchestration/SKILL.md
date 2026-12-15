@@ -1,11 +1,11 @@
 ---
 name: t3-orchestration
-description: Use when the user asks about T3 Code projects, threads or models, wants to steer an agent, or explicitly requests delegation through DevSpace.
+description: Use for DevSpace control of T3 Code projects, threads, models, agent questions and explicit delegation.
 ---
 
 # Coordinate T3 Code
 
-- Match title and folder with `t3_project_list` and `t3_project_read`. For existing work use `t3_thread_search` then `t3_thread_read` with the exact ID. Return the supplied thread link. A status request ends with a read.
-- The bridge operates on its local T3 instance. `t3_environment_links` checks reachability only. Selecting a workspace machine does not move a thread.
-- Delegate only on request. Check the [launch and model examples](references/threads.md) before starting or changing a run. Confirm scope and any required spending permission. Give the agent the target, constraints, proof to return and stopping point.
-- Use `t3_thread_send` for authorized follow-up. For a read-only subagent, address the parent. Check delivery and queue state before retrying an ambiguous send. Route approvals to the T3 app.
+- Known thread or link → `t3_thread_read` directly. Otherwise use `t3_thread_search` by topic or `t3_thread_list` for recent work. Disambiguate by project and branch. Report status with the returned link. Stop there for inspection.
+- For a project, use `t3_project_read` by ID or match the folder in `t3_project_list`. The bridge runs locally. `t3_environment_links` only checks reachability.
+- Delegate only on request. Launches run with full access and may cost credits. Use [thread operations](references/threads.md) for launching, steering, model choice, paging or recovery.
+- Answer authorized questions through `t3_pending_request`. Only the T3 app can grant approvals.

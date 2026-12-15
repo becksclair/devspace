@@ -8,7 +8,7 @@ const legacy = {
   description: "Test workspaces",
   author: { name: "App developer" },
   apps: "./.app.json",
-  interface: { displayName: "DevSpace Gateway", defaultPrompt: null, capabilities: [] },
+  interface: { displayName: "DevSpace", defaultPrompt: null, capabilities: [] },
 };
 const base = { ".app.json": binding, ".codex-plugin/plugin.json": JSON.stringify(legacy) };
 

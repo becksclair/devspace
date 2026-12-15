@@ -1,11 +1,11 @@
 ---
 name: devspace
-description: Use for direct repository work through DevSpace, choosing a machine, reopening a folder, or isolating edits from an existing checkout.
+description: Use for direct DevSpace repository work, machine selection, checkout isolation, file operations and terminals.
 ---
 
 # Work in DevSpace
 
-1. Keep control in chat unless the user asks for an agent. For an existing workspace, check `workspace_status` with its public `workspaceId`. Otherwise call `open_workspace` once for the requested folder. Use the [checkout examples](references/checkout.md) for machine selection, parallel work or a read-only source.
-2. Confirm the returned machine, root, Git state and access. Follow warnings, instructions and loaded guidance. Use the advertised file reader for relevant nested files in `availableAgentsFiles` and matching skills whose content is missing.
-3. Reuse the ID. Keep inspection read-only. Batch related reads with `multi_read` when available. Prefer a persistent terminal for long jobs. Shell and terminal access can exceed file permissions, so stay inside the authorized scope.
-4. Validate edits and call `show_changes` once for the batch when available. When finished, use `close_workspace` for sessions you can safely end. Check for active terminals and shared work first. Report any retained path.
+1. Keep control in chat unless asked to delegate. Skip workspace setup for T3 or UI alone. Reuse the public `workspaceId` or call `open_workspace` once. For machine choice or parallel edits see [checkout modes](references/checkout.md).
+2. Check the returned root, machine, access and warnings. Follow supplied guidance. Read applicable nested `availableAgentsFiles` and matching skills only when missing from context.
+3. Keep inspection read-only. Batch text ranges with `multi_read`, check each result and edit only unique matches. For [large reads, command choice or interrupted jobs](references/operations.md), use the session's advertised tools.
+4. Validate edits, then `show_changes` once per batch when available. End owned sessions with `close_workspace` after checking shared work and terminals. Report retained paths.

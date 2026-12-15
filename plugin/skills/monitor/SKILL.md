@@ -1,10 +1,10 @@
 ---
 name: monitor
-description: Use for DevSpace requests about T3 inbox activity, waiting on a run, watching PR checks, scheduling follow-up or responding to MCP Events.
+description: Use for T3 inbox triage, short waits, PR watches, scheduled follow-up and MCP Events through DevSpace.
 ---
 
 # Follow work over time
 
-For a single update, read the specific thread with `t3_thread_read` or check `t3_inbox` for attention and recent outcomes. Report incomplete coverage and omitted results. A short `t3_thread_wait` lasts at most 25 seconds. A timeout leaves the run's outcome open.
-
-For ongoing work, choose the [follow-up mechanism](references/follow-up.md). Confirm the target, wake recipient, cost authorization and stopping condition. Report what actually armed, how to stop it and what remains unknown. Never promise a future chat notification based on a single read or wait.
+- One thread → `t3_thread_read`. A run about to finish → `t3_thread_wait` once, capped at 25 seconds. Timeout leaves the outcome open.
+- Across threads → `t3_inbox`, scoped by `projectIds` when known. Surface decisions first, then failures and completions. Flag incomplete coverage.
+- For [cursor recovery, events, PR watches or schedules](references/follow-up.md), match the wake recipient and stopping condition to the request. Verify activation before promising follow-up. Obtain required spending authority first.

@@ -61,7 +61,7 @@ export async function buildUpdate(base, skills) {
   assert.equal(skillPath, "./skills");
   assert.deepEqual(keywords, []);
   assert.equal(apps, "./.app.json");
-  assert.equal(presentation.displayName, "DevSpace Gateway");
+  assert.equal(presentation.displayName, "DevSpace");
   assert.deepEqual(Object.keys(metadata).sort(), ["author", "description", "name", "version"]);
 
   const bindings = JSON.parse(base[".app.json"]).apps;
