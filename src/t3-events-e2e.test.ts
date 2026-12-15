@@ -506,6 +506,7 @@ async function serveMode(): Promise<void> {
 
   // --- ChatGPT: discovery, listing, and the stateless method gate -------------------------------
   const discovered = result(await rpc(origin, chatgpt.access, "server/discover"));
+  assert.equal(discovered.cacheScope, "private");
   assert.deepEqual(discovered.supportedVersions, [
     "2026-07-28",
     "2025-11-25",
