@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter, once } from "node:events";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
@@ -94,6 +95,26 @@ try {
     false,
     "e beyond maxDepth pruned",
   );
+
+  // A slow directory on a network mount must not stall all its siblings.
+  const wideRoot = join(root, "wide");
+  const expected = [];
+  for (let i = 0; i < 12; i++) {
+    const dir = join(wideRoot, String(i));
+    await mkdir(dir, { recursive: true });
+    const file = join(dir, "AGENTS.md");
+    await writeFile(file, "");
+    expected.push(file);
+  }
+
+  const visited: string[] = [];
+  const visits = new EventEmitter();
+  await walkWorkspace(wideRoot, async (path) => {
+    visited.push(path);
+    if (visited.length === 1) await once(visits, "sibling", { signal: AbortSignal.timeout(2000) });
+    else visits.emit("sibling");
+  });
+  assert.deepEqual(visited.sort(), expected.sort());
 
   // 4) isHomedirWorkspaceRoot sanity
   assert.equal(isHomedirWorkspaceRoot(homedir()), true);
