@@ -5,7 +5,7 @@
 //   cargo build -p devspace && bun run tsx scripts/rust-gateway/check.ts [binary] [name filter]
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
@@ -21,6 +21,8 @@ import { Client, freePort, Home, messages, start, text, until, type Json, type R
 
 const BINARY = resolve(process.argv[2] ?? "target/debug/devspace");
 const FILTER = process.argv[3] ?? "";
+/** Shell arguments that run a program with launchd's default limit on open files. */
+const AS_SERVICE = ["-c", 'ulimit -Sn 256 && exec "$0" "$@"'];
 const BRIDGE = resolve("scripts/rust-gateway/bridge.mjs");
 const STATUS_SECRET = "synthetic-status-secret";
 const INBOX = "t3.inbox_activity";
@@ -198,7 +200,7 @@ class Fixture {
   }
 
   async boot(env: Record<string, string> = {}): Promise<void> {
-    this.server = await start(BINARY, this.args, this.home, { ...this.env, ...env });
+    this.server = await start("/bin/sh", [...AS_SERVICE, BINARY, ...this.args], this.home, { ...this.env, ...env });
   }
 
   /** A caller with a token from the new issuer. */
@@ -263,7 +265,7 @@ class NodeProcess {
       machineId: "box",
       nodeTokenEnv: "BOX_TOKEN",
     });
-    node.child = spawn(BINARY, ["node", "--config", config], {
+    node.child = spawn("/bin/sh", [...AS_SERVICE, BINARY, "node", "--config", config], {
       cwd: home.path,
       env: home.env(env),
       stdio: ["ignore", "ignore", "inherit"],
@@ -1347,6 +1349,29 @@ await check("old grants: refresh, renewal, revocation, and never a word to the n
   } finally {
     hooks.stop();
     await fake.stop();
+  }
+});
+
+await check("tools: commands may open as many files as under Node.js", async (launch) => {
+  const print = 'process.stdout.write(require("node:child_process").execSync("ulimit -n"))';
+  const expected = execFileSync("/bin/sh", [...AS_SERVICE, process.execPath, "-e", print], { encoding: "utf8" }).trim();
+  assert.notEqual(expected, "256");
+
+  const node = await NodeProcess.start();
+  try {
+    const gateway = await launch({ env: node.env, machines: (home) => [home.localMachine(), node.machine] });
+    const client = gateway.as();
+    await client.initialize();
+    const limitOn = async (machine: string, path: string) => {
+      const { workspaceId } = await client.ok("open_workspace", { path, machine });
+
+      return text(await client.tool("bash", { workspaceId, command: "ulimit -n" })).trim();
+    };
+
+    assert.equal(await limitOn("local", gateway.home.project), expected, "the gateway's own commands");
+    assert.equal(await limitOn("box", node.home.project), expected, "a node's commands");
+  } finally {
+    await node.remove();
   }
 });
 

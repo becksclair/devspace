@@ -34,6 +34,10 @@ For temporary tunnels:
 const RUNTIME_DRAIN: Duration = Duration::from_millis(500);
 
 fn main() -> ExitCode {
+    // Children inherit the limit, so raise it before anything starts one.
+    if let Err(error) = raise_open_file_limit() {
+        eprintln!("Cannot raise the open file limit: {error}");
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let runtime = tokio::runtime::Runtime::new().expect("a Tokio runtime");
     let code = runtime.block_on(run(&args)).unwrap_or_else(|error| {
@@ -43,6 +47,57 @@ fn main() -> ExitCode {
     // Dropping the runtime would wait for blocking work without a limit.
     runtime.shutdown_timeout(RUNTIME_DRAIN);
     code
+}
+
+/// Raises the soft open file limit towards the hard one, as Node.js does.
+/// Services often start with a soft limit of 256 or 1024, which is too low for
+/// some of the commands that DevSpace runs.
+fn raise_open_file_limit() -> std::io::Result<()> {
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: `limit` is valid for writes during the call.
+    if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let raise = |soft| {
+        let wanted = libc::rlimit {
+            rlim_cur: soft,
+            ..limit
+        };
+        // SAFETY: `wanted` is valid for reads during the call.
+        match unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &wanted) } {
+            0 => Ok(()),
+            _ => Err(std::io::Error::last_os_error()),
+        }
+    };
+
+    // Node.js stops at this value when there is no hard limit.
+    let target = match limit.rlim_max {
+        libc::RLIM_INFINITY => (1 << 20) - 1,
+        hard => hard,
+    };
+    if limit.rlim_cur >= target {
+        return Ok(());
+    }
+    let Err(refused) = raise(target) else {
+        return Ok(());
+    };
+
+    // macOS can refuse more than its limit per process, so search for that.
+    let (mut accepted, mut rejected) = (limit.rlim_cur, target);
+    while accepted + 1 < rejected {
+        let middle = accepted + (rejected - accepted) / 2;
+        match raise(middle) {
+            Ok(()) => accepted = middle,
+            Err(_) => rejected = middle,
+        }
+    }
+    if accepted == limit.rlim_cur {
+        return Err(refused);
+    }
+    Ok(())
 }
 
 async fn run(args: &[String]) -> Result<ExitCode> {

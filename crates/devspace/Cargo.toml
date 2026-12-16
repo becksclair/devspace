@@ -17,6 +17,7 @@ axum = "0.8"
 devspace-cli = { path = "../devspace-cli" }
 devspace-executor = { path = "../devspace-executor" }
 devspace-gateway = { path = "../devspace-gateway" }
+libc = "0.2"
 subtle = "2"
 
 [[test]]

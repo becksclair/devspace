@@ -380,6 +380,7 @@ dependencies = [
  "devspace-cli",
  "devspace-executor",
  "devspace-gateway",
+ "libc",
  "serde",
  "serde_json",
  "sha2",
