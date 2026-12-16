@@ -144,11 +144,13 @@ const projectsRoot = join(tempRoot, "projects");
 const stateDir = join(tempRoot, "state");
 const gatewayState = join(stateDir, "gateway");
 const machineState = join(stateDir, "machine");
+const worktreeRoot = join(stateDir, "worktrees");
 const configPath = join(tempRoot, "gateway-config.json");
 
 mkdirSync(projectsRoot, { recursive: true });
 mkdirSync(gatewayState, { recursive: true });
 mkdirSync(machineState, { recursive: true });
+mkdirSync(worktreeRoot, { recursive: true });
 
 writeFileSync(
   configPath,
@@ -167,7 +169,7 @@ writeFileSync(
           canonical: true,
           roots: [{ path: projectsRoot, access: "read-write" }],
           stateDir: machineState,
-          worktreeRoot: join(machineState, "worktrees"),
+          worktreeRoot,
           terminals: {
             backend: "tmux",
             runtimeDir: join(machineState, "terminal-runtime"),
