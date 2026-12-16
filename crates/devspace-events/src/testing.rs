@@ -112,7 +112,7 @@ pub struct NoPeers;
 
 impl Peers for NoPeers {
     fn environments(&self) -> Vec<String> {
-        Vec::new()
+        vec!["other".into()]
     }
 
     fn threads<'a>(&'a self, _: &'a str, _: i64) -> BoxFuture<'a, Result<Vec<Value>>> {

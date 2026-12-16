@@ -315,6 +315,15 @@ impl<'a> Directory<'a> {
         })
     }
 
+    /// [`Self::members`], or the copies that answered when the project's own machine did not.
+    fn reachable(&self, project: &str) -> Result<Vec<(&'a Host, String)>> {
+        self.members(project).or_else(|failure| {
+            self.remembered(project)
+                .filter(|copies| !copies.is_empty())
+                .ok_or(failure)
+        })
+    }
+
     /// The project's shared key, also when its own machine did not answer.
     fn key(&self, project: &str) -> Option<String> {
         let rows = self.rows.iter().flat_map(|(_, rows)| rows);
@@ -520,23 +529,34 @@ impl Bridge {
         }
     }
 
-    /// Whether two project IDs are copies of one shared project on different machines, as far as the
-    /// last listings showed.
     pub fn same_project(&self, left: &str, right: &str) -> bool {
-        let find = |id: &str| {
-            std::iter::once(&self.0.local)
-                .chain(&self.0.linked)
-                .enumerate()
-                .find_map(|(host, entry)| Some((host, entry.projects.lock().unwrap().key(id)?)))
-        };
+        let hosts: Vec<_> = std::iter::once(&self.0.local)
+            .chain(&self.0.linked)
+            .collect();
 
-        self.has_fleet()
-            && find(left)
-                .zip(find(right))
-                .is_some_and(|((host, key), (other_host, other_key))| {
-                    host != other_host && key == other_key
-                })
+        self.has_fleet() && same_project(&hosts, left, right)
     }
+}
+
+/// Whether two project IDs are copies of one shared project on different machines, as far as the
+/// last listings showed. A `left` that may be on a machine not listed yet counts as a copy, because
+/// a wake too many is better than a missed one.
+fn same_project(hosts: &[&Host], left: &str, right: &str) -> bool {
+    let projects = || hosts.iter().map(|host| host.projects.lock().unwrap());
+    if !projects().any(|seen| seen.has(left)) && projects().any(|seen| !seen.listed) {
+        return true;
+    }
+    let find = |id: &str| {
+        projects()
+            .enumerate()
+            .find_map(|(host, seen)| Some((host, seen.key(id)?)))
+    };
+
+    find(left)
+        .zip(find(right))
+        .is_some_and(|((host, key), (other_host, other_key))| {
+            host != other_host && key == other_key
+        })
 }
 
 impl<'a> Call<'a> {
@@ -922,7 +942,7 @@ impl<'a> Call<'a> {
                     Some(target) => vec![directory.on(project, target)?],
                     None => {
                         failed = directory.unavailable();
-                        directory.members(project)?
+                        directory.reachable(project)?
                     }
                 };
                 members
@@ -1082,12 +1102,18 @@ impl<'a> Call<'a> {
             .collect();
         let placements = || self.bridge.0.placements.lock().unwrap();
         let earlier = placements().find(principal, &request, &names);
-        let members = directory.members(project)?;
+        // A retry needs only the machine it went to.
+        let bound = machine_bound(&args);
+        let members = match (&earlier, bound) {
+            (Some(_), _) => vec![],
+            (None, Some(_)) => directory.members(project)?,
+            (None, None) => directory.reachable(project)?,
+        };
         let mut placement = if earlier.is_some() {
             json!({"mode":"retry"})
         } else if members.len() == 1 {
             json!({"mode":"only"})
-        } else if let Some(field) = machine_bound(&args) {
+        } else if let Some(field) = bound {
             json!({"mode":"project", "reason":format!("{field} exists only on the project's own machine")})
         } else {
             json!({"mode":"automatic"})
@@ -1264,21 +1290,22 @@ struct Places {
 
 impl Places {
     fn parse(cursor: &Value, scope: &[(&Host, Option<String>)]) -> Result<Self> {
-        let ids = scope
-            .iter()
-            .filter_map(|(host, _)| Some((host.is_local(), host.id()?)));
-        let fresh = |next| Self { next, finished: 0 };
-        if cursor.is_null() {
-            return Ok(fresh(ids.map(|(_, id)| (id, 0)).collect()));
-        }
-        // A number is a T3 cursor. It belongs to the named machine, or to this one.
-        if let Some(offset) = cursor.as_u64() {
-            let one = scope.len() == 1;
-            return Ok(fresh(
-                ids.filter(|(local, _)| *local || one)
-                    .map(|(_, id)| (id, offset))
-                    .collect(),
-            ));
+        // A number is one machine's own T3 cursor. It cannot say where the others continue.
+        let offset = if cursor.is_null() {
+            Some(0)
+        } else {
+            cursor.as_u64()
+        };
+        if let Some(offset) = offset {
+            if offset > 0 && scope.len() > 1 {
+                return Err("A number is one machine's cursor. Pass that machine's environmentId, or the nextCursor of the previous page.".into());
+            }
+            let ids = scope.iter().filter_map(|(host, _)| host.id());
+
+            return Ok(Self {
+                next: ids.map(|id| (id, offset)).collect(),
+                finished: 0,
+            });
         }
 
         cursor
@@ -1519,6 +1546,34 @@ mod tests {
         ] {
             assert!(!not_found(&answer(text)), "{text}");
         }
+    }
+
+    #[test]
+    fn a_project_not_listed_yet_may_be_a_copy() {
+        let row = |id: &str, repository: &str| json!({"id":id,"title":id,"repositoryIdentity":{"canonicalKey":repository}});
+        let (desk, server) = (Host::default(), Host::default());
+        let hosts = [&desk, &server];
+        let list = |host: &Host, rows: &[Value]| {
+            let mut projects = host.projects.lock().unwrap();
+            rows.iter().for_each(|row| projects.remember(row));
+            projects.listed = true;
+        };
+        assert!(same_project(&hosts, "copy", "here"));
+
+        list(
+            &desk,
+            &[
+                row("here", "github.com/a/b"),
+                row("other", "github.com/a/c"),
+            ],
+        );
+        assert!(same_project(&hosts, "copy", "here"));
+        assert!(!same_project(&hosts, "other", "here"));
+
+        list(&server, &[row("copy", "github.com/a/b")]);
+        assert!(same_project(&hosts, "copy", "here"));
+        assert!(!same_project(&hosts, "copy", "other"));
+        assert!(!same_project(&hosts, "gone", "here"));
     }
 
     #[test]

@@ -64,7 +64,7 @@ impl Projects {
             .collect()
     }
 
-    fn remember(&mut self, row: &Value) {
+    pub fn remember(&mut self, row: &Value) {
         if let (Some(id), Some(title)) = (project_id(row), row["title"].as_str()) {
             self.titles.insert(id.into(), title.into());
             self.misses.remove(id);

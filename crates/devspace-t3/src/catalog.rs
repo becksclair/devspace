@@ -191,7 +191,7 @@ fn add_machines(name: &str, schema: &mut Value) {
     if matches!(name, "t3_thread_list" | "t3_project_list") {
         fields["cursor"] = json!({
             "anyOf":[{"type":"string"}, {"type":"integer","minimum":0}],
-            "description":"The nextCursor of the previous page."
+            "description":"The nextCursor of the previous page. A number works only with environmentId."
         });
     }
 }

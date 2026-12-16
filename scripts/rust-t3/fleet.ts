@@ -93,6 +93,9 @@ export async function checkFleet({ local, remote, excluded, call, catalog }: Fle
   const found = await checks.ok(call, "t3_thread_search", { query: "Run" });
   assert.deepEqual(ids(found.matches, "machine").sort(), ["desk", "server"]);
   assert.match(await checks.fails(call, "t3_thread_list", { cursor: "nonsense" }), /nextCursor/);
+  assert.match(await checks.fails(call, "t3_thread_list", { cursor: 1 }), /environmentId/);
+
+  await checks.ok(call, "t3_thread_list", { cursor: 1, environmentId: "server" });
 
   console.log("ok - fleet discovery, shared projects, merged lists, paging and filters");
 
@@ -261,6 +264,27 @@ export async function checkFleet({ local, remote, excluded, call, catalog }: Fle
   const moved = await launch({ projectId: shared });
   assert.equal(moved.machine, "desk");
   assert.equal((moved.placement as Json).partial, true);
+
+  // The absent machine's own project ID still finds the copy here.
+  const here = await checks.ok(call, "t3_thread_list", { projectId: copy, limit: 50 });
+  assert.ok(ids(here.threads).includes(running.threadId));
+  assert.equal(here.partial, true);
+
+  const byAbsentCopy = { projectId: copy, clientRequestId: randomUUID() };
+  const only = await launch(byAbsentCopy);
+  assert.deepEqual([only.machine, (only.placement as Json).mode], ["desk", "only"]);
+
+  const repeated = await launch(byAbsentCopy);
+  assert.deepEqual([repeated.threadId, (repeated.placement as Json).mode], [only.threadId, "retry"]);
+  assert.match(
+    await checks.fails(call, "t3_thread_launch", {
+      projectId: copy,
+      title: "x",
+      message: "x",
+      workspaceStrategy: { type: "existing_worktree", worktreePath: "/there" },
+    }),
+    /server did not answer/,
+  );
   assert.match(await checks.fails(call, "t3_thread_read", { threadId: away.threadId }), /server did not answer/);
   assert.match(await checks.fails(call, "t3_thread_list", { environmentId: "server" }), /^server: .*did not answer/);
 

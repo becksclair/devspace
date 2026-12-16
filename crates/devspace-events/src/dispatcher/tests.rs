@@ -206,6 +206,13 @@ async fn subscriptions_match_project_copies_and_thread_links() {
             "https://hooks.example/native"
         ]
     );
+
+    // This machine's milestones name none, so they are not those of a linked machine's thread.
+    f.settle("thread:a");
+    advance(QUIET * 2).await;
+    let posts = f.receiver.take();
+    assert!(!posts.is_empty());
+    assert!(posts.iter().all(|post| !post.url.ends_with("elsewhere")));
 }
 
 #[tokio::test(start_paused = true)]

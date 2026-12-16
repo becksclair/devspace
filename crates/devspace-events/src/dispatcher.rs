@@ -614,11 +614,15 @@ fn wants(webhook: &Webhook, kind: &str, milestone: &Value, peers: &dyn Peers) ->
             .as_str()
             .is_some_and(|id| ids.iter().any(|listed| listed == id || same(listed, id)))
     };
-    // A thread may be listed by its link. Only a linked machine's milestones name theirs.
+    // A thread may be listed by its link. Only a linked machine's milestones name theirs, so one
+    // without a name is this machine's.
     let links_to = |listed: &str, id: &str| {
         thread_link(listed).is_some_and(|(environment, thread)| {
-            let machine = milestone["environmentId"].as_str();
-            thread == id && machine.is_none_or(|machine| machine == environment)
+            let here = match milestone["environmentId"].as_str() {
+                Some(machine) => machine == environment,
+                None => !peers.environments().contains(&environment),
+            };
+            thread == id && here
         })
     };
 
