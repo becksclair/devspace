@@ -397,6 +397,13 @@ fn mount_read_only(path: &Path) -> bool {
 }
 
 impl Core {
+    pub(super) fn touch_workspace(&self, id: &str) -> Result<()> {
+        let db = self.touch_db.lock().unwrap();
+        db.prepare_cached("UPDATE workspace_sessions SET last_used_at=? WHERE id=?")?
+            .execute((now(), id))?;
+        Ok(())
+    }
+
     pub(super) fn session(&self, db: &Connection, id: &str) -> Result<Workspace> {
         let (w, status) = db
             .query_row("SELECT * FROM workspace_sessions WHERE id=?", [id], |row| {
@@ -455,10 +462,7 @@ impl Core {
                 .optional()?;
             if let Some(id) = existing {
                 let w = self.restore(db, &id)?;
-                db.execute(
-                    "UPDATE workspace_sessions SET last_used_at=? WHERE id=?",
-                    (now(), id),
-                )?;
+                self.touch_workspace(&id)?;
                 return Ok(w);
             }
         }

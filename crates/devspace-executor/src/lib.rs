@@ -35,8 +35,9 @@ struct WorkspaceLocks {
 
 struct Core {
     config: Config,
-    // Keep the WAL open between calls. Only maintenance takes this lock.
-    maintenance_db: Mutex<Connection>,
+    // Keep the WAL open and queue only the short last-used writes here.
+    // Tool execution and maintenance use their own connections.
+    touch_db: Mutex<Connection>,
     workspaces: Mutex<HashMap<String, Weak<WorkspaceLocks>>>,
     checkout_registration: Mutex<()>,
     terminal: Mutex<terminal::Backend>,
@@ -78,7 +79,7 @@ impl Executor {
         let interval = Duration::from_secs(config.maintenance_interval_seconds);
         let core = Arc::new(Core {
             config,
-            maintenance_db: Mutex::new(db),
+            touch_db: Mutex::new(db),
             workspaces: Mutex::default(),
             checkout_registration: Mutex::default(),
             terminal: Mutex::default(),
@@ -104,7 +105,7 @@ impl Executor {
                 .lock()
                 .unwrap()
                 .retain(|_, lease| lease.strong_count() > 0);
-            let db = core.maintenance_db.lock().unwrap();
+            let db = core.config.database()?;
             core.terminal
                 .lock()
                 .unwrap()
@@ -211,10 +212,7 @@ impl Core {
         } else {
             self.restore(&db, id)?
         };
-        db.execute(
-            "UPDATE workspace_sessions SET last_used_at=? WHERE id=?",
-            (&now(), id),
-        )?;
+        self.touch_workspace(id)?;
         ensure!(!cancel.is_cancelled(), "Request cancelled");
         match tool {
             "workspace_status" => self.status(&db, &w, &locks),
