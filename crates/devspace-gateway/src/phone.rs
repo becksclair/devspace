@@ -146,6 +146,18 @@ pub fn clean_arguments(tool: &str, args: Map<String, Value>) -> Map<String, Valu
             ],
         )),
         ("capture_screen", _) if on_phone => Some((true, &["surface", "backend"])),
+        ("list_resources", _) if on_phone && text("resource") == "devices" => Some((
+            true,
+            &[
+                "surface",
+                "resource",
+                "include_system",
+                "include_mdns",
+                "filter",
+                "limit",
+                "query",
+            ],
+        )),
         ("list_resources", _) if on_phone => Some((
             true,
             &[
@@ -171,6 +183,24 @@ pub fn clean_arguments(tool: &str, args: Map<String, Value>) -> Map<String, Valu
                     "use_device_coordinates",
                     "x",
                     "y",
+                ],
+                "long_press" => &[
+                    "operation",
+                    "appshot_id",
+                    "phone_snapshot_id",
+                    "use_device_coordinates",
+                    "x",
+                    "y",
+                    "duration_ms",
+                ],
+                "double_tap" => &[
+                    "operation",
+                    "appshot_id",
+                    "phone_snapshot_id",
+                    "use_device_coordinates",
+                    "x",
+                    "y",
+                    "interval_ms",
                 ],
                 "swipe" => &[
                     "operation",
@@ -332,6 +362,51 @@ mod tests {
             clean("phone_camera", json!({"surface": "phone", "lens": "front"})),
             json!({"lens": "front"}),
         );
+    }
+
+    #[test]
+    fn gestures_keep_their_point_and_timing() {
+        for (operation, timing, other) in [
+            ("long_press", "duration_ms", "interval_ms"),
+            ("double_tap", "interval_ms", "duration_ms"),
+        ] {
+            let gesture = json!({"operation": operation, "session_id": "s", "appshot_id": "a",
+                "phone_snapshot_id": "p", "use_device_coordinates": false, "x": 0, "y": 7});
+            assert_eq!(clean("phone_pointer", gesture.clone()), gesture);
+
+            let mut timed = gesture.clone();
+            timed[timing] = json!(0);
+            assert_eq!(clean("phone_pointer", timed.clone()), timed);
+
+            let mut noisy = timed.clone();
+            noisy["serial"] = json!("r");
+            noisy["end_x"] = json!(3);
+            noisy[other] = json!(5);
+            assert_eq!(clean("phone_pointer", noisy), timed);
+        }
+    }
+
+    #[test]
+    fn only_listing_devices_takes_the_choice_to_search_the_network() {
+        for resource in ["devices", "apps", "current_app"] {
+            let list = json!({"surface": "phone", "resource": resource, "session_id": "s"});
+            assert_eq!(clean("list_resources", list.clone()), list);
+
+            for include in [true, false] {
+                let mut chosen = list.clone();
+                chosen["include_mdns"] = json!(include);
+                let expected = if resource == "devices" {
+                    &chosen
+                } else {
+                    &list
+                };
+                assert_eq!(
+                    clean("list_resources", chosen.clone()),
+                    *expected,
+                    "{resource}"
+                );
+            }
+        }
     }
 
     #[test]
