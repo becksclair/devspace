@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { skyTools } from "./sky.mjs";
 import { assertOwner, client, holdStream } from "./wire.mjs";
@@ -35,6 +36,26 @@ async function protectedResource({ origin, issuer }, native) {
 }
 
 const protocol = { "mcp-protocol-version": "2026-07-28" };
+
+async function checkMethodConflict(api, { bridgeCalls, issue }) {
+  const headers = api.session ? {} : protocol;
+  const args = { surface: "phone", resource: "devices" };
+  const params = { name: "list_resources", arguments: args };
+  const send = (method) => api.send("tools/call", params, { headers: { ...headers, "mcp-method": method } });
+  const control = await send("tools/call");
+  assert.equal(control.status, 200);
+  assert.deepEqual(control.result.structuredContent.request, args);
+
+  const before = readFileSync(bridgeCalls, "utf8");
+  const conflict = await send("events/subscribe");
+  if (issue) {
+    assert.deepEqual([conflict.status, conflict.error.code], [400, -32020]);
+    assert.equal(readFileSync(bridgeCalls, "utf8"), before);
+  } else {
+    assert.deepEqual(conflict, control);
+    assert.equal(readFileSync(bridgeCalls, "utf8"), before + "list_resources\n");
+  }
+}
 
 export async function discovery(fixture, report) {
   const { origin, tokens, issue } = fixture;
@@ -72,6 +93,7 @@ export async function discovery(fixture, report) {
   assert.equal(get.headers.get("allow"), "POST");
 
   report.events = await stateless("events/list");
+  assert.deepEqual(await api.send("events/list", {}, { headers: protocol }), report.events);
   assert.equal(report.events.result.resultType, native ? "complete" : undefined);
 
   delete report.events.result.resultType;
@@ -88,11 +110,8 @@ export async function discovery(fixture, report) {
   assert.deepEqual([mismatch.status, mismatch.error.code], native ? [400, -32020] : [200, -32043]);
 
   const missingName = await stateless("events/subscribe", subscription);
-  assert.deepEqual([missingName.status, missingName.error.code], native ? [400, -32020] : [200, -32602]);
-
-  const missingMethod = await api.send("events/list", {}, { headers: protocol });
-  if (native) assert.deepEqual([missingMethod.status, missingMethod.error.code], [404, -32601]);
-  else assert.deepEqual(missingMethod, report.events);
+  assert.deepEqual([missingName.status, missingName.error.code], [200, -32602]);
+  assert.deepEqual(await api.send("events/subscribe", subscription, { headers: protocol }), missingName);
 
   report.noSession = await api.send("tools/list");
   assert.equal(report.noSession.status, 400);
@@ -104,7 +123,9 @@ export async function discovery(fixture, report) {
   assert.equal(statelessTools.status, 200);
 
   report.tools = index(statelessTools.result);
+  await checkMethodConflict(api, fixture);
   report.initialize = await api.initialize();
+  await checkMethodConflict(api, fixture);
   report.unknownTool = await api.send("tools/call", { name: "missing", arguments: {} });
   assert.equal(report.unknownTool.error.code, -32602);
 

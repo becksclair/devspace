@@ -65,11 +65,12 @@ header bearer authentication. It must reject another key or grant's GET, POST an
 while the owning principal retains access, including with a fresh token. An open GET stream must keep
 its session alive while an idle session expires.
 
-The native Events kit adds `resultType: "complete"` to `events/list` and requires `Mcp-Method`.
-For a mismatched or absent subscription `Mcp-Name`, the reference returns HTTP 200 with JSON-RPC
-code `-32043` or `-32602` respectively on these inputs. The native kit returns HTTP 400 with `-32020`.
-Both outcomes are asserted separately. Client registration, legacy refresh and subscription continuity
-are outside this comparison.
+Both gateways accept omitted Events headers. The native Events kit adds `resultType: "complete"`
+to `events/list`. For a contradictory subscription `Mcp-Name`, the reference returns HTTP 200 with
+JSON-RPC code `-32043` and the native gateway returns HTTP 400 with `-32020`. When a tool call carries
+`Mcp-Method: events/subscribe` without `Mcp-Name`, the reference dispatches the tool. The native gateway
+must return HTTP 400 with `-32020` and leave the fake peer's call log untouched, with or without a session.
+Client registration, legacy refresh and subscription continuity are outside this comparison.
 
 The native workspace lists one extra filtered setting name, `DEVSPACE_GRANT_STATUS_SECRET_FILE`.
 The native missing-file result also marks its card with `isError: true`. The suite checks both additions
