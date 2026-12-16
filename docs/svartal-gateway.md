@@ -21,6 +21,8 @@ The shared tunnel retains its photos, Obsidian and LiveSync routes. Asgard's ind
 
 ## Release directories
 
+For the staged Rust rollout and native rollback procedure, see [Native DevSpace releases](native-release.md). The following build and pruning details describe the Node runtime.
+
 The gateway can run from an immutable release directory instead of the working checkout. `scripts/local-release.mjs` provides two commands.
 
 `bun run release:prepare [<rev>]` builds `~/.local/opt/devspace/releases/<commit>` from a clean temporary git worktree of `<rev>` (default `HEAD`, resolved in the checkout that runs the command). The release holds `dist`, production `node_modules`, `package.json`, `bun.lock`, and `artifact.json`. Its `dist/build-metadata.js` is replaced with one that reports the release commit, so `/healthz` identifies the build rather than the checkout. Before moving the release into place, `prepare` smoke-tests it by starting a node on port 17679 and a gateway on port 17676. It never creates or changes `current` or `previous` and never restarts anything, so it is safe to run in any checkout, including `~/projects/devspace`. `--app-root <dir>` or `DEVSPACE_APP_ROOT` builds under another root. If the release directory already exists, `prepare` reports it and does nothing.
@@ -38,7 +40,7 @@ The native modules in the current dependencies (`better-sqlite3`, the Pi TUI pla
 1. It points `current` at the prepared release and restarts the LaunchAgent with `launchctl kickstart -k`.
 2. It polls the health URL for up to 30 seconds until it reports `ok` and the release commit.
 3. If the restart or the health check fails, it points `current` back at the release it replaced, restarts again, and exits non-zero.
-4. On success it records the replaced release as `previous` and deletes every other release directory, including prepared releases that were never activated.
+4. On success it records the replaced release as `previous` and deletes other Node release directories, including prepared Node releases that were never activated. Native releases are retained.
 
 `release:activate` has no default label or health URL. Run it from a local terminal on Svartal, not through DevSpace's own shell or terminal tools: restarting the gateway kills its children, including the command performing the switch.
 
