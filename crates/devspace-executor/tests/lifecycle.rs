@@ -340,3 +340,14 @@ async fn doctor_uses_the_executor_shell() {
         assert!(report.lines().any(|line| line.starts_with(prefix)));
     }
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn linux_executor_protects_process_environment() {
+    let (_dir, config) = fixture();
+    let _executor = Executor::new(config).unwrap();
+    // Query policy only. The test never opens a process environment.
+    let dumpable = unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0usize, 0usize, 0usize, 0usize) };
+    assert_eq!(dumpable, 0);
+    devspace_executor::protect_process().unwrap();
+}

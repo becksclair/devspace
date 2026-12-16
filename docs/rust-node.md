@@ -40,4 +40,6 @@ File names and edit text use literal matching. Supply the actual Unicode space i
 
 ## In-process gateway
 
+Call `devspace_executor::protect_process()?` at startup even when all machines are remote. On Linux this disables core dumps and restricts access to the service's initial environment. Startup fails if the kernel refuses the setting. The node and local executor also apply it automatically. Run the service without elevated privileges and keep credentials out of files accessible to shell commands.
+
 Construct `devspace_executor::Config::from_machine` with the local machine and secret variable names. Construct one `Executor` per state directory inside Tokio and reuse its clones. Pass canonical tool names, JSON arguments, request IDs and cancellation tokens to `execute`. It returns the executor tool response. The gateway owns public ID mapping, caller-specific filtering, OAuth and presentation. Use `autoload_skills` for configured global instruction documents.

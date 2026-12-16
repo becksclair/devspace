@@ -56,6 +56,7 @@ fn private(ip: IpAddr) -> bool {
 }
 
 pub async fn serve(path: &str) -> Result<()> {
+    devspace_executor::protect_process()?;
     let raw: Value = serde_json::from_slice(&fs::read(path)?)?;
     let role: Role = serde_json::from_value(raw.clone())?;
     ensure!(

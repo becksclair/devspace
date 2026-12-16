@@ -42,8 +42,24 @@ struct Core {
     skills: Mutex<HashMap<String, discovery::Skills>>,
 }
 
+/// Call at service startup, including for remote-only gateways. Linux retains
+/// the initial environment even after variables are removed. Disable core
+/// dumps and restrict access to that process state before launching children.
+pub fn protect_process() -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: PR_SET_DUMPABLE takes a scalar flag and no pointers.
+        let rc = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0usize, 0usize, 0usize, 0usize) };
+        if rc != 0 {
+            return Err(std::io::Error::last_os_error()).context("Cannot protect executor process");
+        }
+    }
+    Ok(())
+}
+
 impl Executor {
     pub fn new(config: Config) -> Result<Self> {
+        protect_process()?;
         ensure!(
             config.maintenance_interval_seconds > 0
                 && config.checkout_idle_ttl_seconds > 0
