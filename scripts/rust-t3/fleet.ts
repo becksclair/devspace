@@ -71,6 +71,8 @@ export async function checkFleet({ local, remote, excluded, call, catalog }: Fle
   do {
     const page = await checks.ok(call, "t3_thread_list", { limit: 1, ...(cursor ? { cursor } : {}) });
     paged.push(...ids(page.threads));
+    assert.equal(page.total, 4, "every page counts all machines");
+
     cursor = page.nextCursor;
   } while (cursor);
   assert.deepEqual(paged, order);
@@ -91,12 +93,16 @@ export async function checkFleet({ local, remote, excluded, call, catalog }: Fle
 
   // --- Links and cross-machine identity ---
   const link = String(rows(listing.threads)[1].link);
+  assert.equal(link, `https://app.t3.codes/threads/${remoteId}/${encodeURIComponent(away.threadId)}`);
+
   const byLink = await checks.ok(call, "t3_thread_read", { threadId: link });
+  assert.equal((byLink.thread as Json).link, link);
   assert.equal((byLink.thread as Json).threadId, away.threadId);
   assert.deepEqual([byLink.machine, byLink.environmentId], ["server", remoteId]);
 
   const native = `t3-thread://v2/${remoteId}/${away.threadId}`;
-  assert.equal((await checks.ok(call, "t3_thread_read", { threadId: native })).machine, "server");
+  for (const threadId of [native, `[Run there](${native})`])
+    assert.equal((await checks.ok(call, "t3_thread_read", { threadId })).machine, "server");
   assert.equal((await checks.ok(call, "t3_thread_read", { threadId: away.threadId })).machine, "server");
   assert.equal((await checks.ok(call, "t3_thread_read", { threadId: running.threadId })).machine, "desk");
   assert.match(
@@ -169,13 +175,25 @@ export async function checkFleet({ local, remote, excluded, call, catalog }: Fle
   local.setMachine({ cpuCount: 512 });
   const retried = await launch({ title: "Job", ...request, message: "Once" });
   assert.deepEqual([retried.machine, (retried.placement as Json).mode], ["server", "retry"]);
+
+  const byCopy = await launch({ title: "Job", ...request, projectId: copy, message: "Once" });
+  assert.deepEqual([byCopy.machine, byCopy.threadId], ["server", retried.threadId], "any copy names the same request");
   assert.equal(launches(local).length, mark.local);
-  assert.equal(launches(remote).length, mark.remote + 2);
+  assert.equal(launches(remote).length, mark.remote + 3);
 
   const once = rows((await checks.ok(call, "t3_thread_list", { projectId: shared, limit: 50 })).threads);
   assert.equal(once.filter((row) => row.threadId === retried.threadId).length, 1);
 
   local.setMachine({ cpuCount: 8 });
+
+  // --- An archived copy takes no part ---
+  remote.setMachine({ cpuCount: 512 });
+  remote.archiveProject(copy);
+  const single = await launch({ projectId: shared });
+  assert.deepEqual([single.machine, (single.placement as Json).mode], ["desk", "only"]);
+
+  remote.archiveProject(copy, false);
+  remote.setMachine({ cpuCount: 8 });
   console.log("ok - automatic, pinned and fixed placement, refusal, and a retry on the same machine");
 
   // --- A machine goes away ---
@@ -234,6 +252,34 @@ export async function checkFleet({ local, remote, excluded, call, catalog }: Fle
   assert.ok(ids(back.new).includes(away.threadId), "the outcome waited for its machine");
   assert.equal(rows(back.new).find((row) => row.threadId === away.threadId)!.preview, "Finished while unreachable");
   assert.ok(!ids((await inbox()).new).includes(away.threadId), "and is reported once");
+
+  // --- A scope named by the copy on a machine that goes away ---
+  const byCopyId = (args: Json = {}) => checks.ok(call, "t3_inbox", { projectIds: [copy], limit: 20, ...args });
+  await checks.waitFor("launched threads to finish", idle);
+  await byCopyId();
+  const meanwhile = local.addThread({ title: "Meanwhile", projectId: shared, status: "running" });
+  local.completeTurn(meanwhile.threadId, "Finished here meanwhile");
+  local.setLinkStatus(remoteId, "unreachable");
+  const alone = await byCopyId();
+  assert.deepEqual([ids(alone.new), alone.partial], [[meanwhile.threadId], true], "this machine's copy is still read");
+
+  const unknown = { projectIds: [copy, randomUUID()] };
+  const late = local.addThread({ title: "Late", projectId: shared, status: "running" });
+  local.completeTurn(late.threadId, "Finished late");
+  const first = await checks.ok(call, "t3_inbox", unknown);
+  assert.equal((await checks.ok(call, "t3_inbox", unknown)).since, first.since, "an unread project keeps its place");
+
+  local.setLinkStatus(remoteId, "reachable");
+  assert.deepEqual(ids((await byCopyId()).new), [late.threadId]);
+
+  // --- An explicit since does not repeat what was reported ---
+  const recent = remote.addThread({ title: "Recent", projectId: copy, status: "running" });
+  remote.completeTurn(recent.threadId, "Finished just now");
+  assert.deepEqual(ids((await byCopyId()).new), [recent.threadId]);
+
+  const { checkedAt } = await byCopyId();
+  await byCopyId({ since: new Date(Date.parse(String(checkedAt)) - 1).toISOString() });
+  assert.deepEqual((await byCopyId()).new, []);
 
   // --- Attention and answers on the other machine ---
   const asking = remote.addThread({ title: "Question", projectId: copy, status: "running" });

@@ -126,7 +126,7 @@ DevSpace uses only listed machines. It never contacts another machine linked in 
 
 **Identity.** A thread link works wherever a `threadId` does. A bare ID means this machine first. If this machine does not have it, DevSpace asks the others and uses the only one that does. If two have it, or a machine does not answer, the call fails and asks for `environmentId`.
 
-**Shared projects.** Projects on different machines are one shared project when they have the same git remote (the upstream, for a fork) and the same folder inside the repository, as with T3's "repository" grouping. `t3_project_list` shows this as `repository`. Any copy's `projectId` works in lists, launches and the inbox.
+**Shared projects.** Projects on different machines are one shared project when they have the same git remote (`origin`, when there is one) and the same folder inside the repository, as with T3's "repository" grouping. `t3_project_list` shows this as `repository`. Any copy's `projectId` works in lists, launches and the inbox.
 
 **Placement.** Without `environmentId`, a shared project starts on the machine with the highest score, which T3's app also uses: `weight × CPU cores × idle CPU share × free memory share`. Machines above 95% CPU, below 5% free memory, without a load reading, with weight 0, or whose provider cannot run the chosen model are passed over. If none is left, nothing starts. `placement` in the result shows the candidates. T3's app also prefers machines marked as always on; T3 does not report that to DevSpace, so use weights instead. Scratch threads, and launches with attachments, an existing worktree or extra repositories, stay on the project's own machine.
 

@@ -119,8 +119,8 @@ impl Peers for NoPeers {
         Box::pin(async { Ok(Vec::new()) })
     }
 
-    fn runs<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Result<Vec<Value>>> {
-        Box::pin(async { Ok(Vec::new()) })
+    fn thread<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Result<Value>> {
+        Box::pin(async { Ok(Value::Null) })
     }
 
     fn same_project(&self, left: &str, right: &str) -> bool {

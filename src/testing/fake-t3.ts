@@ -1053,6 +1053,14 @@ export class FakeT3 {
     project.title = title;
   }
 
+  /** Archives or restores a project in the T3 app, which DevSpace's own tools do not offer. */
+  archiveProject(projectId: string, archived = true): void {
+    const project = this.projects.get(projectId);
+    if (!project) throw new Error(`FakeT3.archiveProject: unknown project ${projectId}`);
+
+    project.archivedAt = archived ? nowIso() : null;
+  }
+
   /** The project row exactly as `t3_project_list` shows it, or `undefined` once removed or deleted. */
   project(projectId: string): Record<string, unknown> | undefined {
     const project = this.projects.get(projectId);
@@ -1838,9 +1846,11 @@ export class FakeT3 {
       };
       ctx.mcpReq.signal.addEventListener("abort", onCancelled, { once: true });
       try {
-        result = ok(
-          await runner.callTool(name, args, { clientId: session?.clientId ?? "unknown", signal: ctx.mcpReq.signal }),
-        );
+        const answer = await runner.callTool(name, args, {
+          clientId: session?.clientId ?? "unknown",
+          signal: ctx.mcpReq.signal,
+        });
+        result = ok(runner === this ? answer : runner.forPeer(answer));
       } catch (error) {
         if (error instanceof TextFailure) result = { isError: true, content: [{ type: "text", text: error.message }] };
         else if (error instanceof ToolFailure) result = failure(error.code, error.message);
@@ -1891,6 +1901,20 @@ export class FakeT3 {
       return { refusal: `${link.label} did not answer at https://${link.label}.example.invalid.` };
 
     return link.peer;
+  }
+
+  /** An answer as T3 gives it to a linked T3: thread links are Markdown chips with the ID unescaped. */
+  private forPeer<T>(answer: T): T {
+    const prefix = this.link("");
+    const chip = (key: string, value: unknown) => {
+      if (key !== "link" || typeof value !== "string" || !value.startsWith(prefix)) return value;
+
+      const id = decodeURIComponent(value.slice(prefix.length));
+
+      return `[${this.threads.get(id)?.title ?? ""}](t3-thread://v2/${this.environmentId}/${id})`;
+    };
+
+    return JSON.parse(JSON.stringify(answer, chip)) as T;
   }
 
   private environmentRead(): JsonObject {

@@ -30,12 +30,13 @@ pub(crate) trait Peers: Send + Sync + 'static {
         environment: &'a str,
         since_ms: i64,
     ) -> BoxFuture<'a, Result<Vec<Value>>>;
-    /// A thread's latest runs, newest first.
-    fn runs<'a>(
+    /// A thread's latest `recentRuns`, newest first, and `pendingQuestionRequestIds`. Null when it
+    /// is gone.
+    fn thread<'a>(
         &'a self,
         environment: &'a str,
         thread_id: &'a str,
-    ) -> BoxFuture<'a, Result<Vec<Value>>>;
+    ) -> BoxFuture<'a, Result<Value>>;
     /// Whether two project IDs are copies of one project on different machines.
     fn same_project(&self, left: &str, right: &str) -> bool;
 }
@@ -53,12 +54,12 @@ impl Peers for Bridge {
         Box::pin(self.linked_threads(environment, since_ms))
     }
 
-    fn runs<'a>(
+    fn thread<'a>(
         &'a self,
         environment: &'a str,
         thread_id: &'a str,
-    ) -> BoxFuture<'a, Result<Vec<Value>>> {
-        Box::pin(self.linked_runs(environment, thread_id))
+    ) -> BoxFuture<'a, Result<Value>> {
+        Box::pin(self.linked_thread(environment, thread_id))
     }
 
     fn same_project(&self, left: &str, right: &str) -> bool {
@@ -66,16 +67,17 @@ impl Peers for Bridge {
     }
 }
 
-/// What the last poll that listed a thread saw of it.
+/// What the last poll that listed a thread saw of it. Any change is worth a read: a queued run hides
+/// the end of the one before it, and a new question looks like the last one.
 struct Seen {
-    run: [Value; 2],
+    updated_at: Value,
     waiting: bool,
 }
 
 impl Seen {
     fn of(row: &Value) -> Self {
         Self {
-            run: [row["latestRunId"].clone(), row["status"].clone()],
+            updated_at: row["updatedAt"].clone(),
             waiting: row["waitingForInput"] == true,
         }
     }
@@ -106,7 +108,7 @@ impl Poller {
 
             let now_ms = (self.clock)();
             if !self.store.active_count(now_ms).is_ok_and(|count| count > 0) {
-                // The next subscriber starts from when it subscribed.
+                // The next subscriber starts from its first poll, less the overlap.
                 since = None;
                 seen.clear();
                 continue;
@@ -144,38 +146,68 @@ impl Poller {
     async fn poll(&self, since: i64, now_ms: i64, seen: &mut HashMap<String, Seen>) -> Result<()> {
         let after = since - OVERLAP_MS;
         let rows = self.peers.threads(&self.environment, after).await?;
+        let mut unread = None;
         for row in rows.iter().rev() {
             let Some(id) = row["threadId"].as_str() else {
                 continue;
             };
             let now = Seen::of(row);
             let before = seen.get(id);
-
-            if now.waiting && !before.is_some_and(|before| before.waiting) {
-                let at = row["updatedAt"].as_str().unwrap_or_default();
-                let key = format!("{id}:{at}:needs_input");
-                self.report(row, "thread.needs_input", &key, at, json!({}), since)?;
+            if before.is_some_and(|before| before.updated_at == now.updated_at) {
+                continue;
             }
-            if before.is_none_or(|before| before.run != now.run) {
-                // One thread that cannot be read must not stop the others. It stays unseen, so the
-                // next polls try it again while it is in their window.
-                let runs = match self.peers.runs(&self.environment, id).await {
-                    Ok(runs) => runs,
-                    Err(error) => {
-                        tracing::debug!(environment = %self.environment, %error, "t3_linked_runs_failed");
-                        continue;
-                    }
-                };
-                for run in runs.iter().rev() {
-                    self.report_settled(row, run, after, since)?;
+            // One thread that cannot be read must not stop the others. It stays unseen, and the
+            // position stays too, so the next poll tries it again.
+            let thread = match self.peers.thread(&self.environment, id).await {
+                Ok(thread) => thread,
+                Err(error) => {
+                    unread = Some(error);
+                    continue;
                 }
+            };
+
+            let waited = before.is_some_and(|before| before.waiting);
+            self.report_questions(row, &thread, now.waiting && !waited, since)?;
+            for run in thread["recentRuns"].as_array().into_iter().flatten().rev() {
+                self.report_settled(row, run, after, since)?;
             }
             seen.insert(id.to_owned(), now);
         }
         seen.retain(|id, last| last.waiting || rows.iter().any(|row| row["threadId"] == *id));
+        if let Some(error) = unread {
+            return Err(error);
+        }
 
         self.store
             .save_upstream_cursor(&self.stream(), &now_ms.to_string(), now_ms)
+    }
+
+    /// Reports each open question once. An approval has no ID here, so it counts as news when the
+    /// thread starts to wait.
+    fn report_questions(
+        &self,
+        row: &Value,
+        thread: &Value,
+        started: bool,
+        since: i64,
+    ) -> Result<()> {
+        let id = row["threadId"].as_str().unwrap_or_default();
+        let at = row["updatedAt"].as_str().unwrap_or_default();
+        let asked = thread["pendingQuestionRequestIds"].as_array();
+        let mut requests: Vec<_> = asked
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        if requests.is_empty() && started {
+            requests.push(at);
+        }
+        for request in requests {
+            let key = format!("{id}:{request}:needs_input");
+            self.report(row, "thread.needs_input", &key, at, json!({}), since)?;
+        }
+
+        Ok(())
     }
 
     fn report_settled(&self, row: &Value, run: &Value, after: i64, since: i64) -> Result<()> {
@@ -238,9 +270,12 @@ impl Poller {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Mutex;
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering::SeqCst},
+    };
 
-    use anyhow::{Context, bail};
+    use anyhow::{Context, ensure};
     use devspace_t3::EventStore as _;
 
     use super::*;
@@ -254,11 +289,15 @@ mod tests {
 
     /// One linked machine with scripted threads. `None` does not answer.
     #[derive(Default)]
-    struct Machine(Mutex<Option<Vec<Thread>>>);
+    struct Machine {
+        threads: Mutex<Option<Vec<Thread>>>,
+        /// How many thread reads fail before one is answered.
+        failures: AtomicUsize,
+    }
 
     impl Machine {
         fn set(&self, threads: Option<Vec<Thread>>) {
-            *self.0.lock().unwrap() = threads;
+            *self.threads.lock().unwrap() = threads;
         }
     }
 
@@ -269,7 +308,7 @@ mod tests {
 
         fn threads<'a>(&'a self, _: &'a str, since_ms: i64) -> BoxFuture<'a, Result<Vec<Value>>> {
             Box::pin(async move {
-                let threads = self.0.lock().unwrap();
+                let threads = self.threads.lock().unwrap();
                 let threads = threads.as_ref().context("offline")?;
 
                 Ok(threads
@@ -280,18 +319,19 @@ mod tests {
             })
         }
 
-        fn runs<'a>(&'a self, _: &'a str, thread: &'a str) -> BoxFuture<'a, Result<Vec<Value>>> {
+        fn thread<'a>(&'a self, _: &'a str, thread: &'a str) -> BoxFuture<'a, Result<Value>> {
             Box::pin(async move {
-                let threads = self.0.lock().unwrap();
-                let found = threads
-                    .iter()
-                    .flatten()
-                    .find(|(row, _)| row["threadId"] == thread);
+                let failed = self
+                    .failures
+                    .try_update(SeqCst, SeqCst, |left| left.checked_sub(1));
+                ensure!(failed.is_err(), "timed out");
+                let threads = self.threads.lock().unwrap();
+                let mut threads = threads.iter().flatten();
+                let found = threads.find(|(row, _)| row["threadId"] == thread);
 
-                match found {
-                    Some((_, runs)) => Ok(runs.clone()),
-                    None => bail!("not found"),
-                }
+                Ok(found.map_or(Value::Null, |(row, runs)| {
+                    json!({"recentRuns": runs, "pendingQuestionRequestIds": row["asked"]})
+                }))
             })
         }
 
@@ -312,37 +352,46 @@ mod tests {
         json!({"runId": id, "status": status, "startedAt": iso(at), "completedAt": completed})
     }
 
+    type Heard = Arc<Mutex<Vec<Value>>>;
+
+    /// A poller for `machine` that writes down what it reports.
+    fn poller(machine: &Arc<Machine>, store: &Arc<EventStore>, clock: &Clock) -> (Poller, Heard) {
+        let heard = Heard::default();
+        let signal = Arc::clone(&heard);
+        let poller = Poller {
+            environment: "server".into(),
+            peers: Arc::clone(machine) as Arc<dyn Peers>,
+            store: Arc::clone(store),
+            clock: Arc::clone(clock),
+            delays: [Duration::from_secs(15), Duration::from_secs(60)],
+            signal: Box::new(move |milestone| {
+                let key = [&milestone["type"], &milestone["runId"]];
+                signal.lock().unwrap().push(json!(key));
+            }),
+        };
+
+        (poller, heard)
+    }
+
+    fn settled(run: &str) -> Value {
+        json!(["thread.run_settled", run])
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_linked_machines_activity_is_reported_once_and_kept_while_it_is_away() {
         let (_directory, store) = open_store();
         let machine = Arc::new(Machine::default());
-        let heard = Arc::new(Mutex::new(Vec::new()));
         let clock = clock();
         let shutdown = CancellationToken::new();
-        let start = || {
-            let heard = Arc::clone(&heard);
-            let poller = Poller {
-                environment: "server".into(),
-                peers: Arc::clone(&machine) as Arc<dyn Peers>,
-                store: Arc::clone(&store),
-                clock: Arc::clone(&clock),
-                delays: [Duration::from_secs(15), Duration::from_secs(60)],
-                signal: Box::new(move |milestone| {
-                    let key = [&milestone["type"], &milestone["runId"]];
-                    heard.lock().unwrap().push(json!(key));
-                }),
-            };
-            tokio::spawn(poller.run(shutdown.child_token()))
-        };
+        let (poller, heard) = poller(&machine, &store, &clock);
         let take = || std::mem::take(&mut *heard.lock().unwrap());
-        let settled = |run: &str| json!(["thread.run_settled", run]);
 
         // Nobody is subscribed, so the machine is left alone.
         machine.set(Some(vec![(
             thread("a", "completed", T0, false),
             vec![run("early", "completed", T0)],
         )]));
-        start();
+        tokio::spawn(poller.run(shutdown.child_token()));
         advance(Duration::from_secs(90)).await;
         assert!(take().is_empty());
 
@@ -402,5 +451,68 @@ mod tests {
                 .unwrap()
                 > done
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_queued_run_a_second_question_and_a_failed_read_hide_nothing() {
+        let (_directory, store) = open_store();
+        let machine = Arc::new(Machine::default());
+        let clock = clock();
+        save(
+            &store,
+            &inbox(chain("a"), "https://example.com/hook"),
+            clock(),
+        );
+        let (poller, heard) = poller(&machine, &store, &clock);
+        let take = || std::mem::take(&mut *heard.lock().unwrap());
+        tokio::spawn(poller.run(CancellationToken::new()));
+
+        // A queued run is the latest before and after the active one ends.
+        let queued =
+            json!({"runId": "next", "status": "queued", "startedAt": null, "completedAt": null});
+        let began = clock();
+        machine.set(Some(vec![(
+            thread("a", "running", began, false),
+            vec![queued, run("active", "running", began)],
+        )]));
+        advance(Duration::from_secs(40)).await;
+        assert!(take().is_empty());
+        let ended = clock();
+        machine.set(Some(vec![(
+            thread("a", "running", ended, false),
+            vec![
+                run("next", "running", ended),
+                run("active", "completed", ended),
+            ],
+        )]));
+        advance(Duration::from_secs(40)).await;
+        assert_eq!(take(), [settled("active")]);
+
+        // The second question is asked before a poll sees the first one answered.
+        let asks = |request: &str, at: i64| {
+            let mut row = thread("b", "waiting", at, true);
+            row["asked"] = json!([request]);
+            Some(vec![(row, vec![])])
+        };
+        for request in ["one", "two"] {
+            machine.set(asks(request, clock()));
+            advance(Duration::from_secs(40)).await;
+            assert_eq!(take(), [json!(["thread.needs_input", null])], "{request}");
+        }
+        machine.set(asks("two", clock()));
+        advance(Duration::from_secs(40)).await;
+        assert!(take().is_empty(), "an open question is not news again");
+
+        // The first read after a long absence fails.
+        let done = clock();
+        machine.set(None);
+        advance(Duration::from_secs(300)).await;
+        machine.failures.store(1, SeqCst);
+        machine.set(Some(vec![(
+            thread("c", "completed", done, false),
+            vec![run("late", "completed", done)],
+        )]));
+        advance(Duration::from_secs(200)).await;
+        assert_eq!(take(), [settled("late")]);
     }
 }

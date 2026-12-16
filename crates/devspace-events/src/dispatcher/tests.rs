@@ -185,7 +185,8 @@ async fn subscriptions_match_project_copies_and_thread_links() {
     save(&f.store, &copy, T0);
     let here = "https://app.t3.codes/threads/server/thread%3Aa";
     let elsewhere = "https://app.t3.codes/threads/other/thread%3Aa";
-    for (path, link) in [("link", here), ("elsewhere", elsewhere)] {
+    let native = "[A title](t3-thread://v2/server/thread:a)";
+    for (path, link) in [("link", here), ("elsewhere", elsewhere), ("native", native)] {
         let url = format!("https://hooks.example/{path}");
         save(&f.store, &thread(chain(path), &url, &[link]), T0);
     }
@@ -199,7 +200,11 @@ async fn subscriptions_match_project_copies_and_thread_links() {
     urls.sort();
     assert_eq!(
         urls,
-        ["https://hooks.example/copy", "https://hooks.example/link"]
+        [
+            "https://hooks.example/copy",
+            "https://hooks.example/link",
+            "https://hooks.example/native"
+        ]
     );
 }
 

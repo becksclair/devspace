@@ -13,6 +13,11 @@ use url::Url;
 
 /// T3's own default weight, in its load balancing settings.
 const DEFAULT_WEIGHT: u32 = 50;
+/// The app that T3's thread links open.
+const HOSTED_APP: &str = "https://app.t3.codes";
+/// What T3 escapes in such a link.
+const ESCAPED: &percent_encoding::AsciiSet =
+    &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'_');
 /// How long a linked machine may take to answer its part of a combined read.
 const ANSWER: Duration = Duration::from_secs(8);
 /// How long placement waits for a machine's load, as T3's client does.
@@ -78,14 +83,27 @@ pub(super) fn environments(raw: &Value) -> anyhow::Result<Vec<Environment>> {
         .collect()
 }
 
-/// The environment and thread that a T3 thread link names.
+/// The environment and thread that a T3 thread link names, bare or as a Markdown link.
 pub fn thread_link(text: &str) -> Option<(String, String)> {
-    let url = Url::parse(text.trim()).ok()?;
+    let text = text.trim();
+    let href = text
+        .strip_prefix('[')
+        .and_then(|text| text.strip_suffix(')')?.rsplit_once("]("))
+        .map_or(text, |(_, href)| href);
+    // T3 writes these IDs as they are, percent signs included.
+    if let Some(path) = href.strip_prefix("t3-thread://v2/") {
+        return path
+            .split_once('/')
+            .filter(|(environment, thread)| !environment.is_empty() && !thread.is_empty())
+            .map(|(environment, thread)| (environment.to_lowercase(), thread.to_owned()));
+    }
+
+    let url = Url::parse(href)
+        .ok()
+        .filter(|url| url.scheme() == "https")?;
     let segments: Vec<_> = url.path_segments()?.collect();
-    let (environment, thread) = match (url.scheme(), url.host_str()?, &segments[..]) {
-        ("t3-thread", "v2", [environment, thread]) => (environment, thread),
-        ("https", _, ["threads", environment, thread]) => (environment, thread),
-        _ => return None,
+    let ["threads", environment, thread] = segments[..] else {
+        return None;
     };
     let decode = |segment: &str| {
         percent_encoding::percent_decode_str(segment)
@@ -96,6 +114,39 @@ pub fn thread_link(text: &str) -> Option<(String, String)> {
     };
 
     Some((decode(environment)?.to_lowercase(), decode(thread)?))
+}
+
+/// The link T3's "Copy thread" gives, which opens from anywhere.
+fn hosted_link(environment: &str, thread: &str) -> String {
+    let escape = |id: &str| percent_encoding::utf8_percent_encode(id, ESCAPED).to_string();
+
+    format!(
+        "{HOSTED_APP}/threads/{}/{}",
+        escape(environment),
+        escape(thread)
+    )
+}
+
+/// Gives every `link` in an answer its hosted form. A linked machine takes the local T3 for an app
+/// that shows `t3-thread://` links, so it writes those.
+fn host_links(value: &mut Value) {
+    match value {
+        Value::Array(items) => items.iter_mut().for_each(host_links),
+        Value::Object(fields) => {
+            for (name, field) in fields {
+                let linked = (name == "link")
+                    .then(|| thread_link(field.as_str()?))
+                    .flatten();
+                match linked {
+                    Some((environment, thread)) => {
+                        *field = json!(hosted_link(&environment, &thread));
+                    }
+                    None => host_links(field),
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// A T3 Code this bridge may use, with what is known only there.
@@ -155,6 +206,9 @@ impl Host {
     /// Says which machine a result came from. Does nothing without `t3.environments`, when this
     /// machine's identity is never read.
     pub fn stamp(&self, row: &mut Value) {
+        if !self.is_local() {
+            host_links(row);
+        }
         if let Some(id) = self.id() {
             row["environmentId"] = json!(id);
             row["machine"] = json!(self.name());
@@ -177,6 +231,8 @@ pub(super) struct Scope<'a> {
     pub failed: Vec<(&'a Host, Failure)>,
     /// The projects whose events belong in the answer.
     pub projects: Option<Vec<String>>,
+    /// Whether a project may be on a machine that did not answer, so nothing of it was read.
+    pub unresolved: bool,
 }
 
 /// The caller's project on every machine that has it, by host.
@@ -218,19 +274,65 @@ impl<'a> Directory<'a> {
 
         let mut members = vec![(owner, project.to_owned())];
         if let Some(key) = projects::shared_key(&found) {
-            for (host, rows) in &self.rows {
-                if !std::ptr::eq(*host, owner)
-                    && let Some(copy) = rows
-                        .iter()
-                        .find(|row| projects::shared_key(row).as_ref() == Some(&key))
-                    && let Some(id) = copy["id"].as_str()
-                {
-                    members.push((host, id.to_owned()));
-                }
-            }
+            let copies = self.copies(&key);
+            members.extend(copies.filter(|(host, _)| !std::ptr::eq(*host, owner)));
         }
 
         Ok(members)
+    }
+
+    /// The project with this shared key on each machine that answered. An archived one takes no
+    /// part, as in T3's own project picker.
+    fn copies(&self, key: &str) -> impl Iterator<Item = (&'a Host, String)> {
+        self.rows.iter().filter_map(move |(host, rows)| {
+            let copy = rows.iter().find(|row| {
+                row["archivedAt"].is_null() && projects::shared_key(row).as_deref() == Some(key)
+            })?;
+
+            Some((*host, copy["id"].as_str()?.to_owned()))
+        })
+    }
+
+    /// What a machine that did not answer is known to have under this ID: its copies on the others.
+    fn remembered(&self, project: &str) -> Option<Vec<(&'a Host, String)>> {
+        self.failed.iter().find_map(|(host, _)| {
+            let projects = host.projects.lock().unwrap();
+            if !projects.has(project) {
+                return None;
+            }
+
+            Some(
+                projects
+                    .key(project)
+                    .map_or(vec![], |key| self.copies(&key).collect()),
+            )
+        })
+    }
+
+    /// The project's shared key, also when its own machine did not answer.
+    fn key(&self, project: &str) -> Option<String> {
+        let rows = self.rows.iter().flat_map(|(_, rows)| rows);
+        let failed = self.failed.iter();
+
+        rows.filter(|row| row["id"] == project)
+            .find_map(projects::shared_key)
+            .or_else(|| {
+                failed
+                    .map(|(host, _)| host.projects.lock().unwrap().key(project))
+                    .find_map(|key| key)
+            })
+    }
+
+    /// The copies that machines which did not answer are known to have.
+    fn away(&self, project: &str) -> Vec<String> {
+        let Some(key) = self.key(project) else {
+            return vec![];
+        };
+
+        self.failed
+            .iter()
+            .flat_map(|(host, _)| host.projects.lock().unwrap().with_key(&key))
+            .collect()
     }
 
     /// The project's copy on `target`, whichever machine's ID the caller used.
@@ -340,8 +442,10 @@ impl Bridge {
                 return Ok(vec![]);
             };
             let mut rows = call.at(host).threads_since(since_ms).await?;
-            if !rows.is_empty() {
-                // Subscriptions match a project by its copies, so both sides must be known.
+            let listed = |host: &Host| host.projects.lock().unwrap().listed;
+            if !rows.is_empty() || !listed(&self.0.local) || !listed(host) {
+                // Subscriptions match a project by its copies, so both sides must be known, for
+                // this machine's activity too.
                 let mut directory = call.directory(&machines).await?;
                 let unread = |(failed, _): &(&Host, Failure)| std::ptr::eq(*failed, *host);
                 if let Some(index) = directory.failed.iter().position(unread) {
@@ -357,19 +461,20 @@ impl Bridge {
             .map_err(|failure: Failure| anyhow::anyhow!(reason(&failure)))
     }
 
-    /// A linked thread's latest runs.
+    /// A linked thread's latest runs, as `recentRuns`, and the questions it waits on. Null when the
+    /// machine no longer has the thread.
     ///
     /// # Errors
     ///
     /// Returns the machine's own answer when the thread cannot be read.
-    pub async fn linked_runs(&self, environment: &str, thread: &str) -> anyhow::Result<Vec<Value>> {
+    pub async fn linked_thread(&self, environment: &str, thread: &str) -> anyhow::Result<Value> {
         let Some(host) = self
             .0
             .linked
             .iter()
             .find(|host| host.target() == Some(environment))
         else {
-            return Ok(vec![]);
+            return Ok(Value::Null);
         };
         let call = Call {
             bridge: self,
@@ -382,7 +487,11 @@ impl Bridge {
         });
 
         match call.answered(call.data("t3_thread_read", args)).await {
-            Ok(data) => Ok(records(&data["recentRuns"]).cloned().collect()),
+            Ok(data) => Ok(json!({
+                "recentRuns": data["recentRuns"],
+                "pendingQuestionRequestIds": data["thread"]["pendingQuestionRequestIds"],
+            })),
+            Err(Failure::Tool(answer)) if not_found(&answer) => Ok(Value::Null),
             Err(failure) => Err(anyhow::anyhow!(reason(&failure))),
         }
     }
@@ -538,6 +647,7 @@ impl<'a> Call<'a> {
                 targets: vec![(self.host, projects.map_or(vec![None], ids))],
                 failed: vec![],
                 projects: projects.map(<[_]>::to_vec),
+                unresolved: false,
             });
         }
         let hosts = self.machines().await?;
@@ -547,30 +657,35 @@ impl<'a> Call<'a> {
                 hosts,
                 failed: vec![],
                 projects: None,
+                unresolved: false,
             });
         };
 
         let directory = self.directory(&hosts).await?;
         let mut targets: Vec<_> = hosts.iter().map(|host| (*host, vec![])).collect();
         let mut all = projects.to_vec();
+        let mut unresolved = false;
         for project in projects {
-            match directory.members(project) {
-                Ok(members) => {
-                    for (owner, id) in members {
-                        let (_, ids) = targets
-                            .iter_mut()
-                            .find(|(host, _)| std::ptr::eq(*host, owner))
-                            .expect("members are on these hosts");
-                        if !ids.contains(&Some(id.clone())) {
-                            ids.push(Some(id.clone()));
-                        }
-                        all.push(id);
-                    }
-                }
+            let members = match directory.members(project) {
+                Ok(members) => members,
+                Err(failure) if directory.failed.is_empty() => return Err(failure),
                 // It may be on a machine that did not answer, which the result names.
-                Err(_) if !directory.failed.is_empty() => {}
-                Err(failure) => return Err(failure),
+                Err(_) => directory.remembered(project).unwrap_or_else(|| {
+                    unresolved = true;
+                    vec![]
+                }),
+            };
+            for (owner, id) in members {
+                let (_, ids) = targets
+                    .iter_mut()
+                    .find(|(host, _)| std::ptr::eq(*host, owner))
+                    .expect("members are on these hosts");
+                if !ids.contains(&Some(id.clone())) {
+                    ids.push(Some(id.clone()));
+                }
+                all.push(id);
             }
+            all.extend(directory.away(project));
         }
         targets.retain(|(_, ids)| !ids.is_empty());
 
@@ -579,6 +694,7 @@ impl<'a> Call<'a> {
             targets,
             failed: directory.failed,
             projects: Some(all),
+            unresolved,
         })
     }
 
@@ -796,7 +912,7 @@ impl<'a> Call<'a> {
         };
 
         let mut places = Places::parse(&args["cursor"], &scope)?;
-        scope.retain(|(host, _)| places.0.contains_key(&host.id().unwrap_or_default()));
+        scope.retain(|(host, _)| places.next.contains_key(&host.id().unwrap_or_default()));
         remove(&mut args, &["cursor"]);
         let (field, order, default) = match self.label {
             "t3_thread_list" => ("threads", Order::Newest, 10),
@@ -812,7 +928,7 @@ impl<'a> Call<'a> {
                 if let Some(project) = project {
                     args["projectId"] = json!(project);
                 }
-                if let Some(offset @ 1..) = places.0.get(&host.id().unwrap_or_default()) {
+                if let Some(offset @ 1..) = places.next.get(&host.id().unwrap_or_default()) {
                     args["cursor"] = json!(offset);
                 }
                 (host, args)
@@ -849,13 +965,17 @@ impl<'a> Call<'a> {
             .collect();
         let (rows, taken) = merge(lists, usize::try_from(limit).unwrap_or(usize::MAX), order);
         let mut more = false;
+        let mut total = places.finished;
         for ((host, page), taken) in pages.iter().zip(taken) {
             let id = host.id().unwrap_or_default();
+            let count = page["total"].as_u64().unwrap_or_default();
+            total += count;
             if taken < records(&page[field]).count() || page["nextCursor"].is_number() {
-                *places.0.entry(id).or_default() += taken as u64;
+                *places.next.entry(id).or_default() += taken as u64;
                 more = true;
             } else {
-                places.0.remove(&id);
+                places.next.remove(&id);
+                places.finished += count;
             }
         }
 
@@ -866,8 +986,7 @@ impl<'a> Call<'a> {
             out["nextCursor"] = json!(more.then(|| places.to_string()));
         }
         if self.label == "t3_thread_list" {
-            let totals = pages.iter().filter_map(|(_, page)| page["total"].as_u64());
-            out["total"] = json!(totals.sum::<u64>());
+            out["total"] = json!(total);
         }
         partial(&mut out, failed);
 
@@ -933,7 +1052,9 @@ impl<'a> Call<'a> {
             .as_str()
             .unwrap_or_default()
             .to_owned();
-        let key = (principal.to_owned(), request, project.clone());
+        // A retry may name the project by the copy that the first answer gave.
+        let shared = directory.key(project).unwrap_or_else(|| project.clone());
+        let key = (principal.to_owned(), request, shared);
         let placements = || self.bridge.0.placements.lock().unwrap();
         let earlier = placements().0.get(&key).cloned();
         let members = directory.members(project)?;
@@ -1108,21 +1229,27 @@ fn ensure_request_id(args: &mut Value) {
     }
 }
 
-/// Where each machine's part of a combined listing continues. A machine that is absent has no more.
-struct Places(BTreeMap<String, u64>);
+/// Where a combined listing continues.
+struct Places {
+    /// Each machine's next offset. A machine that is absent has no more.
+    next: BTreeMap<String, u64>,
+    /// How many rows the machines without more have in all.
+    finished: u64,
+}
 
 impl Places {
     fn parse(cursor: &Value, scope: &[(&Host, Option<String>)]) -> Result<Self> {
         let ids = scope
             .iter()
             .filter_map(|(host, _)| Some((host.is_local(), host.id()?)));
+        let fresh = |next| Self { next, finished: 0 };
         if cursor.is_null() {
-            return Ok(Self(ids.map(|(_, id)| (id, 0)).collect()));
+            return Ok(fresh(ids.map(|(_, id)| (id, 0)).collect()));
         }
         // A number is a T3 cursor. It belongs to the named machine, or to this one.
         if let Some(offset) = cursor.as_u64() {
             let one = scope.len() == 1;
-            return Ok(Self(
+            return Ok(fresh(
                 ids.filter(|(local, _)| *local || one)
                     .map(|(_, id)| (id, offset))
                     .collect(),
@@ -1133,14 +1260,14 @@ impl Places {
             .as_str()
             .and_then(|text| BASE64.decode(text).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .map(Self)
+            .map(|(next, finished)| Self { next, finished })
             .ok_or_else(|| "cursor must be the nextCursor of the previous page.".into())
     }
 }
 
 impl std::fmt::Display for Places {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&BASE64.encode(json!(self.0).to_string()))
+        f.write_str(&BASE64.encode(json!([self.next, self.finished]).to_string()))
     }
 }
 
@@ -1281,6 +1408,7 @@ mod tests {
             format!("https://app.t3.codes/threads/{ID}/{thread}"),
             format!(" https://app.t3.codes/threads/{ID}/{thread}?view=activity#end"),
             format!("t3-thread://v2/{ID}/{thread}"),
+            format!("[A \\[b\\](c) title](t3-thread://v2/{ID}/{thread})"),
         ] {
             assert_eq!(
                 thread_link(&link),
@@ -1290,11 +1418,34 @@ mod tests {
         }
         let encoded = format!("https://app.t3.codes/threads/{ID}/mcp%3Alaunch%3Aa%2Eb");
         assert_eq!(thread_link(&encoded).unwrap().1, "mcp:launch:a.b");
+        assert_eq!(hosted_link(ID, "mcp:launch:a.b"), encoded);
+
+        // T3 writes these IDs unescaped, and its delegated threads have escapes in them.
+        let delegated = "thread:delegated-task:command%3Amcp%3A1";
+        let native = format!("[Review](t3-thread://v2/{ID}/{delegated})");
+        assert_eq!(thread_link(&native).unwrap().1, delegated);
+        let mut row = json!({"thread":{"link":native},"items":[{"text":native}]});
+        host_links(&mut row);
+        assert_eq!(
+            thread_link(row["thread"]["link"].as_str().unwrap())
+                .unwrap()
+                .1,
+            delegated
+        );
+        assert!(
+            row["thread"]["link"]
+                .as_str()
+                .unwrap()
+                .starts_with(HOSTED_APP)
+        );
+        assert_eq!(row["items"][0]["text"], native);
         for other in [
             thread,
             "mcp:launch:1",
             "https://app.t3.codes/threads/one",
             "t3-thread://v1/one",
+            "t3-thread://v2/one",
+            "t3-thread://v2/one/",
             "http://app.t3.codes/threads/a/b",
         ] {
             assert_eq!(thread_link(other), None, "{other}");

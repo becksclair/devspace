@@ -12,14 +12,16 @@ pub(super) struct Projects {
     keys: HashMap<String, String>,
     revisions: HashMap<String, u64>,
     misses: HashMap<String, Instant>,
+    /// Whether the host's whole list was read.
+    pub listed: bool,
 }
 
 fn project_id(row: &Value) -> Option<&str> {
     row["id"].as_str().or_else(|| row["projectId"].as_str())
 }
 
-/// What makes projects on two machines the same one: T3 groups them by repository, upstream first.
-/// Folders inside one repository stay apart.
+/// What makes projects on two machines the same one: T3 groups them by repository, by `origin` when
+/// it has one. Folders inside one repository stay apart.
 pub(super) fn shared_key(row: &Value) -> Option<String> {
     let identity = &row["repositoryIdentity"];
     let repository = string(&identity["origin"]["canonicalKey"])
@@ -40,6 +42,16 @@ pub(super) fn shared_key(row: &Value) -> Option<String> {
 impl Projects {
     pub fn key(&self, id: &str) -> Option<String> {
         self.keys.get(id).cloned()
+    }
+
+    pub fn has(&self, id: &str) -> bool {
+        self.titles.contains_key(id)
+    }
+
+    pub fn with_key(&self, key: &str) -> Vec<String> {
+        let matches = self.keys.iter().filter(|(_, other)| *other == key);
+
+        matches.map(|(id, _)| id.clone()).collect()
     }
 
     fn unknown(&mut self, rows: &[Value]) -> HashSet<String> {
@@ -104,6 +116,7 @@ impl Call<'_> {
         for row in &rows {
             cache.remember(row);
         }
+        cache.listed = true;
 
         Ok(rows)
     }

@@ -179,6 +179,8 @@ struct Page {
     prefix: String,
     after: Option<EventPosition>,
     reported: Vec<String>,
+    /// Reported keys that an explicit `since` leaves out of the answer, but not out of the cursor.
+    kept: Vec<String>,
     away: HashMap<String, i64>,
 }
 
@@ -211,11 +213,11 @@ impl Page {
                 Some((id.to_owned(), since.parse().ok()?))
             })
             .collect();
-        let mut reported = if explicit {
-            vec![]
-        } else {
-            saved.map(|c| c.reported_keys).unwrap_or_default()
-        };
+        let mut reported = saved.map(|c| c.reported_keys).unwrap_or_default();
+        let mut kept = vec![];
+        if explicit {
+            kept = std::mem::take(&mut reported);
+        }
         let after = if events && args.get("recentEventsCursor").is_some() {
             let position=args["recentEventsCursor"]
                 .as_str()
@@ -229,7 +231,9 @@ impl Page {
                 .iter()
                 .find_map(|s| s.strip_prefix("event:").and_then(EventPosition::parse))
         };
-        reported.retain(|s| !s.starts_with("event:") && !s.starts_with(AWAY));
+        for keys in [&mut reported, &mut kept] {
+            keys.retain(|s| !s.starts_with("event:") && !s.starts_with(AWAY));
+        }
         Ok(Self {
             since,
             implicit,
@@ -239,6 +243,7 @@ impl Page {
             prefix,
             after,
             reported,
+            kept,
             away,
         })
     }
@@ -352,6 +357,7 @@ impl Page {
                             .is_some_and(|at| at > cursor_ms - SKEW_MS)
                 })
             };
+            self.reported.append(&mut self.kept);
             self.reported.extend(shown);
             self.reported.retain(recent);
         } else {
@@ -495,7 +501,8 @@ impl Call<'_> {
             }
             None => (true, None),
         };
-        let drained = omitted == 0 && (!scoped || !truncated) && events_drained;
+        let drained =
+            omitted == 0 && (!scoped || !truncated) && !scope.unresolved && events_drained;
         if self.cancel.is_cancelled() {
             return Err(self.sent_failure());
         }
