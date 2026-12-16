@@ -198,6 +198,30 @@ async fn pre_chain_client_rotates_once_and_keeps_scope_and_owner() {
 }
 
 #[tokio::test]
+async fn missing_resource_requires_an_explicit_target_on_refresh() {
+    let (_dir, db, auth) = fixture();
+    db.execute_batch("UPDATE oauth_tokens SET resource=NULL")
+        .unwrap();
+    let router = auth.routes();
+    let unbound = refresh(&router, REFRESH, 200).await;
+    for token in ["original", unbound["access_token"].as_str().unwrap()] {
+        assert!(matches!(
+            auth.verify(token).await,
+            Err(AuthError::InvalidToken(_))
+        ));
+        assert!(auth.can_refresh_locally(token).unwrap());
+    }
+
+    let form = REFRESH.replace("first", unbound["refresh_token"].as_str().unwrap());
+    let bound = refresh(&router, &format!("{form}&resource={RESOURCE}"), 200).await;
+    let ctx = auth
+        .verify(bound["access_token"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(ctx.audience, [RESOURCE]);
+}
+
+#[tokio::test]
 async fn failed_insert_rolls_back_consumption_and_partial_rotation() {
     let (_dir, db, auth) = fixture();
     db.execute_batch(

@@ -166,11 +166,13 @@ impl Store {
     }
 
     fn access(&self, digest: String) -> Result<Option<AuthContext>> {
+        // Match the full TS /mcp path: the SDK checks expiry at millisecond
+        // precision, then the server requires an explicit resource.
         let row = connect(&self.path, READ_TIMEOUT)?
             .query_row(
                 "SELECT client_id, scopes, resource, chain_id, expires_at FROM oauth_tokens
              WHERE token_hash=?1 AND token_type='access' AND revoked_at IS NULL
-             AND expires_at > unixepoch() AND resource IS NOT NULL",
+             AND expires_at >= unixepoch('subsec') AND resource IS NOT NULL",
                 [digest],
                 |row| {
                     Ok((
