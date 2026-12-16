@@ -1,5 +1,5 @@
 use super::*;
-use std::thread;
+use std::{sync::mpsc, thread};
 
 fn fixture() -> (tempfile::TempDir, Executor, Connection) {
     let dir = tempfile::tempdir().unwrap();
@@ -36,27 +36,36 @@ fn updates(db: &Connection) -> String {
     .unwrap()
 }
 
-// Hold the writer until each caller has joined. No sleeps or latency thresholds.
-fn queue(
-    executor: &Executor,
-    id: &'static str,
-    token: CancellationToken,
-    followers: usize,
-) -> thread::JoinHandle<Result<Value>> {
-    let core = executor.0.clone();
-    let job = thread::spawn(move || {
-        core.dispatch(
-            "write_file",
-            &json!({"workspaceId":id,"path":id,"content":"ok"}),
-            &token,
-        )
-    });
-    let pending = &executor.0.pending_touches;
-    while pending.lock().unwrap().as_ref().map(Vec::len) != Some(followers) {
-        assert!(!job.is_finished(), "tool returned before commit");
-        thread::yield_now();
-    }
-    job
+// The writer stays locked until all three callers have joined. Only use
+// timeouts as a watchdog for lost notifications, never to form the batch.
+const WATCHDOG: Duration = Duration::from_secs(30);
+
+fn queue(executor: &Executor, middle: CancellationToken) -> [mpsc::Receiver<Result<Value>>; 3] {
+    let start = Instant::now();
+    std::array::from_fn(|i| {
+        let id = ["a", "b", "c"][i];
+        let token = if i == 1 {
+            middle.clone()
+        } else {
+            CancellationToken::new()
+        };
+        let core = executor.0.clone();
+        let (done, reply) = mpsc::channel();
+        thread::spawn(move || {
+            let args = json!({"workspaceId":id,"path":id,"content":"ok"});
+            let _ = done.send(core.dispatch("write_file", &args, &token));
+        });
+        let pending = &executor.0.pending_touches;
+        while !pending
+            .try_lock()
+            .is_ok_and(|p| p.as_ref().map(Vec::len) == Some(i))
+        {
+            assert!(start.elapsed() < WATCHDOG, "caller {id} never joined");
+            assert!(matches!(reply.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            thread::yield_now();
+        }
+        reply
+    })
 }
 
 #[tokio::test]
@@ -69,14 +78,10 @@ async fn failed_commit_reaches_every_caller_and_releases_writer() {
          WHEN NEW.id='b' BEGIN INSERT INTO checked VALUES('absent'); END;"
     ).unwrap();
     let writer = executor.0.touch_db.lock().unwrap();
-    let jobs = [
-        queue(&executor, "a", CancellationToken::new(), 0),
-        queue(&executor, "b", CancellationToken::new(), 1),
-        queue(&executor, "c", CancellationToken::new(), 2),
-    ];
+    let jobs = queue(&executor, CancellationToken::new());
     drop(writer);
     for job in jobs {
-        let error = job.join().unwrap().unwrap_err();
+        let error = job.recv_timeout(WATCHDOG).unwrap().unwrap_err();
         assert!(error.to_string().contains("FOREIGN KEY"));
     }
     for id in ["a", "b", "c"] {
@@ -93,19 +98,37 @@ async fn queued_calls_keep_leases_and_observe_cancellation() {
     let core = &executor.0;
     let writer = core.touch_db.lock().unwrap();
     let cancel = CancellationToken::new();
-    let a = queue(&executor, "a", CancellationToken::new(), 0);
-    let b = queue(&executor, "b", cancel.clone(), 1);
-    let c = queue(&executor, "c", CancellationToken::new(), 2);
+    let jobs = queue(&executor, cancel.clone());
     cancel.cancel();
     core.maintain_workspaces(&db, Utc::now()).unwrap();
     assert!(core.session(&db, "idle").is_err());
     assert_eq!(updates(&db), "");
-    assert!(!a.is_finished() && !b.is_finished() && !c.is_finished());
+    for job in &jobs {
+        assert!(matches!(job.try_recv(), Err(mpsc::TryRecvError::Empty)));
+    }
     drop(writer);
-    assert_ne!(a.join().unwrap().unwrap()["isError"], true);
-    let error = b.join().unwrap().unwrap_err();
-    assert!(error.to_string().contains("cancelled"));
-    assert_ne!(c.join().unwrap().unwrap()["isError"], true);
+    let [a, b, c] = jobs.map(|job| job.recv_timeout(WATCHDOG).unwrap());
+    assert_ne!(a.unwrap()["isError"], true);
+    assert!(b.unwrap_err().to_string().contains("cancelled"));
+    assert_ne!(c.unwrap()["isError"], true);
     assert!(!dir.path().join("b").exists());
     assert_eq!(updates(&db), "abc");
+}
+
+#[tokio::test]
+async fn poisoned_writer_does_not_strand_the_next_group() {
+    let (_dir, executor, _db) = fixture();
+    let writer = executor.0.touch_db.lock().unwrap();
+    let jobs = queue(&executor, CancellationToken::new());
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+        let _writer = writer;
+        panic!("injected writer failure");
+    }));
+    assert!(executor.0.touch_db.is_poisoned());
+    for job in jobs {
+        let error = job.recv_timeout(WATCHDOG).unwrap().unwrap_err();
+        assert!(error.to_string().contains("writer unavailable"));
+    }
+    assert!(executor.0.pending_touches.lock().unwrap().is_none());
+    assert!(executor.0.touch_workspace("a").is_err());
 }

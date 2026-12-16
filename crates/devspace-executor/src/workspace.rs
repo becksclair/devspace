@@ -438,10 +438,13 @@ impl Core {
         *pending = Some(Vec::new());
         drop(pending);
 
-        let mut db = self.touch_db.lock().unwrap();
+        // Detach the group even if a previous writer panicked. No caller
+        // should join a queue whose leader has already returned.
+        let db = self.touch_db.lock();
         let waiting = self.pending_touches.lock().unwrap().take().unwrap();
-        let result = commit_touches(&mut db, id, &waiting);
-        drop(db);
+        let result = db
+            .map_err(|_| anyhow::anyhow!("Workspace timestamp writer unavailable"))
+            .and_then(|mut db| commit_touches(&mut db, id, &waiting));
         for touch in waiting {
             let _ = touch
                 .done
