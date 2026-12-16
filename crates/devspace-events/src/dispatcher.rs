@@ -536,21 +536,26 @@ impl Inner {
 
     /// The stored subscription, removed first if it has expired.
     fn current(&self, id: &str) -> Result<Option<Webhook>> {
-        if self.store.delete_expired(id, (self.clock)())? {
-            tracing::info!(
-                subscriptionId = %id, reason = "authorization_ended", "t3_webhook_removed"
-            );
+        let now_ms = (self.clock)();
+        let Some(webhook) = self.store.webhook(id)? else {
+            return Ok(None);
+        };
+        if !webhook.expired(now_ms) {
+            return Ok(Some(webhook));
+        }
+        if self.store.delete_expired(id, now_ms)? {
+            log_removed(&webhook, "authorization_ended");
+
+            return Ok(None);
         }
 
+        // Renewed in between.
         self.store.webhook(id)
     }
 
     fn remove(&self, webhook: &Webhook, reason: &str) -> Result<()> {
         self.store.delete(&webhook.id)?;
-        tracing::info!(
-            subscriptionId = %webhook.id, host = %callback_host(&webhook.target.url), reason,
-            "t3_webhook_removed"
-        );
+        log_removed(webhook, reason);
 
         Ok(())
     }
@@ -685,6 +690,13 @@ pub(crate) fn iso(ms: i64) -> String {
     DateTime::from_timestamp_millis(ms)
         .unwrap_or_default()
         .to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+fn log_removed(webhook: &Webhook, reason: &str) {
+    tracing::info!(
+        subscriptionId = %webhook.id, host = %callback_host(&webhook.target.url), reason,
+        "t3_webhook_removed"
+    );
 }
 
 /// The callback's host for logs, never its path or query.

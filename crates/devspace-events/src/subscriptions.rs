@@ -112,16 +112,26 @@ impl Subscriptions {
         Ok(self.remove(&webhook.id)?.then_some(webhook.id))
     }
 
-    /// Removes the owner's subscriptions to `url`, whatever their event.
+    /// Removes the owner's subscriptions to `url`, whatever their event. Holds every target until all
+    /// are gone, so none is subscribed again halfway.
     pub async fn unsubscribe_url(&self, owner: &Principal, url: &str) -> Result<Vec<String>> {
+        let targets = EventName::ALL.map(|event| Target {
+            owner: owner.clone(),
+            event,
+            url: url.to_owned(),
+        });
+        let mut guards = Vec::new();
+        for target in &targets {
+            guards.push(self.locks.acquire(target).await);
+        }
+
         let mut removed = Vec::new();
-        for event in EventName::ALL {
-            let target = Target {
-                owner: owner.clone(),
-                event,
-                url: url.to_owned(),
-            };
-            removed.extend(self.unsubscribe(&target).await?);
+        for target in &targets {
+            if let Some(webhook) = self.store.webhook_for(target)?
+                && self.remove(&webhook.id)?
+            {
+                removed.push(webhook.id);
+            }
         }
 
         Ok(removed)
@@ -129,12 +139,16 @@ impl Subscriptions {
 
     /// Removes the owner's subscription `id`. Another owner's subscription is left alone.
     pub async fn unsubscribe_id(&self, owner: &Principal, id: &str) -> Result<Option<String>> {
-        match self.store.webhook(id)? {
-            Some(webhook) if webhook.target.owner == *owner => {
-                self.unsubscribe(&webhook.target).await
-            }
-            _ => Ok(None),
+        let Some(webhook) = self.store.webhook(id)? else {
+            return Ok(None);
+        };
+        if webhook.target.owner != *owner {
+            return Ok(None);
         }
+
+        let _guard = self.locks.acquire(&webhook.target).await;
+        // Another subscription may have replaced this one by now, so only its id is removed.
+        Ok(self.remove(id)?.then_some(webhook.id))
     }
 
     pub fn active_of(&self, owner: &Principal) -> Result<Vec<Webhook>> {

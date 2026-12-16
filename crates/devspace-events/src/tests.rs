@@ -432,6 +432,75 @@ async fn an_unsubscribe_waits_for_the_subscribe_in_progress() {
 }
 
 #[tokio::test]
+async fn unsubscribing_an_id_spares_the_subscription_that_replaced_it() {
+    let f = Fixture::new().await;
+    let owner = chain("a");
+    let old = f
+        .subscribe(&owner, "hook", TtlRequest::Default)
+        .await
+        .unwrap()
+        .id;
+    let unsubscribe = || f.tool(&owner, "t3_unsubscribe_webhook", json!({ "id": old }));
+    let release = f.callbacks.hold("hook");
+
+    // The renewal holds the target, so the rest queue behind it in this order.
+    let (_, first, replacement, late, ()) = tokio::join!(
+        f.subscribe(&owner, "hook", TtlRequest::Default),
+        unsubscribe(),
+        f.subscribe_tool(&owner, "hook"),
+        unsubscribe(),
+        async {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            release.notify_one();
+        }
+    );
+    assert_eq!(
+        first["structuredContent"],
+        json!({"removed": 1, "ids": [old]})
+    );
+    assert_eq!(replacement["structuredContent"]["created"], true);
+    assert_eq!(late["structuredContent"], json!({"removed": 0, "ids": []}));
+    assert_eq!(f.active(), 1);
+}
+
+#[tokio::test]
+async fn unsubscribing_a_url_removes_both_events_at_once() {
+    let f = Fixture::new().await;
+    let owner = chain("a");
+    f.subscribe_tool(&owner, "hook").await;
+    let mut thread = subscribe_params(&f.url("hook"), TtlRequest::Default);
+    thread.name = "t3.thread_activity".into();
+    thread
+        .arguments
+        .insert("threadIds".into(), json!(["thread:a"]));
+    let parts = f.parts(&owner);
+    let backend = f.runtime.backend();
+    let release = f.callbacks.hold("hook");
+
+    let order = Mutex::new(Vec::new());
+    let (_, removed, _, ()) = tokio::join!(
+        backend.subscribe(&parts, thread),
+        async {
+            let args = json!({"url": f.url("hook")});
+            let removed = f.tool(&owner, "t3_unsubscribe_webhook", args).await;
+            order.lock().unwrap().push("unsubscribed");
+            removed
+        },
+        async {
+            f.subscribe_tool(&owner, "hook").await;
+            order.lock().unwrap().push("subscribed again");
+        },
+        async {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            release.notify_one();
+        }
+    );
+    assert_eq!(removed["structuredContent"]["removed"], 2);
+    assert_eq!(*order.lock().unwrap(), ["unsubscribed", "subscribed again"]);
+    assert_eq!(f.active(), 1);
+}
+
+#[tokio::test]
 async fn refused_native_requests_send_nothing_to_the_callback() {
     let f = Fixture::new().await;
     let parts = f.parts(&chain("a"));

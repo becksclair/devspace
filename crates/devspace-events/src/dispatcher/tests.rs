@@ -290,10 +290,12 @@ async fn deliveries_are_logged_like_the_typescript_server() {
             "host": "hooks.example:8443", "outcome": outcome, "attempt": attempt,
         })
     };
-    let gone = json!({
-        "level": "INFO", "message": "t3_webhook_removed", "subscriptionId": id,
-        "host": "hooks.example:8443", "reason": "gone",
-    });
+    let removed = |id: &str, reason: &str| {
+        json!({
+            "level": "INFO", "message": "t3_webhook_removed", "subscriptionId": id,
+            "host": "hooks.example:8443", "reason": reason,
+        })
+    };
 
     for (answers, expected) in [
         (vec![Some(200)], line("INFO", "accepted", 1)),
@@ -303,13 +305,20 @@ async fn deliveries_are_logged_like_the_typescript_server() {
         ),
         (vec![Some(400)], line("INFO", "drop", 1)),
         (vec![Some(500); 4], line("WARN", "failed", 4)),
-        (vec![Some(410)], gone),
+        (vec![Some(410)], removed(&id, "gone")),
     ] {
         f.receiver.answer(&answers);
         f.settle("thread:a");
         advance(secs(400)).await;
         assert_eq!(take_logs(), [expected]);
     }
+
+    let mut expiring = inbox(chain("a"), "https://hooks.example:8443/secret-path");
+    expiring.expires_at_ms = Some((f.clock)() + 1000);
+    let expiring = save(&f.store, &expiring, (f.clock)());
+    f.settle("thread:a");
+    advance(secs(5)).await;
+    assert_eq!(take_logs(), [removed(&expiring.id, "authorization_ended")]);
 }
 
 #[tokio::test(start_paused = true)]
