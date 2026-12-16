@@ -21,12 +21,25 @@ fn normalize(schema: &Value, value: &mut Value) -> Result<()> {
             let map = value.as_object_mut().context("Expected object")?;
             let props = &schema["properties"];
             map.retain(|key, _| props.get(key).is_some());
-            for required in schema["required"].as_array().into_iter().flatten() {
-                ensure!(
-                    map.contains_key(required.as_str().unwrap()),
-                    "Missing {required}"
-                );
+            let mut missing = vec![];
+            for key in schema["required"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                if !map.contains_key(key) {
+                    let expected = match props[key]["type"].as_str() {
+                        Some("integer") => "number",
+                        Some(kind) => kind,
+                        None => bail!("Unsupported schema"),
+                    };
+                    missing.push(format!(
+                        "{key}: Invalid input: expected {expected}, received undefined"
+                    ));
+                }
             }
+            ensure!(missing.is_empty(), "{}", missing.join(", "));
             for (key, item) in map {
                 normalize(&props[key], item)?;
             }
@@ -94,4 +107,12 @@ fn normalize_nested_and_reject_invalid_bounds() {
     ] {
         assert!(validate("multi_read", args).is_err());
     }
+}
+
+#[test]
+fn report_all_missing_arguments_in_contract_order() {
+    assert_eq!(
+        validate("read_file", json!({})).unwrap_err().to_string(),
+        "workspaceId: Invalid input: expected string, received undefined, path: Invalid input: expected string, received undefined"
+    );
 }

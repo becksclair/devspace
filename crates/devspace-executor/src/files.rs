@@ -255,7 +255,19 @@ fn fit_image(bytes: Vec<u8>, mime: &'static str) -> Result<(Vec<u8>, &'static st
 }
 
 fn read(path: &Path, a: &Value) -> Result<Value> {
-    let mut reader = BufReader::new(file(path)?);
+    let handle = file(path).map_err(|e| {
+        if e.downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+        {
+            anyhow::anyhow!(
+                "ENOENT: no such file or directory, access '{}'",
+                path.display()
+            )
+        } else {
+            e
+        }
+    })?;
+    let mut reader = BufReader::new(handle);
     if let Some(mime) = image_type(reader.fill_buf()?) {
         let mut image = vec![];
         reader.take(16 * 1024 * 1024 + 1).read_to_end(&mut image)?;
@@ -393,18 +405,8 @@ fn edit(path: &Path, a: &Value) -> Result<Value> {
         after.replace_range(*start..*end, new);
     }
     ensure!(after != before, "No changes made");
-    let first = before[..changes[0].0]
-        .bytes()
-        .filter(|&b| b == b'\n')
-        .count()
-        + 1;
-    let diff = similar::TextDiff::from_lines(&before, &after);
     let name = path_str(path)?;
-    let patch = diff
-        .unified_diff()
-        .context_radius(4)
-        .header(name, name)
-        .to_string();
+    let details = edit_details(name, &before, &after);
     let mut content = if crlf {
         after.replace('\n', "\r\n")
     } else {
@@ -418,8 +420,69 @@ fn edit(path: &Path, a: &Value) -> Result<Value> {
         "Successfully replaced {} block(s) in {name}.",
         changes.len()
     ));
-    result["details"] = json!({"diff":patch.lines().skip(2).collect::<Vec<_>>().join("\n"),"patch":patch,"firstChangedLine":first});
+    result["details"] = details;
     Ok(result)
+}
+
+// Cards display numbered lines, while patch consumers need explicit hunk counts.
+fn edit_details(name: &str, before: &str, after: &str) -> Value {
+    use std::fmt::Write as _;
+    let diff = similar::TextDiff::from_lines(before, after);
+    let width = before
+        .split('\n')
+        .count()
+        .max(after.split('\n').count())
+        .to_string()
+        .len();
+    let gap = format!(" {:width$} ...", "");
+    let mut display = Vec::new();
+    let mut patch = format!("--- {name}\n+++ {name}\n");
+    let mut first = None;
+    let mut end = 0;
+    for hunk in diff.unified_diff().context_radius(4).iter_hunks() {
+        let ops = hunk.ops();
+        let start = &ops[0];
+        let last = &ops[ops.len() - 1];
+        let old = start.old_range().start..last.old_range().end;
+        let new = start.new_range().start..last.new_range().end;
+        if old.start > end {
+            display.push(gap.clone());
+        }
+        end = old.end;
+        writeln!(
+            patch,
+            "@@ -{},{} +{},{} @@",
+            old.start + usize::from(!old.is_empty()),
+            old.len(),
+            new.start + usize::from(!new.is_empty()),
+            new.len()
+        )
+        .unwrap();
+        let mut next = new.start + 1;
+        for change in hunk.iter_changes() {
+            let tag = change.tag();
+            if tag != similar::ChangeTag::Equal {
+                first.get_or_insert(next);
+            }
+            let number = change.old_index().map_or(next, |i| i + 1);
+            let line = change.value();
+            display.push(format!(
+                "{tag}{number:width$} {}",
+                line.trim_end_matches('\n')
+            ));
+            write!(patch, "{tag}{line}").unwrap();
+            if change.missing_newline() {
+                patch.push_str("\n\\ No newline at end of file\n");
+            }
+            if change.new_index().is_some() {
+                next += 1;
+            }
+        }
+    }
+    if diff.old_slice(end).is_some() {
+        display.push(gap);
+    }
+    json!({"diff":display.join("\n"),"patch":patch,"firstChangedLine":first})
 }
 
 fn bounded(mut rows: Vec<String>, limit: usize, kind: &str, empty: &str) -> Value {

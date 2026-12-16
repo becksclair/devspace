@@ -368,11 +368,30 @@ async function wireTests(workspaceId) {
   rmSync(large);
 }
 
+async function presentation(workspace, skillDiagnostics) {
+  const path = "presentation.txt";
+  const missing = await post(envelope("read_file", { ...workspace, path }));
+  assert.ok(missing.result.isError);
+
+  const edits = [];
+  for (const before of ["alpha\n", "a\nb\nc\nd\ne\nalpha\nf\ng\nh\ni\nj\n", "alpha"]) {
+    writeFileSync(join(project, path), before);
+    const edited = await post(
+      envelope("edit_file", { ...workspace, path, edits: [{ oldText: "alpha", newText: "beta" }] }),
+    );
+    edits.push(edited.result.details);
+  }
+  rmSync(join(project, path));
+
+  return { missing: missing.result.content, edits, skillDiagnostics };
+}
+
 async function main() {
   setup();
   await start(true);
   const ts = await direct("open_workspace", { path: project });
   const prior = { workspaceId: ts.workspaceId };
+  const expected = await presentation(prior, ts.skillDiagnostics);
   const tree = await direct("open_workspace", { path: project, mode: "worktree" });
   const retained = (await direct("terminal_start", { ...prior, command: "cat", retainOnWorkspaceClose: true }))
     .terminal;
@@ -382,7 +401,9 @@ async function main() {
   const index = git(project, "write-tree");
   await start();
   writeFileSync(configFile, JSON.stringify(role));
-  assert.equal((await direct("open_workspace", { path: project })).workspaceId, prior.workspaceId);
+  const reopened = await direct("open_workspace", { path: project });
+  assert.equal(reopened.workspaceId, prior.workspaceId);
+  assert.deepEqual(await presentation(prior, reopened.skillDiagnostics), expected);
   assert.equal((await direct("workspace_status", { workspaceId: tree.workspaceId })).root, tree.root);
   assert.equal(
     (await direct("terminal_status", { ...prior, terminalId: retained.terminalId })).terminals[0].status,

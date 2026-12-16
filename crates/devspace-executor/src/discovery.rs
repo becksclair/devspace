@@ -147,6 +147,11 @@ impl Skills {
             .chain(c.skill_paths.iter().cloned())
         {
             if !base.exists() {
+                if c.skill_paths.contains(&base) {
+                    skills.diagnostics.push(
+                        json!({"type":"warning","path":base,"message":"skill path does not exist"}),
+                    );
+                }
                 continue;
             }
             let mut walk = ignore::WalkBuilder::new(&base);
