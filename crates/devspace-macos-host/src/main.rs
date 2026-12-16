@@ -13,6 +13,10 @@ use std::{
 
 const LAUNCHER: Option<&str> = option_env!("DEVSPACE_HOST_LAUNCHER");
 
+/// launchd kills this process five seconds after asking it to stop, unless the
+/// plist allows longer. The child has to be gone before that.
+const STOP_SECONDS: libc::c_uint = 4;
+
 fn main() -> ExitCode {
     let Some(launcher) = LAUNCHER else {
         eprintln!("devspace-macos-host was built without DEVSPACE_HOST_LAUNCHER");
@@ -38,7 +42,13 @@ fn supervise(launcher: &str) -> io::Result<ExitCode> {
     let signals = unsafe {
         let mut set = mem::zeroed();
         libc::sigemptyset(&mut set);
-        for signal in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP, libc::SIGCHLD] {
+        for signal in [
+            libc::SIGTERM,
+            libc::SIGINT,
+            libc::SIGHUP,
+            libc::SIGALRM,
+            libc::SIGCHLD,
+        ] {
             libc::sigaddset(&mut set, signal);
         }
         libc::signal(libc::SIGCHLD, noop as *const () as libc::sighandler_t);
@@ -48,8 +58,8 @@ fn supervise(launcher: &str) -> io::Result<ExitCode> {
         set
     };
 
-    // Stay in one process group. launchd ends the rest of the group when this
-    // process dies, which covers SIGKILL.
+    // Stay in one process group. If this process is killed outright, launchd
+    // still asks the rest of the group to stop.
     let mut command = Command::new(launcher);
     // The child would inherit the blocked signals and could never be stopped.
     // SAFETY: sigprocmask may be called between fork and exec.
@@ -62,6 +72,7 @@ fn supervise(launcher: &str) -> io::Result<ExitCode> {
         });
     }
     let mut child = command.spawn()?;
+    let mut stopping = false;
     loop {
         let mut signal = 0;
         // SAFETY: both pointers are valid, and the child is not reaped until
@@ -69,6 +80,15 @@ fn supervise(launcher: &str) -> io::Result<ExitCode> {
         unsafe {
             libc::sigwait(&signals, &mut signal);
             if signal != libc::SIGCHLD {
+                // A repeated stop signal must not move the deadline.
+                if !mem::replace(&mut stopping, true) {
+                    libc::alarm(STOP_SECONDS);
+                }
+                let signal = if signal == libc::SIGALRM {
+                    libc::SIGKILL
+                } else {
+                    signal
+                };
                 libc::kill(child.id() as libc::pid_t, signal);
                 continue;
             }

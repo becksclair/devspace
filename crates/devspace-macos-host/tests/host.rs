@@ -15,6 +15,7 @@ const LAUNCHER: &str = r#"#!/bin/sh
 case "$MODE" in
   code) exit 7 ;;
   signal) kill -KILL $$ ;;
+  stuck) trap '' TERM; echo $$; while :; do sleep 0.05; done ;;
 esac
 trap 'exit 8' TERM
 trap 'exit 9' INT
@@ -42,6 +43,14 @@ fn host() -> &'static Path {
     })
 }
 
+fn launcher_pid(child: &mut Child) -> i32 {
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    line.trim().parse().unwrap()
+}
+
 fn exit_code(mut child: Child) -> Option<i32> {
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
@@ -58,11 +67,7 @@ fn exit_code(mut child: Child) -> Option<i32> {
 fn passes_on_stop_signals_and_leaves_no_child() {
     for (signal, code) in [(libc::SIGTERM, 8), (libc::SIGINT, 9)] {
         let mut child = Command::new(host()).stdout(Stdio::piped()).spawn().unwrap();
-        let mut line = String::new();
-        BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        let launcher: i32 = line.trim().parse().unwrap();
+        let launcher = launcher_pid(&mut child);
         assert_ne!(launcher, child.id() as i32);
 
         // SAFETY: both processes belong to this test and are still unreaped.
@@ -70,6 +75,25 @@ fn passes_on_stop_signals_and_leaves_no_child() {
         assert_eq!(exit_code(child), Some(code));
         assert_eq!(unsafe { libc::kill(launcher, 0) }, -1);
     }
+}
+
+#[test]
+fn kills_a_launcher_that_will_not_stop_before_launchd_kills_the_host() {
+    let mut child = Command::new(host())
+        .env("MODE", "stuck")
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let launcher = launcher_pid(&mut child);
+
+    let asked = Instant::now();
+    // SAFETY: both processes belong to this test and are still unreaped.
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    sleep(Duration::from_secs(2));
+    unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
+    assert_eq!(exit_code(child), Some(137));
+    assert!(asked.elapsed() < Duration::from_secs(5));
+    assert_eq!(unsafe { libc::kill(launcher, 0) }, -1);
 }
 
 #[test]

@@ -31,7 +31,9 @@ function options() {
   const string = { type: "string" };
   const { launcher = "", app = "" } = parseArgs({ options: { launcher: string, app: string } }).values;
   const identity = process.env.DEVSPACE_MACOS_SIGNING_IDENTITY ?? "";
-  if (!isAbsolute(launcher)) throw new Error("--launcher must be an absolute path");
+  if (!isAbsolute(launcher) || !existsSync(launcher)) {
+    throw new Error("--launcher must be the absolute path of an existing file");
+  }
   if (!isAbsolute(app) || !app.endsWith(".app")) throw new Error("--app must be an absolute path ending in .app");
   // An ad-hoc signature changes with every build, and the grants would be lost with it.
   if (!/^[0-9a-fA-F]{40}$/.test(identity)) {
@@ -48,10 +50,10 @@ function run(command, args, env = process.env) {
 }
 
 function install({ launcher, app, identity }) {
-  run("cargo", ["build", "--release", "--locked", "--target-dir", "target", "-p", EXECUTABLE], {
-    ...process.env,
-    DEVSPACE_HOST_LAUNCHER: launcher,
-  });
+  const env = { ...process.env, DEVSPACE_HOST_LAUNCHER: launcher };
+  // With a target triple, Cargo writes elsewhere and an older build would be signed.
+  delete env.CARGO_BUILD_TARGET;
+  run("cargo", ["build", "--release", "--locked", "--target-dir", "target", "-p", EXECUTABLE], env);
 
   mkdirSync(dirname(app), { recursive: true });
   const stage = mkdtempSync(join(dirname(app), ".devspace-host-"));

@@ -19,10 +19,12 @@ function refusal(args, identity) {
 
 test("installation refuses unusable input before it builds anything", () => {
   const fingerprint = "0".repeat(40);
-  const launcher = ["--launcher", "/opt/launcher"];
+  const launcher = ["--launcher", process.execPath];
   const free = ["--app", "/opt/Host.app"];
 
-  assert.match(refusal(["--launcher", "launcher", ...free], fingerprint), /--launcher must be/);
+  for (const path of ["launcher", "/opt/missing-launcher"]) {
+    assert.match(refusal(["--launcher", path, ...free], fingerprint), /--launcher must be/);
+  }
   assert.match(refusal([...launcher, "--app", "/opt/host"], fingerprint), /--app must be/);
 
   for (const identity of [undefined, "-"]) assert.match(refusal([...launcher, ...free], identity), /fingerprint/);
