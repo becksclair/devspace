@@ -23,12 +23,21 @@ devspace-t3 = { path = "../devspace-t3" }
 futures-util = "0.3"
 getrandom = "0.4"
 http-body = "1"
-mcp-kit = { git = "https://github.com/becksclair/mcp-kit-rs", rev = "01c9e3714c341858192253be76fdab8a4b9ae1b7", features = ["events", "widget"] }
+mcp-kit = { git = "https://github.com/becksclair/mcp-kit-rs", rev = "01c9e3714c341858192253be76fdab8a4b9ae1b7", features = [
+  "events",
+  "widget",
+] }
 regex = "1"
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
-rmcp = { version = "=3.12.1", default-features = false, features = ["client", "server", "transport-child-process", "transport-streamable-http-server"] }
+rmcp = { version = "=3.12.1", default-features = false, features = [
+  "client",
+  "server",
+  "transport-child-process",
+  "transport-streamable-http-server",
+] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 rust-embed = { version = "8", features = ["debug-embed"] }
+tower = { version = "0.5", default-features = false, features = ["util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"] }
 url = "2"

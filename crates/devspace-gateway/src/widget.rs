@@ -5,14 +5,17 @@ use std::{borrow::Cow, path::PathBuf, sync::Arc};
 use anyhow::{Context, Result};
 use axum::{
     Router,
+    body::Body,
     extract::Request,
-    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header},
     middleware::{self, Next},
     response::IntoResponse,
+    routing::get,
 };
 use mcp_kit::widget::{MIME_TYPE, WidgetAssets};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use tower::ServiceExt;
 
 pub const ASSETS_PATH: &str = "/mcp-app-assets";
 const ENTRY: &str = "workspace-app.html";
@@ -49,6 +52,7 @@ impl Files {
 }
 
 /// The entry files of one build.
+#[derive(Clone)]
 struct Entry {
     script: String,
     styles: Vec<String>,
@@ -70,8 +74,13 @@ impl Entry {
             styles: serde_json::from_value(entry["css"].clone()).unwrap_or_default(),
         })
     }
+
+    fn files(&self) -> impl Iterator<Item = &String> {
+        std::iter::once(&self.script).chain(&self.styles)
+    }
 }
 
+#[derive(Clone)]
 pub struct Widget {
     files: Files,
     origin: String,
@@ -90,14 +99,20 @@ impl Widget {
         })
     }
 
-    fn entry_files(&self) -> impl Iterator<Item = &String> {
-        std::iter::once(&self.entry.script).chain(&self.entry.styles)
+    /// The entry of the build that is there now. A folder may hold a newer one
+    /// than the server started with.
+    fn newest(&self) -> Entry {
+        match self.files {
+            Files::Embedded => None,
+            Files::Folder(_) => Entry::read(&self.files).ok(),
+        }
+        .unwrap_or_else(|| self.entry.clone())
     }
 
     /// The address of this build's card. It changes with every build, because
     /// hosts cache the card by address.
     pub fn uri(&self) -> String {
-        let files = json!(self.entry_files().collect::<Vec<_>>()).to_string();
+        let files = json!(self.entry.files().collect::<Vec<_>>()).to_string();
         let digest = Sha256::digest(files);
         let hex: String = digest[..6]
             .iter()
@@ -155,9 +170,7 @@ impl Widget {
 
     fn html(&self) -> String {
         let base = format!("{}{ASSETS_PATH}", self.origin);
-        // A folder may hold a newer build than the one the server started with.
-        let newest = Entry::read(&self.files);
-        let entry = newest.as_ref().unwrap_or(&self.entry);
+        let entry = self.newest();
         let styles = entry
             .styles
             .iter()
@@ -187,19 +200,36 @@ impl Widget {
         )
     }
 
-    /// Serves the built files, readable from any origin because hosts load the
-    /// card inside their own sandboxed page.
-    pub fn routes(&self) -> Router {
+    /// The built files. Entry names of earlier builds load the newest one.
+    fn assets(&self) -> Router {
         let files = self.files.clone();
-        let policy: Arc<str> = content_security_policy(&self.origin, false).into();
-
         WidgetAssets::new(
             // The manifest describes the build and is nobody's business.
             move |path: &str| (!path.starts_with('.')).then(|| files.get(path))?,
-            self.entry_files(),
+            self.newest().files(),
         )
         .router(ASSETS_PATH)
-        .layer(middleware::from_fn(move |request: Request, next: Next| {
+    }
+
+    /// Serves the built files, readable from any origin because hosts load the
+    /// card inside their own sandboxed page.
+    pub fn routes(&self) -> Router {
+        let policy: Arc<str> = content_security_policy(&self.origin, false).into();
+        let assets = match self.files {
+            Files::Embedded => self.assets(),
+            Files::Folder(_) => {
+                let widget = self.clone();
+                let newest = move |uri: Uri| {
+                    // A new request, because this one already carries its matched path.
+                    let mut request = Request::new(Body::empty());
+                    *request.uri_mut() = uri;
+                    widget.assets().oneshot(request)
+                };
+                Router::new().route(&format!("{ASSETS_PATH}/{{*path}}"), get(newest))
+            }
+        };
+
+        assets.layer(middleware::from_fn(move |request: Request, next: Next| {
             let policy = policy.clone();
             async move {
                 let mut response = if request.method() == Method::OPTIONS {
@@ -249,17 +279,80 @@ pub fn content_security_policy(origin: &str, forbid_frames: bool) -> String {
 
 #[cfg(test)]
 mod tests {
+    use axum::body::to_bytes;
+
     use super::*;
 
-    fn widget(dir: &tempfile::TempDir) -> Widget {
+    /// Replaces the build in `dir`. Each file holds its own path.
+    fn build(dir: &tempfile::TempDir, script: &str, style: &str) {
+        let assets = dir.path().join("assets");
+        let _ = std::fs::remove_dir_all(&assets);
+        std::fs::create_dir_all(&assets).unwrap();
         std::fs::create_dir_all(dir.path().join(".vite")).unwrap();
-        std::fs::create_dir_all(dir.path().join("assets")).unwrap();
-        let manifest = json!({ENTRY: {
-            "file": "assets/workspace-app-ABCD1234.js",
-            "css": ["assets/workspace-app-EFGH5678.css"],
-        }});
+
+        for file in [script, style] {
+            std::fs::write(dir.path().join(file), file).unwrap();
+        }
+        let manifest = json!({ENTRY: {"file": script, "css": [style]}});
         std::fs::write(dir.path().join(".vite/manifest.json"), manifest.to_string()).unwrap();
+    }
+
+    fn widget(dir: &tempfile::TempDir) -> Widget {
+        build(
+            dir,
+            "assets/workspace-app-ABCD1234.js",
+            "assets/workspace-app-EFGH5678.css",
+        );
         Widget::load("https://devspace.example.com", Some(dir.path().to_owned())).unwrap()
+    }
+
+    /// The status, cache rule and body of one asset.
+    async fn asset(routes: &Router, path: &str) -> (StatusCode, String, String) {
+        let request = Request::get(format!("{ASSETS_PATH}/{path}"))
+            .body(Body::empty())
+            .unwrap();
+        let response = routes.clone().oneshot(request).await.unwrap();
+
+        let status = response.status();
+        let cache = response
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .map(|value| value.to_str().unwrap().to_owned())
+            .unwrap_or_default();
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (status, cache, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn old_entry_names_load_the_newest_build_in_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let routes = widget(&dir).routes();
+        let (script, style) = (
+            "assets/workspace-app-NEWER123.js",
+            "assets/workspace-app-NEWER456.css",
+        );
+        build(&dir, script, style);
+
+        for (old, newest) in [
+            // The build the server started with, then one from before that.
+            ("assets/workspace-app-ABCD1234.js", script),
+            ("assets/workspace-app-EFGH5678.css", style),
+            ("assets/workspace-app-OLDER123.js", script),
+        ] {
+            let (status, cache, body) = asset(&routes, old).await;
+            assert_eq!((status, body.as_str()), (StatusCode::OK, newest), "{old}");
+            // The next build has to reach a card that still uses the old name.
+            assert_eq!(cache, "no-cache", "{old}");
+        }
+
+        let (status, cache, body) = asset(&routes, script).await;
+        assert_eq!((status, body.as_str()), (StatusCode::OK, script));
+        assert!(cache.contains("immutable"), "{cache}");
+
+        for missing in ["assets/other-ABCD1234.js", ".vite/manifest.json"] {
+            let (status, ..) = asset(&routes, missing).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+        }
     }
 
     #[test]

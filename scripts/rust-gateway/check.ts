@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { connect, type AddressInfo } from "node:net";
 import { join, resolve } from "node:path";
@@ -525,6 +525,38 @@ await check("the card: resource, assets and both policies", async (launch) => {
 
   const page = await fetch(`${gateway.origin}/healthz`);
   assert.match(String(page.headers.get("content-security-policy")), /frame-ancestors 'none'/);
+});
+
+await check("the card: a rebuilt folder reaches cards that are already open", async (launch) => {
+  const gateway = await launch();
+  const folder = join(gateway.home.path, "ui");
+  cpSync("dist/ui", folder, { recursive: true });
+  await gateway.server.stop();
+  await gateway.boot({ DEVSPACE_UI_DIR: folder });
+
+  const manifest = join(folder, ".vite", "manifest.json");
+  const build = JSON.parse(readFileSync(manifest, "utf8"));
+  const entry = build["workspace-app.html"];
+  const load = async (file: string) => {
+    const response = await fetch(`${gateway.origin}/mcp-app-assets/${file}`);
+
+    return [response.status, response.headers.get("cache-control"), await response.text()];
+  };
+  const before = entry.file;
+  const old = before.replace(/-[^-]+\.js$/, "-OLDER123.js");
+  assert.equal((await load(before))[0], 200);
+
+  entry.file = before.replace(/-[^-]+\.js$/, "-NEWER123.js");
+  rmSync(join(folder, before));
+  writeFileSync(join(folder, entry.file), "/* newer */");
+  writeFileSync(manifest, JSON.stringify(build));
+
+  // The second name is from a build before the one the server started with.
+  for (const file of [before, old]) assert.deepEqual(await load(file), [200, "no-cache", "/* newer */"], file);
+
+  const [status, cache, script] = await load(entry.file);
+  assert.deepEqual([status, script], [200, "/* newer */"]);
+  assert.match(String(cache), /immutable/);
 });
 
 // --- Workspace tools -------------------------------------------------------------------------------

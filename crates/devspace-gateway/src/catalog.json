@@ -15,11 +15,7 @@
           "mode": {
             "description": "Defaults to checkout. Use worktree to require a managed Git worktree. Use isolated to create a writable worktree or independent clone automatically.",
             "type": "string",
-            "enum": [
-              "checkout",
-              "worktree",
-              "isolated"
-            ]
+            "enum": ["checkout", "worktree", "isolated"]
           },
           "baseRef": {
             "description": "Git ref to base a worktree on. Only used with mode=\"worktree\". Defaults to HEAD.",
@@ -38,9 +34,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "path"
-        ]
+        "required": ["path"]
       },
       "annotations": {
         "readOnlyHint": false,
@@ -63,11 +57,7 @@
           },
           "mode": {
             "type": "string",
-            "enum": [
-              "checkout",
-              "worktree",
-              "isolated"
-            ]
+            "enum": ["checkout", "worktree", "isolated"]
           },
           "sourceRoot": {
             "type": "string"
@@ -83,10 +73,7 @@
               },
               "strategy": {
                 "type": "string",
-                "enum": [
-                  "worktree",
-                  "clone"
-                ]
+                "enum": ["worktree", "clone"]
               },
               "baseRef": {
                 "type": "string"
@@ -128,10 +115,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "path",
-                "content"
-              ],
+              "required": ["path", "content"],
               "additionalProperties": false
             }
           },
@@ -144,9 +128,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "path"
-              ],
+              "required": ["path"],
               "additionalProperties": false
             }
           },
@@ -165,11 +147,7 @@
                   "type": "string"
                 }
               },
-              "required": [
-                "name",
-                "description",
-                "path"
-              ],
+              "required": ["name", "description", "path"],
               "additionalProperties": false
             }
           },
@@ -188,10 +166,7 @@
               },
               "fileAccess": {
                 "type": "string",
-                "enum": [
-                  "read-only",
-                  "read-write"
-                ]
+                "enum": ["read-only", "read-write"]
               },
               "mountReadOnly": {
                 "type": "boolean"
@@ -243,10 +218,7 @@
                   },
                   "shellMode": {
                     "type": "string",
-                    "enum": [
-                      "service",
-                      "login"
-                    ]
+                    "enum": ["service", "login"]
                   },
                   "tmux": {
                     "type": "boolean"
@@ -259,11 +231,7 @@
                   },
                   "privilegeEscalation": {
                     "type": "string",
-                    "enum": [
-                      "unavailable",
-                      "available",
-                      "unknown"
-                    ]
+                    "enum": ["unavailable", "available", "unknown"]
                   },
                   "filteredSecretNames": {
                     "type": "array",
@@ -289,14 +257,7 @@
                 }
               }
             },
-            "required": [
-              "logicalRoot",
-              "canonicalRoot",
-              "fileAccess",
-              "mountReadOnly",
-              "runtime",
-              "warnings"
-            ],
+            "required": ["logicalRoot", "canonicalRoot", "fileAccess", "mountReadOnly", "runtime", "warnings"],
             "additionalProperties": false
           },
           "instruction": {
@@ -312,10 +273,7 @@
                 "type": "string"
               }
             },
-            "required": [
-              "id",
-              "displayName"
-            ],
+            "required": ["id", "displayName"],
             "additionalProperties": false
           }
         },
@@ -361,9 +319,7 @@
             "maximum": 30000
           }
         },
-        "required": [
-          "workspaceId"
-        ]
+        "required": ["workspaceId"]
       },
       "annotations": {
         "readOnlyHint": true,
@@ -403,19 +359,12 @@
                       "type": "string"
                     }
                   },
-                  "required": [
-                    "id",
-                    "displayName"
-                  ],
+                  "required": ["id", "displayName"],
                   "additionalProperties": false
                 },
                 "status": {
                   "type": "string",
-                  "enum": [
-                    "running",
-                    "success",
-                    "error"
-                  ]
+                  "enum": ["running", "success", "error"]
                 },
                 "label": {
                   "type": "string"
@@ -460,11 +409,7 @@
             "maximum": 9007199254740991
           }
         },
-        "required": [
-          "events",
-          "latestSeq",
-          "totalOperations"
-        ],
+        "required": ["events", "latestSeq", "totalOperations"],
         "additionalProperties": false
       }
     },
@@ -481,9 +426,7 @@
             "description": "Workspace identifier returned by open_workspace."
           }
         },
-        "required": [
-          "workspaceId"
-        ]
+        "required": ["workspaceId"]
       },
       "annotations": {
         "readOnlyHint": true,
@@ -505,11 +448,7 @@
           },
           "mode": {
             "type": "string",
-            "enum": [
-              "checkout",
-              "worktree",
-              "isolated"
-            ]
+            "enum": ["checkout", "worktree", "isolated"]
           },
           "capabilities": {
             "type": "object",
@@ -522,10 +461,7 @@
               },
               "fileAccess": {
                 "type": "string",
-                "enum": [
-                  "read-only",
-                  "read-write"
-                ]
+                "enum": ["read-only", "read-write"]
               },
               "mountReadOnly": {
                 "type": "boolean"
@@ -577,10 +513,7 @@
                   },
                   "shellMode": {
                     "type": "string",
-                    "enum": [
-                      "service",
-                      "login"
-                    ]
+                    "enum": ["service", "login"]
                   },
                   "tmux": {
                     "type": "boolean"
@@ -593,11 +526,7 @@
                   },
                   "privilegeEscalation": {
                     "type": "string",
-                    "enum": [
-                      "unavailable",
-                      "available",
-                      "unknown"
-                    ]
+                    "enum": ["unavailable", "available", "unknown"]
                   },
                   "filteredSecretNames": {
                     "type": "array",
@@ -623,14 +552,7 @@
                 }
               }
             },
-            "required": [
-              "logicalRoot",
-              "canonicalRoot",
-              "fileAccess",
-              "mountReadOnly",
-              "runtime",
-              "warnings"
-            ],
+            "required": ["logicalRoot", "canonicalRoot", "fileAccess", "mountReadOnly", "runtime", "warnings"],
             "additionalProperties": false
           },
           "terminals": {
@@ -652,11 +574,7 @@
                 },
                 "status": {
                   "type": "string",
-                  "enum": [
-                    "active",
-                    "closed",
-                    "dead"
-                  ]
+                  "enum": ["active", "closed", "dead"]
                 },
                 "cols": {
                   "type": "integer",
@@ -710,9 +628,7 @@
                 "type": "string"
               }
             },
-            "required": [
-              "initialized"
-            ],
+            "required": ["initialized"],
             "additionalProperties": false
           },
           "machine": {
@@ -725,22 +641,11 @@
                 "type": "string"
               }
             },
-            "required": [
-              "id",
-              "displayName"
-            ],
+            "required": ["id", "displayName"],
             "additionalProperties": false
           }
         },
-        "required": [
-          "workspaceId",
-          "root",
-          "canonicalRoot",
-          "mode",
-          "capabilities",
-          "terminals",
-          "review"
-        ],
+        "required": ["workspaceId", "root", "canonicalRoot", "mode", "capabilities", "terminals", "review"],
         "additionalProperties": false
       }
     },
@@ -757,9 +662,7 @@
             "description": "Workspace identifier returned by open_workspace."
           }
         },
-        "required": [
-          "workspaceId"
-        ]
+        "required": ["workspaceId"]
       },
       "annotations": {
         "readOnlyHint": false,
@@ -779,11 +682,7 @@
               },
               "mode": {
                 "type": "string",
-                "enum": [
-                  "checkout",
-                  "worktree",
-                  "isolated"
-                ]
+                "enum": ["checkout", "worktree", "isolated"]
               },
               "closed": {
                 "type": "boolean"
@@ -801,13 +700,7 @@
                 "type": "string"
               }
             },
-            "required": [
-              "workspaceId",
-              "mode",
-              "closed",
-              "removed",
-              "dirty"
-            ],
+            "required": ["workspaceId", "mode", "closed", "removed", "dirty"],
             "additionalProperties": false
           },
           "terminals": {
@@ -826,17 +719,11 @@
                 }
               }
             },
-            "required": [
-              "closed",
-              "retained"
-            ],
+            "required": ["closed", "retained"],
             "additionalProperties": false
           }
         },
-        "required": [
-          "workspace",
-          "terminals"
-        ],
+        "required": ["workspace", "terminals"],
         "additionalProperties": false
       }
     },
@@ -869,10 +756,7 @@
             "maximum": 9007199254740991
           }
         },
-        "required": [
-          "workspaceId",
-          "path"
-        ]
+        "required": ["workspaceId", "path"]
       },
       "annotations": {
         "readOnlyHint": true,
@@ -888,9 +772,7 @@
             "description": "Model-readable result text for follow-up reasoning and plain MCP hosts."
           }
         },
-        "required": [
-          "result"
-        ],
+        "required": ["result"],
         "additionalProperties": false
       }
     },
@@ -930,9 +812,7 @@
                   "maximum": 9007199254740991
                 }
               },
-              "required": [
-                "path"
-              ]
+              "required": ["path"]
             },
             "description": "Files to read (1-20). Each supports offset/limit."
           },
@@ -949,10 +829,7 @@
             "maximum": 10000000
           }
         },
-        "required": [
-          "workspaceId",
-          "reads"
-        ]
+        "required": ["workspaceId", "reads"]
       },
       "annotations": {
         "readOnlyHint": true,
@@ -980,10 +857,7 @@
                 },
                 "status": {
                   "type": "string",
-                  "enum": [
-                    "ok",
-                    "error"
-                  ]
+                  "enum": ["ok", "error"]
                 },
                 "content": {
                   "type": "string"
@@ -1006,17 +880,11 @@
                       "type": "string"
                     }
                   },
-                  "required": [
-                    "code",
-                    "message"
-                  ],
+                  "required": ["code", "message"],
                   "additionalProperties": false
                 }
               },
-              "required": [
-                "path",
-                "status"
-              ],
+              "required": ["path", "status"],
               "additionalProperties": false
             }
           },
@@ -1026,10 +894,7 @@
             "maximum": 9007199254740991
           }
         },
-        "required": [
-          "result",
-          "results"
-        ],
+        "required": ["result", "results"],
         "additionalProperties": false
       }
     },
@@ -1054,11 +919,7 @@
             "description": "Complete new file content."
           }
         },
-        "required": [
-          "workspaceId",
-          "path",
-          "content"
-        ]
+        "required": ["workspaceId", "path", "content"]
       },
       "annotations": {
         "readOnlyHint": false,
@@ -1075,9 +936,7 @@
             "description": "Model-readable result text for follow-up reasoning and plain MCP hosts."
           }
         },
-        "required": [
-          "result"
-        ],
+        "required": ["result"],
         "additionalProperties": false
       }
     },
@@ -1112,18 +971,11 @@
                   "description": "Replacement text."
                 }
               },
-              "required": [
-                "oldText",
-                "newText"
-              ]
+              "required": ["oldText", "newText"]
             }
           }
         },
-        "required": [
-          "workspaceId",
-          "path",
-          "edits"
-        ]
+        "required": ["workspaceId", "path", "edits"]
       },
       "annotations": {
         "readOnlyHint": false,
@@ -1144,10 +996,7 @@
             "const": "applied"
           }
         },
-        "required": [
-          "result",
-          "status"
-        ],
+        "required": ["result", "status"],
         "additionalProperties": false
       }
     },
@@ -1166,19 +1015,14 @@
           "since": {
             "description": "Defaults to last_shown. Use workspace_open to compare against the initial open_workspace checkpoint.",
             "type": "string",
-            "enum": [
-              "last_shown",
-              "workspace_open"
-            ]
+            "enum": ["last_shown", "workspace_open"]
           },
           "markReviewed": {
             "description": "Defaults to true. When true, advances the last shown checkpoint to the current workspace state.",
             "type": "boolean"
           }
         },
-        "required": [
-          "workspaceId"
-        ]
+        "required": ["workspaceId"]
       },
       "annotations": {
         "readOnlyHint": true,
@@ -1194,9 +1038,7 @@
             "description": "Model-readable result text for follow-up reasoning and plain MCP hosts."
           }
         },
-        "required": [
-          "result"
-        ],
+        "required": ["result"],
         "additionalProperties": false
       }
     },
@@ -1225,10 +1067,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "workspaceId",
-          "pattern"
-        ]
+        "required": ["workspaceId", "pattern"]
       },
       "annotations": {
         "readOnlyHint": true,
@@ -1244,9 +1083,7 @@
             "description": "Model-readable result text for follow-up reasoning and plain MCP hosts."
           }
         },
-        "required": [
-          "result"
-        ],
+        "required": ["result"],
         "additionalProperties": false
       }
     },
@@ -1271,10 +1108,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "workspaceId",
-          "pattern"
-        ]
+        "required": ["workspaceId", "pattern"]
       },
       "annotations": {
         "readOnlyHint": true,
@@ -1290,9 +1124,7 @@
             "description": "Model-readable result text for follow-up reasoning and plain MCP hosts."
           }
         },
-        "required": [
-          "result"
-        ],
+        "required": ["result"],
         "additionalProperties": false
       }
     },
@@ -1313,10 +1145,7 @@
             "description": "Directory path to list, relative to the workspace root."
           }
         },
-        "required": [
-          "workspaceId",
-          "path"
-        ]
+        "required": ["workspaceId", "path"]
       },
       "annotations": {
         "readOnlyHint": true,
@@ -1332,9 +1161,7 @@
             "description": "Model-readable result text for follow-up reasoning and plain MCP hosts."
           }
         },
-        "required": [
-          "result"
-        ],
+        "required": ["result"],
         "additionalProperties": false
       }
     },
@@ -1365,10 +1192,7 @@
             "maximum": 300
           }
         },
-        "required": [
-          "workspaceId",
-          "command"
-        ]
+        "required": ["workspaceId", "command"]
       },
       "annotations": {
         "readOnlyHint": false,
@@ -1385,9 +1209,7 @@
             "description": "Model-readable result text for follow-up reasoning and plain MCP hosts."
           }
         },
-        "required": [
-          "result"
-        ],
+        "required": ["result"],
         "additionalProperties": false
       }
     },
@@ -1421,19 +1243,13 @@
           },
           "shellMode": {
             "type": "string",
-            "enum": [
-              "service",
-              "login"
-            ]
+            "enum": ["service", "login"]
           },
           "retainOnWorkspaceClose": {
             "type": "boolean"
           }
         },
-        "required": [
-          "workspaceId",
-          "command"
-        ]
+        "required": ["workspaceId", "command"]
       },
       "annotations": {
         "readOnlyHint": false,
@@ -1462,11 +1278,7 @@
               },
               "status": {
                 "type": "string",
-                "enum": [
-                  "active",
-                  "closed",
-                  "dead"
-                ]
+                "enum": ["active", "closed", "dead"]
               },
               "cols": {
                 "type": "integer",
@@ -1510,9 +1322,7 @@
             "additionalProperties": false
           }
         },
-        "required": [
-          "terminal"
-        ],
+        "required": ["terminal"],
         "additionalProperties": false
       }
     },
@@ -1532,10 +1342,7 @@
           },
           "mode": {
             "type": "string",
-            "enum": [
-              "screen",
-              "history"
-            ]
+            "enum": ["screen", "history"]
           },
           "lines": {
             "type": "integer",
@@ -1543,10 +1350,7 @@
             "maximum": 2000
           }
         },
-        "required": [
-          "workspaceId",
-          "terminalId"
-        ]
+        "required": ["workspaceId", "terminalId"]
       },
       "annotations": {
         "readOnlyHint": true,
@@ -1574,11 +1378,7 @@
               },
               "status": {
                 "type": "string",
-                "enum": [
-                  "active",
-                  "closed",
-                  "dead"
-                ]
+                "enum": ["active", "closed", "dead"]
               },
               "cols": {
                 "type": "integer",
@@ -1628,11 +1428,7 @@
             "type": "boolean"
           }
         },
-        "required": [
-          "terminal",
-          "output",
-          "truncated"
-        ],
+        "required": ["terminal", "output", "truncated"],
         "additionalProperties": false
       }
     },
@@ -1664,10 +1460,7 @@
             "type": "boolean"
           }
         },
-        "required": [
-          "workspaceId",
-          "terminalId"
-        ]
+        "required": ["workspaceId", "terminalId"]
       },
       "annotations": {
         "readOnlyHint": false,
@@ -1696,11 +1489,7 @@
               },
               "status": {
                 "type": "string",
-                "enum": [
-                  "active",
-                  "closed",
-                  "dead"
-                ]
+                "enum": ["active", "closed", "dead"]
               },
               "cols": {
                 "type": "integer",
@@ -1744,9 +1533,7 @@
             "additionalProperties": false
           }
         },
-        "required": [
-          "terminal"
-        ],
+        "required": ["terminal"],
         "additionalProperties": false
       }
     },
@@ -1775,12 +1562,7 @@
             "maximum": 200
           }
         },
-        "required": [
-          "workspaceId",
-          "terminalId",
-          "cols",
-          "rows"
-        ]
+        "required": ["workspaceId", "terminalId", "cols", "rows"]
       },
       "annotations": {
         "readOnlyHint": false,
@@ -1809,11 +1591,7 @@
               },
               "status": {
                 "type": "string",
-                "enum": [
-                  "active",
-                  "closed",
-                  "dead"
-                ]
+                "enum": ["active", "closed", "dead"]
               },
               "cols": {
                 "type": "integer",
@@ -1857,9 +1635,7 @@
             "additionalProperties": false
           }
         },
-        "required": [
-          "terminal"
-        ],
+        "required": ["terminal"],
         "additionalProperties": false
       }
     },
@@ -1878,9 +1654,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "workspaceId"
-        ]
+        "required": ["workspaceId"]
       },
       "annotations": {
         "readOnlyHint": true,
@@ -1910,11 +1684,7 @@
                 },
                 "status": {
                   "type": "string",
-                  "enum": [
-                    "active",
-                    "closed",
-                    "dead"
-                  ]
+                  "enum": ["active", "closed", "dead"]
                 },
                 "cols": {
                   "type": "integer",
@@ -1959,9 +1729,7 @@
             }
           }
         },
-        "required": [
-          "terminals"
-        ],
+        "required": ["terminals"],
         "additionalProperties": false
       }
     },
@@ -1983,10 +1751,7 @@
             "type": "boolean"
           }
         },
-        "required": [
-          "workspaceId",
-          "terminalId"
-        ]
+        "required": ["workspaceId", "terminalId"]
       },
       "annotations": {
         "readOnlyHint": false,
@@ -2015,11 +1780,7 @@
               },
               "status": {
                 "type": "string",
-                "enum": [
-                  "active",
-                  "closed",
-                  "dead"
-                ]
+                "enum": ["active", "closed", "dead"]
               },
               "cols": {
                 "type": "integer",
@@ -2063,9 +1824,7 @@
             "additionalProperties": false
           }
         },
-        "required": [
-          "terminal"
-        ],
+        "required": ["terminal"],
         "additionalProperties": false
       }
     },
