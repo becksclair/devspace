@@ -5,6 +5,8 @@ mod files;
 mod process;
 mod review;
 mod terminal;
+#[cfg(test)]
+mod touch_tests;
 mod workspace;
 
 pub use config::{Config, positive_integer};
@@ -38,6 +40,7 @@ struct Core {
     // Keep the WAL open and queue only the short last-used writes here.
     // Tool execution and maintenance use their own connections.
     touch_db: Mutex<Connection>,
+    pending_touches: Mutex<Option<Vec<workspace::PendingTouch>>>,
     workspaces: Mutex<HashMap<String, Weak<WorkspaceLocks>>>,
     checkout_registration: Mutex<()>,
     terminal: Mutex<terminal::Backend>,
@@ -80,6 +83,7 @@ impl Executor {
         let core = Arc::new(Core {
             config,
             touch_db: Mutex::new(db),
+            pending_touches: Mutex::default(),
             workspaces: Mutex::default(),
             checkout_registration: Mutex::default(),
             terminal: Mutex::default(),
