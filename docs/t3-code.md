@@ -123,6 +123,7 @@ DevSpace uses only listed machines. It never contacts another machine linked in 
 | Open a thread from its link | `t3_thread_read({ threadId: "https://app.t3.codes/threads/<environment>/<thread>" })` |
 | Start work where there is room | `t3_thread_launch({ projectId, title, message })` |
 | Start work on one machine | `t3_thread_launch({ projectId, title, message, environmentId: "build server" })` |
+| Move a thread to another machine | `t3_thread_move({ threadId, toEnvironmentId: "build server" })` |
 
 **Identity.** A thread link works wherever a `threadId` does. A bare ID means this machine first. If this machine does not have it, DevSpace asks the others and uses the only one that does. If two have it, or a machine does not answer, the call fails and asks for `environmentId`.
 
@@ -133,6 +134,27 @@ DevSpace uses only listed machines. It never contacts another machine linked in 
 **Pinned work.** A launch with `environmentId` starts there or fails. It is never moved.
 
 **Retries.** Repeat a launch whose result was lost with the same `clientRequestId`, `projectId` and `environmentId`. DevSpace remembers where it sent an automatic launch and sends the retry there. This memory, like T3's own for request IDs, ends when DevSpace restarts, so after a restart look for the thread first.
+
+**Moving a thread.** `t3_thread_move` does what moving a thread in T3's app does, and needs no confirmation there. T3 sends the conversation, the branch and the uncommitted changes, and the thread goes on under a new ID on the other machine, where **its agent continues at once and can spend credits**. The thread left behind only reads, and a subscription to its ID does not follow the move. The result's `state` is `moved`, `moving` when T3 needs longer than 40 seconds, or `waiting` when a move accepted in T3's app starts once the running turn ends. Repeating the call is safe and shows where the thread is. T3 starts a second attempt only when the first one failed, and `earlierFailure` then gives the reason.
+
+T3 refuses to move a thread that is archived, is running a turn, or is not in a git repository with a commit. Both machines must be linked to each other for moves in both directions, and the project's repository must be on both. Pass `projectId` when the other machine has several projects for it.
+
+T3 offers moves only through its app API, which takes a session of the machine the thread leaves. For the DevSpace machine, DevSpace issues one for each move and revokes it afterwards. For a linked machine, issue one there and store it on the DevSpace machine:
+
+1. On the linked machine, issue a session with the `t3` that matches its running server. It prints only the token, and only once:
+
+   ```bash
+   t3 auth session issue --ttl 365d --label devspace-move --scope orchestration:read --scope orchestration:operate --token-only
+   ```
+
+2. On the DevSpace machine, save the token to a file with mode 0600.
+3. Add the file and the address of the linked machine's T3 to its entry, then restart DevSpace:
+
+   ```json
+   { "session": { "url": "https://build-server.example.ts.net:3773", "tokenFile": "~/.config/devspace/build-server-session" } }
+   ```
+
+DevSpace reads the file on every move, so a replaced token needs no restart. Use an `https` address, or a private path such as an SSH tunnel or a tailnet, because the token travels with the request. Without `session`, threads can move to that machine but not away from it.
 
 **Machines that do not answer.** Combined results carry `partial: true` and list the machine in `unavailable` with its status. The inbox keeps that machine's place, so outcomes from its absence appear once it answers again. A combined read waits at most 8 seconds for a linked machine.
 
@@ -278,6 +300,10 @@ An Electron `CompileAndCall` warning on stderr is harmless. If the launcher repo
 **`… is not a machine in t3.environments, so nothing was sent.`** The call or thread link names a machine that DevSpace may not use. The error lists the ones it may.
 
 **A linked machine's status is `not_linked`.** It is in `t3.environments`, but T3 Code on the DevSpace machine has no link to it. Link it in T3 Code with a pairing code from that machine.
+
+**`DevSpace may not move threads away from …`** The machine has no `session` in `t3.environments`. [Add one](#linked-machines).
+
+**`… it refused DevSpace's session, which may have expired. Nothing was moved.`** Issue a new session on that machine and replace the token in its `tokenFile`.
 
 **A linked pull request shows `state: null`, or `unlink_pull_requests` leaves it linked.** T3 has not read the pull request from its host yet. It normally does within a few seconds of linking; it cannot when T3 Code has no access to the pull request's host.
 

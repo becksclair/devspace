@@ -106,6 +106,40 @@ pub(super) fn inbox_schema() -> Value {
     })
 }
 
+/// Moves a thread between machines. Exists only with `t3.environments`, and T3's MCP server has no
+/// tool for it.
+pub const MOVE: &str = "t3_thread_move";
+pub(super) const MOVE_SPEC: Spec = Spec {
+    name: MOVE,
+    title: "Move a T3 thread to another machine",
+    summary: "Move a T3 Code thread to another machine, as the T3 app does. The conversation, its branch, and its uncommitted changes go along, and its agent then continues there by itself.",
+    note: "Move a thread only when the user asks for it, since the continued turn uses credits. The project's repository must be on both machines. T3 refuses a thread that runs a turn: let it finish, or stop it with t3_thread_interrupt. `state` is `moved` (use the new `threadId` in `to`; the old thread only reads), `moving` (repeat the same call to follow it), or `waiting` (it moves when its turn ends). Repeating a call after a lost result is safe: T3 starts a second attempt only when the first one failed, and `earlierFailure` then says why. Do not keep repeating a move that fails.",
+    ..DEFAULT
+};
+pub(super) fn move_schema() -> Value {
+    json!({
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The thread to move."
+        },
+        "toEnvironmentId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The machine to move it to: its environmentId or name from t3_environment_links."
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The project to put it in, when the other machine has several for the repository. An ID of the project on any machine works."
+        }
+      },
+      "required": ["threadId", "toEnvironmentId"]
+    })
+}
+
 pub(super) struct Spec {
     pub name: &'static str,
     pub title: &'static str,

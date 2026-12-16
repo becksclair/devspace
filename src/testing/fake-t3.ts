@@ -13,12 +13,14 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import type { AddressInfo, Socket } from "node:net";
+import type { Duplex } from "node:stream";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { NodeStreamableHTTPServerTransport } from "@modelcontextprotocol/node";
 import { Server, isInitializeRequest, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/server";
+import { serveApp, type AppAnswer } from "./fake-t3-app.js";
 import { FakeT3Events } from "./fake-t3-events.js";
 
 export interface FakeT3Options {
@@ -255,6 +257,8 @@ interface ThreadRecord {
   queue: string[];
   items: ItemRecord[];
   nextOrdinal: number;
+  /** The thread's move to another machine, as T3's app shows it. */
+  handoff: JsonObject | null;
 }
 
 interface OAuthClient {
@@ -877,6 +881,8 @@ export class FakeT3 {
   readonly calls: Array<{ tool: string; args: Record<string, unknown>; label: string }> = [];
   /** Tools whose in-flight call was cancelled by the client (its request signal aborted while running). */
   readonly cancelledCalls: string[] = [];
+  /** The app API's calls, which only a session of T3's own API may make. */
+  readonly appCalls: Array<{ method: string; payload: JsonObject; label: string }> = [];
   readonly cliInvocations: Array<{ args: string[]; envNames: string[] }> = [];
 
   private readonly port: number;
@@ -895,6 +901,8 @@ export class FakeT3 {
   private readonly authorizationCodes = new Map<string, AuthorizationCodeRecord>();
   private readonly sessions = new Map<string, AuthSession>();
   private readonly sessionsByToken = new Map<string, string>();
+  /** Tokens that T3's app API takes. It refuses an MCP client's. */
+  private readonly appSessions = new Set<string>();
   private readonly mcpSessions = new Map<string, McpSessionEntry>();
   private readonly requestSockets = new Map<string, Socket>();
   private readonly drops = new Map<string, number>();
@@ -919,6 +927,7 @@ export class FakeT3 {
     memoryTotalGb: 32,
   };
   private readonly lostPeerReplies = new Set<string>();
+  private nextMove: "lose_reply" | "fail" | "interrupt" | undefined;
   private linkCounter = 0;
   private readonly idempotent = new Map<string, JsonObject>();
   private readonly waiters = new Set<() => void>();
@@ -972,7 +981,7 @@ export class FakeT3 {
       ...this.newProject(this.scratchProjectId, "No project", join(tempDir, "scratch")),
       projectIcon: { kind: "lucide", name: "message-square-dashed", color: "gray" },
     });
-    httpServer.on("request", this.onRequest);
+    httpServer.on("request", this.onRequest).on("upgrade", this.onUpgrade);
   }
 
   static async start(options: FakeT3Options = {}): Promise<FakeT3> {
@@ -1259,6 +1268,48 @@ export class FakeT3 {
     this.machineLoad = { ...this.machineLoad, ...load };
   }
 
+  /**
+   * Makes the next move of a thread lose its reply once it is done, fail and leave the thread here,
+   * or be cut off by a T3 that shuts down and moves the thread at its next start.
+   */
+  disturbNextMove(how: "lose_reply" | "fail" | "interrupt"): void {
+    this.nextMove = how;
+  }
+
+  /** Puts a thread in the middle of a move, as one that takes long or waits for its turn to end. */
+  setMove(threadId: string, state: "pending" | "departing", environmentId: string): void {
+    this.controlThread(threadId).handoff = this.moveTo(environmentId, state);
+  }
+
+  /** A session of the app's own API, as `t3 auth session issue` gives. Returns its token. */
+  issueAppSession(input: { label: string; scopes?: string[]; ttlMs?: number }): JsonObject & { token: string } {
+    const session: AuthSession = {
+      sessionId: randomUUID(),
+      token: `${secret(16)}.${secret()}`,
+      clientId: "cli",
+      label: input.label,
+      scopes: input.scopes ?? ["orchestration:read", "orchestration:operate"],
+      userAgent: "node",
+      issuedAt: Date.now(),
+      expiresAt: Date.now() + (input.ttlMs ?? TOKEN_TTL_SECONDS * 1000),
+      lastConnectedAt: null,
+      revoked: false,
+    };
+    this.secrets.push(session.token);
+    this.sessions.set(session.sessionId, session);
+    this.appSessions.add(session.token);
+
+    return {
+      sessionId: session.sessionId,
+      token: session.token,
+      method: "bearer-access-token",
+      scopes: session.scopes,
+      subject: "cli-issued-session",
+      client: { label: session.label, deviceType: "bot" },
+      expiresAt: new Date(session.expiresAt).toISOString(),
+    };
+  }
+
   /** Runs the next forwarded `tool` call on its machine, then loses the reply between the two T3s. */
   loseNextPeerReply(tool: string): void {
     this.lostPeerReplies.add(tool);
@@ -1408,6 +1459,78 @@ export class FakeT3 {
       }
     });
   };
+
+  private readonly onUpgrade = (req: IncomingMessage, socket: Duplex): void => {
+    const token = req.headers.authorization?.replace(/^Bearer /, "") ?? "";
+    const session = [...this.sessions.values()].find((candidate) => candidate.token === token);
+    const authorized = session !== undefined && this.appSessions.has(token) && this.isLive(session);
+    serveApp(req, socket, authorized, async (method, payload) => {
+      this.appCalls.push({ method, payload: structuredClone(payload), label: session?.label ?? "" });
+      if (method === "orchestration.getThreadFamily") {
+        const thread = this.threads.get(String(payload.threadId));
+
+        return {
+          value: { threads: thread ? [{ id: thread.threadId, title: thread.title, handoff: thread.handoff }] : [] },
+        };
+      }
+
+      return this.startMove(payload);
+    });
+  };
+
+  private moveTo(environmentId: string, state: string): JsonObject {
+    const label = this.environmentLinks.find((link) => link.environmentId === environmentId)?.label ?? "";
+
+    return { state, handoffId: randomUUID().replaceAll("-", ""), environmentId, label };
+  }
+
+  /** `threadHandoff.start` of T3's `ThreadHandoff.ts`, with its order of checks and its messages. */
+  private startMove(payload: JsonObject): AppAnswer {
+    const refuse = (reason: string, message: string): AppAnswer => ({
+      error: { _tag: "ThreadHandoffError", reason, message },
+    });
+    const thread = this.threads.get(String(payload.threadId));
+    if (!thread) return refuse("not_found", "The thread was not found.");
+    if (thread.archived) return refuse("refused", "Unarchive the thread to move it.");
+
+    const current = thread.handoff?.state;
+    if (current !== undefined && current !== "failed")
+      return refuse("refused", `This thread's move is already ${String(current)}.`);
+
+    const environmentId = String(payload.environmentId);
+    const peer = this.environmentLinks.find((link) => link.environmentId === environmentId)?.peer;
+    if (!peer) return refuse("refused", "That environment is not linked.");
+
+    const remoteUrl = this.projects.get(thread.projectId)?.remoteUrl ?? null;
+    const copies = [...peer.projects.values()].filter((row) => remoteUrl !== null && row.remoteUrl === remoteUrl);
+    const projectId = optString(payload.projectId) ?? (copies.length === 1 ? copies[0].id : undefined);
+    if (projectId === undefined)
+      return refuse(
+        "project_required",
+        copies.length === 0
+          ? `No project there has this repository (${remoteUrl}). Add it there first.`
+          : `Several projects there have this repository; pick one: ${copies.map((row) => row.title).join(", ")}.`,
+      );
+    if (activeRun(thread)) return refuse("refused", "The thread is running a turn. Stop it, then move it.");
+
+    const disturbance = this.nextMove;
+    this.nextMove = undefined;
+    if (disturbance === "fail") {
+      thread.handoff = { ...this.moveTo(environmentId, "failed"), lastError: "The branch could not be sent." };
+
+      return refuse("failed", "The branch could not be sent.");
+    }
+    if (disturbance === "interrupt") {
+      thread.handoff = this.moveTo(environmentId, "departing");
+
+      return { interrupted: true };
+    }
+
+    const moved = peer.addThread({ projectId, title: thread.title, status: "running" });
+    thread.handoff = { ...this.moveTo(environmentId, "departed"), threadId: moved.threadId };
+
+    return disturbance === "lose_reply" ? { drop: true } : { value: thread.handoff };
+  }
 
   private async route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = new URL(req.url ?? "/", this.origin).pathname;
@@ -1753,6 +1876,19 @@ export class FakeT3 {
         expiresAt: new Date(pairing.expiresAt).toISOString(),
       });
     }
+    if (req.method === "POST" && path === "cli/sessions/issue") {
+      const body = await this.readJson(req);
+      if (!isRecord(body)) return reply(400, { error: "invalid_request" });
+
+      return reply(
+        200,
+        this.issueAppSession({
+          label: optString(body.label) ?? "",
+          scopes: Array.isArray(body.scopes) ? body.scopes.map(String) : undefined,
+          ttlMs: optInt(body.ttlMs),
+        }),
+      );
+    }
     if (req.method === "GET" && path === "cli/sessions") {
       const connected = new Set([...this.mcpSessions.values()].map((entry) => entry.authSessionId));
 
@@ -1799,7 +1935,7 @@ export class FakeT3 {
   }
 
   private async openListener(): Promise<void> {
-    const server = createServer(this.onRequest);
+    const server = createServer(this.onRequest).on("upgrade", this.onUpgrade);
     await listen(server, this.port);
     this.httpServer = server;
   }
@@ -3483,6 +3619,7 @@ export class FakeT3 {
       queue: [],
       items: [],
       nextOrdinal: 1,
+      handoff: null,
     };
     this.threads.set(thread.threadId, thread);
 

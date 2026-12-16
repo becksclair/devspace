@@ -15,7 +15,8 @@ It compares the registered TypeScript MCP descriptors with Rust online and offli
 normalizing the order of required properties. It also exercises the shared bridge
 checks, S1–S11 and event cursor behavior. `fleet.ts` runs the bridge against
 two linked FakeT3 machines and a third that is linked but not in `t3.environments`:
-merged lists, links, placement, pinning, lost replies, absent machines and the inbox.
+merged lists, links, placement, pinning, lost replies, absent machines, the inbox, and moving
+threads both ways.
 It needs no running T3, user workspace,
 production credentials or paid turns. Run the existing TypeScript checks too
 (`bun run verify`) while both implementations are shipped.
@@ -35,6 +36,10 @@ production credentials or paid turns. Run the existing TypeScript checks too
    `lib.rs`. Review retry safety in `transport.rs` and add a focused regression to
    the shared checks or this suite. Rerun the commands and the gateway parity suite.
    Treat a new host permission or scope as a separate decision.
+
+4. `t3_thread_move` uses T3's app API, which no snapshot covers. When T3 changes
+   `threadHandoff.start`, `orchestration.getThreadFamily`, the `/ws` protocol or
+   `t3 auth session issue`, update `moves.rs` and `src/testing/fake-t3-app.ts`.
 
 Production uses the live T3 catalog on connection and reconnect. Offline definitions
 come from the Rust tool specifications. Fixtures and the test driver are never needed

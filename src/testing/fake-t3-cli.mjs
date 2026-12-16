@@ -88,6 +88,21 @@ async function main(argv) {
 
     return;
   }
+  if (group === "auth" && noun === "session" && verb === "issue") {
+    const options = parseOptions(rest, { flags: ["json"], values: ["ttl", "label"], repeatable: ["scope"] });
+    const session = await admin(base, "POST", "cli/sessions/issue", {
+      label: options.label ?? "",
+      scopes: options.scope,
+      ttlMs: parseTtl(options.ttl ?? "30d"),
+    });
+    if (session.status !== 200) throw new CliError(1, "Failed to issue a session.");
+
+    await write(
+      options.json ? `${JSON.stringify(session.body, null, 2)}\n` : `Issued session ${session.body.sessionId}.\n`,
+    );
+
+    return;
+  }
   if (group === "auth" && noun === "session" && verb === "list") {
     const options = parseOptions(rest, { flags: ["json"] });
     const sessions = await admin(base, "GET", "cli/sessions");

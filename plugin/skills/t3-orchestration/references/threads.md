@@ -10,4 +10,6 @@
 
 **Choose a machine.** When `t3_thread_launch` accepts `environmentId`, omit it to let DevSpace place a shared project by free capacity. Pass it when the user names a machine or the work depends on one. A pinned launch that fails stays failed: report it, and never move it without asking. Retry a lost launch with the same `clientRequestId`, `projectId` and `environmentId`. Say where the work started.
 
+**Move a thread.** When `t3_thread_move` is available and the user asks for it, pass the thread and `toEnvironmentId`. The agent continues there at once, which can cost credits. T3 refuses a thread that runs a turn: ask before you interrupt it, or wait for it to finish. When the state is "moving", repeat the same call later. If the result has an "earlierFailure", the first attempt failed and a new one started: report the reason, and stop if it fails again. Then use the new thread ID in the result, and give the user its link.
+
 **Register an existing folder.** Check for duplicates. On explicit request use `t3_project_create` with `workspaceRoot` and `createWorkspaceRootIfMissing: false` to prevent a typo creating a folder.

@@ -3,6 +3,7 @@ mod auth;
 mod catalog;
 mod fleet;
 mod inbox;
+mod moves;
 mod projects;
 mod specs;
 mod transport;
@@ -10,7 +11,7 @@ mod transport;
 pub use auth::Config;
 pub use fleet::{Environment, thread_link};
 pub use inbox::{EventPosition, EventStore, InboxCursor, RecentEvent, inbox_project_scope};
-pub use specs::TOOL_NAMES;
+pub use specs::{MOVE, TOOL_NAMES};
 
 use regex::Regex;
 use serde_json::{Value, json};
@@ -161,12 +162,12 @@ impl Call<'_> {
 
     async fn route(&self, args: Value, principal: &str) -> Result<Value> {
         let name = self.label;
-        if !TOOL_NAMES.contains(&name) {
+        let fleet = self.bridge.has_fleet();
+        if !TOOL_NAMES.contains(&name) && !(fleet && name == MOVE) {
             return Err(Failure::Message(format!(
                 "{name} is not a DevSpace T3 tool."
             )));
         }
-        let fleet = self.bridge.has_fleet();
         if !fleet && !args["environmentId"].is_null() {
             return Err(specs::T3_ENVIRONMENT_REJECTED_MESSAGE.into());
         }

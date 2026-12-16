@@ -183,15 +183,16 @@ impl Session {
 
         if let Some(t3) = gateway.t3.as_ref().filter(|_| !disabled.has("t3")) {
             let events = t3.events.as_ref();
-            let definitions = if devspace_t3::TOOL_NAMES.contains(&tool) {
-                t3.bridge.tool_definitions().await
-            } else if WEBHOOK_TOOL_NAMES.contains(&tool) {
-                events
-                    .map(EventsRuntime::tool_definitions)
-                    .unwrap_or_default()
-            } else {
-                vec![]
-            };
+            let definitions =
+                if devspace_t3::TOOL_NAMES.contains(&tool) || tool == devspace_t3::MOVE {
+                    t3.bridge.tool_definitions().await
+                } else if WEBHOOK_TOOL_NAMES.contains(&tool) {
+                    events
+                        .map(EventsRuntime::tool_definitions)
+                        .unwrap_or_default()
+                } else {
+                    vec![]
+                };
             if let Some(definition) = definitions.iter().find(|listed| listed["name"] == tool) {
                 let args = match arguments::check(&definition["inputSchema"], args) {
                     Ok(args) => args.into(),

@@ -42,7 +42,7 @@ fn absolute(path: &Path) -> Result<PathBuf> {
     Ok(result)
 }
 
-fn origin(value: &Value) -> Option<String> {
+pub(super) fn origin(value: &Value) -> Option<String> {
     let url = Url::parse(value.as_str()?.trim()).ok()?;
     matches!(url.scheme(), "http" | "https").then(|| url.origin().ascii_serialization())
 }
@@ -213,6 +213,36 @@ impl Auth {
         .with_context(|| format!("T3 CLI {name} timed out after 30 seconds."))?
     }
 
+    /// A session of T3's app API, which refuses the bridge's own MCP session.
+    async fn issue(&self) -> Result<(String, String)> {
+        let label = format!("{}:move", self.label);
+        let session = cli_json(
+            &self
+                .run(&[
+                    "auth",
+                    "session",
+                    "issue",
+                    "--json",
+                    "--ttl",
+                    "10m",
+                    "--label",
+                    &label,
+                    "--scope",
+                    "orchestration:read",
+                    "--scope",
+                    "orchestration:operate",
+                ])
+                .await?,
+        )?;
+        let field = |name: &str| {
+            string(&session[name])
+                .map(str::to_owned)
+                .with_context(|| format!("T3 CLI auth session issue did not return a {name}."))
+        };
+
+        Ok((field("sessionId")?, field("token")?))
+    }
+
     async fn revoke(&self) -> Result<()> {
         let list = cli_json(&self.run(&["auth", "session", "list", "--json"]).await?)?;
         ensure!(
@@ -238,6 +268,26 @@ impl Auth {
         if revoke && self.revoke().await.is_err() {
             eprintln!("t3_bridge_session_revocation_failed");
         }
+    }
+}
+
+/// A short session of this machine's app API. Dropping it revokes it.
+pub(super) struct AppSession {
+    bridge: Bridge,
+    id: String,
+    pub token: String,
+}
+
+impl Drop for AppSession {
+    fn drop(&mut self) {
+        let bridge = self.bridge.clone();
+        let id = std::mem::take(&mut self.id);
+        tokio::spawn(async move {
+            let revoke = ["auth", "session", "revoke", &id];
+            if bridge.0.auth.run(&revoke).await.is_err() {
+                eprintln!("t3_bridge_session_revocation_failed");
+            }
+        });
     }
 }
 
@@ -285,6 +335,16 @@ async fn oauth(request: reqwest::RequestBuilder, step: &str) -> Result<Value> {
 }
 
 impl Bridge {
+    pub(super) async fn app_session(&self) -> Result<AppSession> {
+        let (id, token) = self.0.auth.issue().await?;
+
+        Ok(AppSession {
+            bridge: self.clone(),
+            id,
+            token,
+        })
+    }
+
     pub async fn resolve_origin(&self) -> Result<String> {
         let config = &self.0.auth.config;
         if let Some(url) = &config.url {
