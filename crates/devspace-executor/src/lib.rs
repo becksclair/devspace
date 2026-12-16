@@ -7,7 +7,7 @@ mod review;
 mod terminal;
 mod workspace;
 
-pub use config::Config;
+pub use config::{Config, positive_integer};
 pub use contract::{PROTOCOL_MAJOR, TOOL_CONTRACT_HASH, TOOL_NAMES, validate};
 pub use discovery::autoload_skills;
 

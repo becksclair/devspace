@@ -286,7 +286,14 @@ function setup() {
   symlinkSync(project, join(root, "alias"));
   symlinkSync(readonly, join(project, "external"));
   symlinkSync(join(root, "missing"), join(project, "dangling"));
-  writeFileSync(configFile, JSON.stringify(role));
+  writeFileSync(
+    configFile,
+    JSON.stringify({
+      ...role,
+      port: String(port),
+      terminals: { ...role.terminals, maxPerWorkspace: "4", maxTotal: "12", idleTtlSeconds: "28800" },
+    }),
+  );
 }
 
 async function wireTests(workspaceId) {
@@ -374,6 +381,7 @@ async function main() {
   await direct("show_changes", prior);
   const index = git(project, "write-tree");
   await start();
+  writeFileSync(configFile, JSON.stringify(role));
   assert.equal((await direct("open_workspace", { path: project })).workspaceId, prior.workspaceId);
   assert.equal((await direct("workspace_status", { workspaceId: tree.workspaceId })).root, tree.root);
   assert.equal(

@@ -148,6 +148,33 @@ fn valid_variable(s: &str) -> bool {
             .all(|(i, b)| b.is_ascii_alphabetic() || b == b'_' || (i > 0 && b.is_ascii_digit()))
 }
 
+/// The TypeScript role parser accepts positive integers as JSON numbers or strings.
+pub fn positive_integer(value: &Value) -> Result<u64> {
+    let n = match value {
+        Value::String(s) => s.trim().parse::<f64>()?,
+        _ => value.as_f64().context("Expected an integer")?,
+    };
+    ensure!(
+        n.fract() == 0.0 && (1.0..=9_007_199_254_740_991.0).contains(&n),
+        "Expected a positive safe integer"
+    );
+    Ok(n as u64)
+}
+
+#[test]
+fn positive_limits() {
+    for v in [
+        serde_json::json!("12"),
+        serde_json::json!(" 12.0 "),
+        serde_json::json!(12),
+    ] {
+        assert_eq!(positive_integer(&v).unwrap(), 12);
+    }
+    for v in ["0", "-1", "1.5", "", "NaN", "inf", "1e30"] {
+        assert!(positive_integer(&Value::from(v)).is_err());
+    }
+}
+
 impl Config {
     pub fn from_machine(machine: &Value, secret_names: &[String]) -> Result<Self> {
         let state = absolute(field(machine, "stateDir"))?;
@@ -247,14 +274,21 @@ impl Config {
         let mut terminals: Terminals = machine
             .get("terminals")
             .cloned()
-            .map(serde_json::from_value)
+            .map(|mut raw| -> Result<Terminals> {
+                for key in ["maxPerWorkspace", "maxTotal", "idleTtlSeconds"] {
+                    if let Some(value) = raw.get_mut(key) {
+                        *value = Value::from(
+                            positive_integer(value)
+                                .with_context(|| format!("Invalid terminals.{key}"))?,
+                        );
+                    }
+                }
+                Ok(serde_json::from_value(raw)?)
+            })
             .transpose()?
             .unwrap_or_default();
         ensure!(
-            terminals.backend == "tmux"
-                && terminals.max_per_workspace > 0
-                && terminals.max_total > 0
-                && terminals.idle_ttl_seconds > 0,
+            terminals.backend == "tmux",
             "Invalid terminal configuration"
         );
         terminals.runtime_dir = if terminals.runtime_dir.as_os_str().is_empty() {

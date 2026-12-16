@@ -34,7 +34,7 @@ type Shared = Arc<Node>;
 struct Role {
     role: Option<String>,
     host: Option<String>,
-    port: Option<u16>,
+    port: Option<Value>,
     machine_id: String,
     node_token_env: String,
 }
@@ -67,11 +67,15 @@ pub async fn serve(path: &str) -> Result<()> {
         .strip_prefix('[')
         .and_then(|h| h.strip_suffix(']'))
         .unwrap_or(host);
-    let port = role.port.unwrap_or(7676);
+    let port = role
+        .port
+        .as_ref()
+        .map(devspace_executor::positive_integer)
+        .transpose()?
+        .unwrap_or(7676);
+    let port = u16::try_from(port).context("Invalid node port")?;
     ensure!(
-        port > 0
-            && (host.parse::<IpAddr>().is_ok_and(private)
-                || host.to_ascii_lowercase().ends_with(".ts.net")),
+        host.parse::<IpAddr>().is_ok_and(private) || host.to_ascii_lowercase().ends_with(".ts.net"),
         "Node host must be 127.0.0.1 or a Tailnet address"
     );
     let address = lookup_host((host, port))

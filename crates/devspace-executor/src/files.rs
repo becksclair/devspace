@@ -8,12 +8,12 @@ use ignore::{WalkState, overrides::OverrideBuilder};
 use image::ImageDecoder;
 use regex::Regex;
 use serde_json::{Value, json};
+use std::{collections::BinaryHeap, os::unix::fs::PermissionsExt, sync::Mutex};
 use std::{
     fs::{self, File},
     io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
 };
-use std::{os::unix::fs::PermissionsExt, sync::Mutex};
 use tokio_util::sync::CancellationToken;
 
 const MAX_BYTES: usize = 50 * 1024;
@@ -482,11 +482,17 @@ fn search(path: &Path, a: &Value, grep: bool, cancel: &CancellationToken) -> Res
         )
     };
     let limit = if grep { 100 } else { 1000 };
-    let rows = Mutex::new(Vec::new());
+    // Keep the first N sorted results plus one overflow marker, independent
+    // of worker scheduling. Later lines in a rejected file can be skipped.
+    let rows = Mutex::new(BinaryHeap::new());
     let push = |path: &Path, line: usize, text: String| {
         let mut rows = rows.lock().unwrap();
         rows.push((path.to_owned(), line, text));
-        rows.len() > limit
+        if rows.len() <= limit + 1 {
+            return false;
+        }
+        let (removed, _, _) = rows.pop().unwrap();
+        removed == path
     };
     walk.build_parallel().run(|| {
         Box::new(|entry| {
@@ -508,14 +514,24 @@ fn search(path: &Path, a: &Value, grep: bool, cancel: &CancellationToken) -> Res
             if let Some(glob) = &glob {
                 if entry.depth() > 0 && glob.is_match(relative) {
                     let slash = if kind.is_dir() { "/" } else { "" };
-                    if push(relative, 0, format!("{}{slash}", relative.display())) {
-                        return WalkState::Quit;
-                    }
+                    push(relative, 0, format!("{}{slash}", relative.display()));
                 }
             } else if kind.is_file()
                 && let Some(re) = &re
-                && let Ok(handle) = File::open(p)
             {
+                {
+                    let rows = rows.lock().unwrap();
+                    if rows.len() > limit
+                        && rows
+                            .peek()
+                            .is_some_and(|(last, _, _)| relative > last.as_path())
+                    {
+                        return WalkState::Continue;
+                    }
+                }
+                let Ok(handle) = File::open(p) else {
+                    return WalkState::Continue;
+                };
                 for (i, line) in BufReader::new(handle).split(b'\n').enumerate() {
                     if cancel.is_cancelled() {
                         return WalkState::Quit;
@@ -540,7 +556,7 @@ fn search(path: &Path, a: &Value, grep: bool, cancel: &CancellationToken) -> Res
                             i,
                             format!("{}:{}: {line}", relative.display(), i + 1),
                         ) {
-                            return WalkState::Quit;
+                            break;
                         }
                     }
                 }
@@ -549,8 +565,7 @@ fn search(path: &Path, a: &Value, grep: bool, cancel: &CancellationToken) -> Res
         })
     });
     ensure!(!cancel.is_cancelled(), "Request cancelled");
-    let mut rows = rows.into_inner().unwrap();
-    rows.sort_unstable();
+    let rows = rows.into_inner().unwrap().into_sorted_vec();
     let output = rows.into_iter().map(|(_, _, s)| s).collect();
     Ok(if grep {
         bounded(output, limit, "matches", "No matches found")
@@ -611,5 +626,26 @@ mod tests {
         };
         assert_eq!(find("readme.md"), "README.md");
         assert_ne!(find("Readme.md"), "README.md");
+    }
+
+    #[test]
+    fn search_limit_keeps_the_first_sorted_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in (0..8).rev() {
+            let path = dir.path().join(n.to_string());
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("file"), "match\n".repeat(150)).unwrap();
+        }
+        let result = search(
+            dir.path(),
+            &json!({"pattern":"match"}),
+            true,
+            &CancellationToken::new(),
+        )
+        .unwrap();
+        let text = result["content"][0]["text"].as_str().unwrap();
+        assert_eq!(text.lines().next(), Some("0/file:1: match"));
+        assert_eq!(text.lines().nth(99), Some("0/file:100: match"));
+        assert!(text.contains("100 matches limit reached"));
     }
 }
