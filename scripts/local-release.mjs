@@ -521,7 +521,9 @@ export async function activateRelease({ appRoot, commit, from, restart, probe })
       if (nextNative !== wasNative && !from) throw new Error("changing runtime requires --from <current-commit>");
 
       const next = nextNative ? verifyNative(target, commit, "gateway") : manifestAt(target);
-      const prior = manifestAt(active);
+      // Check both immutable releases under the lock before changing the current link.
+      // Discovering an unusable fallback after a failed restart would strand the new target.
+      const prior = wasNative ? verifyNative(active, current, "gateway") : manifestAt(active);
       if (next.tool_contract_hash !== prior.tool_contract_hash && !(nextNative && wasNative && from)) {
         throw new Error(
           "gateway tool contract changed; preflight every node before a coordinated native --from switch",
@@ -565,8 +567,6 @@ async function switchRelease({ appRoot, commit, restart, probe, retain }) {
       );
     }
 
-    const restore = join(appRoot, "releases", fallback);
-    if (existsSync(join(restore, "devspace"))) verifyNative(restore, fallback, "gateway");
     pointLink(appRoot, "current", fallback);
     // Probe even when the restart fails: if no restart went through in either direction (a
     // mistyped label, for example), the process that was running before is still serving.

@@ -649,11 +649,28 @@ test("restarting legacy after rollback never retries the rejected native release
   assert.deepEqual(fake.calls.probes, ["old"]);
 });
 
-test("explicit recovery can leave a damaged native executable behind", async (t) => {
+test("a damaged native rollback target blocks the switch before either link or service changes", async (t) => {
   const appRoot = nativeFixture(t);
   pointLink(appRoot, "current", nativeCommit);
   pointLink(appRoot, "previous", "old");
-  chmodSync(join(appRoot, "current", "devspace"), 0o600);
-  await activateRelease({ appRoot, commit: "old", from: nativeCommit, ...recorder() });
-  assert.equal(currentRelease(appRoot), "old");
+  const active = join(appRoot, "releases", nativeCommit, "devspace");
+  const fake = recorder((sha) => sha === nativeCommit);
+  const activate = () => activateRelease({ appRoot, commit: "old", from: nativeCommit, ...fake });
+  chmodSync(active, 0o600);
+  await assert.rejects(activate(), /digest/);
+  assert.equal(currentRelease(appRoot), nativeCommit);
+  assert.equal(currentRelease(appRoot, "previous"), "old");
+  assert.equal(fake.calls.restart, 0);
+
+  chmodSync(active, 0o700);
+  writeFileSync(active, "damaged");
+  await assert.rejects(activate(), /digest/);
+  assert.equal(fake.calls.restart, 0);
+
+  writeFileSync(active, "binary");
+  await assert.rejects(activate(), new RegExp(`restored ${nativeCommit}`));
+  assert.deepEqual(fake.calls.probes, ["old", nativeCommit]);
+  assert.equal(fake.calls.restart, 2);
+  assert.equal(currentRelease(appRoot), nativeCommit);
+  assert.equal(currentRelease(appRoot, "previous"), "old");
 });
