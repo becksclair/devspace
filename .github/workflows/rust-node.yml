@@ -47,3 +47,5 @@ jobs:
           node --import tsx scripts/rust-node/parity.mjs
       - name: Check the Rust bridge against FakeT3 and the TypeScript MCP catalog
         run: bun run tsx scripts/rust-t3/check.ts
+      - name: Verify saved client refresh and TypeScript rollback
+        run: cargo test --locked -p devspace-legacy-auth --test continuity -- --ignored
