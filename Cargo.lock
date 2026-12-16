@@ -519,6 +519,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "devspace-macos-host"
+version = "2.0.2"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "devspace-t3"
 version = "2.0.2"
 dependencies = [

@@ -60,6 +60,8 @@ if [ ! -f ./dist/cli.js ]; then
 fi
 ```
 
+On macOS, install the permission host first and point the LaunchAgent at it. See [macOS permissions](#macos-permissions).
+
 Validate the plist and launcher and check that the credential file exists, is nonempty, owned by the service user and mode 0600. After the approved bootout and final backup, use the preflighted current commit as `old`. Run from outside the service.
 
 ```sh
@@ -81,3 +83,22 @@ bun run release:activate "$old" --from "$sha" \
 ```
 
 Use the same compatible database so rotations, revocations, unsubscribes and cursors survive. Recheck the old service and restore saved launch settings and link history as appropriate. The old service cannot use Sky grants or deliver subscriptions in the separate Sky table. After new authorizations, assess forward recovery before reverting. If the schema is incompatible, stop, preserve the failed DB and WAL/SHM together and reconcile intervening writes before any restore. Never replay a stale snapshot over live state.
+
+## macOS permissions
+
+macOS checks Full Disk Access and Accessibility against the process launchd started, and its children inherit the answer. If launchd starts a release directly, each release is a new program without any grants. File tools then fail in protected folders and Sky CUA loses Accessibility, while `/healthz` stays green.
+
+A small signed app stays in place as that process. It runs only the launcher fixed when it was built, forwards stop signals and exits with the launcher's status. Releases need no signature, and the Node release keeps the same access when you roll back.
+
+Install it once, from a clean checkout, at a path outside the release root. The identity is the SHA-1 fingerprint of a code-signing certificate. Ad-hoc signatures are refused because they change with every build.
+
+```sh
+DEVSPACE_MACOS_SIGNING_IDENTITY="$fingerprint" bun run host:install \
+  --launcher "$HOME/.local/bin/devspace-gateway" --app "$HOME/Applications/DevSpace Host.app"
+```
+
+The command prints the executable to use as the LaunchAgent's only `ProgramArguments` entry. Keep the rest of the plist, the launcher and the commands above as they are. In System Settings, under Privacy & Security, the user must add the app to Full Disk Access and Accessibility. Do this before the handover.
+
+Prove the grants with a disposable LaunchAgent before relying on them. Read a protected folder that never raises a dialog, and run Sky CUA's `doctor`, through the host with two different release paths and with the Node release. A process started from a terminal proves nothing, because it uses the terminal's grants.
+
+The daily prepare and activate commands do not change. Reinstall the host only when its own code changes. Keep the same bundle ID and certificate, then repeat the proof.
