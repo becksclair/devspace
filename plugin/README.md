@@ -4,7 +4,7 @@ The five workflows in [skills](skills) extend the existing DevSpace app. The acc
 
 ## Check a change
 
-Run `bun test ./plugin/package.test.mjs` for the archive and `bunx tsx --test src/server-tool-metadata.test.ts` for the gateway catalog. Both run in `bun run verify`, including on a skills-only PR.
+Run `bun test ./plugin/package.test.mjs` for the archive and `bunx tsx --test src/server-tool-metadata.test.ts` for the gateway catalog (and `just rust-parity` to verify the Rust gateway catalog matches). Both archive and catalog checks run in `just verify` / `bun run verify`, including on a skills-only PR.
 
 Use relative Markdown links to `references/<name>.md` inside each skill. Write tool names as bare lowercase inline code, e.g. `open_workspace`. Qualify lowercase parameters with their object or show an assignment. The gateway test checks those tool names against the HTTP catalog with offline T3 definitions and a simulated Sky CUA bridge. Optional tools still depend on the live session.
 

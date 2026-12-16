@@ -1,30 +1,20 @@
 {
   "name": "@waishnav/devspace",
   "version": "2.0.2",
+  "private": true,
   "description": "Expose a secure local coding workspace through an MCP server.",
   "type": "module",
   "main": "dist/server.js",
   "engines": {
     "node": ">=24 <27"
   },
-  "bin": {
-    "devspace": "dist/cli.js"
-  },
-  "files": [
-    "dist",
-    "docs",
-    "scripts",
-    "README.md",
-    "CHANGELOG.md"
-  ],
-  "publishConfig": {
-    "access": "public"
-  },
   "scripts": {
     "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
     "build": "node scripts/versioned-build.mjs",
     "build:compile": "bun run clean && bun run build:app && tsc -p tsconfig.build.json",
     "build:check": "bun run build:compile",
+    "build:rust": "bun run build:app && cargo build --locked --bin devspace",
+    "build:release": "bun run build:app && cargo build --release --locked --bin devspace",
     "release:prepare": "node scripts/local-release.mjs prepare",
     "release:activate": "node scripts/local-release.mjs activate",
     "build:app": "vite build",
@@ -32,12 +22,18 @@
     "package:runtime-artifact": "node scripts/package-runtime-artifact.mjs",
     "smoke:runtime-artifact": "node scripts/smoke-runtime-artifact.mjs",
     "rebuild:local": "node scripts/rebuild-local.mjs",
-    "dev": "node scripts/dev-server.mjs",
-    "start": "node dist/cli.js serve",
+    "dev": "bun run build:rust >&2 && bun scripts/dev.ts",
+    "dev:ts": "bun run build:app >&2 && bun scripts/dev.ts --connector ts",
+    "start": "bun run build:rust >&2 && ./target/debug/devspace serve",
+    "start:ts": "node dist/cli.js serve",
+    "doctor": "bun run build:rust >&2 && node scripts/doctor-dev.mjs",
+    "doctor:ts": "node scripts/doctor-dev.mjs --ts",
     "format": "oxlint -c tools/lint/format.oxlintrc.json --fix && oxfmt",
     "lint": "oxlint --deny-warnings --report-unused-disable-directives",
     "smoke": "node scripts/smoke-mcp.mjs",
-    "verify": "oxfmt --check && bun run lint && bun run typecheck && bun run build:check && bun run test && bun run smoke",
+    "smoke:ts": "node scripts/smoke-mcp.mjs --ts",
+    "verify:ts": "oxfmt --check && bun run lint && bun run typecheck && bun run build:check && bun run test && bun run smoke:ts",
+    "verify": "bun run verify:ts && cargo fmt --all --check && cargo clippy --workspace --all-targets --locked -- -D warnings && cargo test --workspace --locked && cargo build --locked --bin devspace && node scripts/smoke-mcp.mjs --binary target/debug/devspace && node --import tsx scripts/rust-gateway/check.ts target/debug/devspace && bun run tsx scripts/rust-t3/check.ts",
     "test": "bun test ./plugin/package.test.mjs && node --test scripts/release-utils.test.mjs scripts/local-release.test.mjs scripts/test-wiring.test.mjs scripts/dev-host.test.mjs tools/lint/spacing-plugin.test.mjs tools/lint/child-env-plugin.test.mjs tools/lint/suppression-plugin.test.mjs && tsx --test --test-concurrency=6 src/config.test.ts src/t3-events-store.test.ts src/t3-events-stream.test.ts src/t3-events-webhooks.test.ts src/t3-events-e2e.test.ts src/roots.test.ts src/shell-environment.test.ts src/terminal-manager.test.ts src/skills.test.ts src/workspaces.test.ts src/workspace-store.test.ts src/workspace-lifecycle.test.ts src/workspace-maintenance.test.ts src/workspace-terminal-maintenance.test.ts src/executor-root-policy.test.ts src/executor-maintenance.test.ts src/review-checkpoints.test.ts src/oauth-provider.test.ts src/headless-auth.test.ts src/server-widget-metadata.test.ts src/server-workspace-mode.test.ts src/server-mcp-logging.test.ts src/server-mcp-routing.test.ts src/server-mcp-body-limit.test.ts src/server-session-eviction.test.ts src/tool-contract.test.ts src/gateway-workspace-store.test.ts src/gateway-router.test.ts src/server-gateway-results.test.ts src/ui/card-types.test.ts src/role-config.test.ts src/node-server.test.ts src/remote-node-client.test.ts src/static-key-provider.test.ts src/workspace-activity.test.ts src/workspaces-optimized.test.ts src/executor-multi-read.test.ts src/server-multi-read.test.ts src/server-rate-limit.test.ts src/bridge-environment.test.ts src/t3-bridge.test.ts src/t3-e2e.test.ts src/git-child-environment.test.ts src/server-oauth-http.test.ts src/server-mcp-cancellation.test.ts src/server-mcp-wire-shape.test.ts src/testing/widget-host/dev-jwks.test.ts src/widget-host.test.ts src/server-tool-metadata.test.ts src/oauth-endpoints.test.ts src/ui/render-fallback.test.ts src/ui/widget-state.test.ts src/ui/activity-feed.test.ts src/ui/tool-display.test.ts src/ui/openai-host.test.ts src/ui/workspace-view.test.tsx src/ui/review-files.test.tsx",
     "test:protocol": "tsx src/role-config.test.ts && tsx src/node-server.test.ts && tsx src/remote-node-client.test.ts",
     "test:t3-live": "tsx src/t3-live.test.ts --target=local",

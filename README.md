@@ -9,48 +9,68 @@
 <p align="center">Bring a Codex-style coding workflow to ChatGPT.</p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@waishnav/devspace"><img alt="npm" src="https://img.shields.io/npm/v/%40waishnav%2Fdevspace?style=flat-square" /></a>
-  <a href="https://github.com/Waishnav/devspace/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/Waishnav/devspace/ci.yml?style=flat-square&branch=main" /></a>
-  <a href="https://github.com/Waishnav/devspace/blob/main/LICENSE"><img alt="License" src="https://img.shields.io/npm/l/%40waishnav%2Fdevspace?style=flat-square" /></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" /></a>
 </p>
 
 [![DevSpace connected to ChatGPT](docs/assets/devspace-screenshot.png)](docs/assets/devspace-screenshot.png)
 
-**Give ChatGPT a secure connection to your own machine and Turn ChatGPT into Codex**
+**Give ChatGPT a secure connection to your own machine and turn ChatGPT into Codex.**
 
-DevSpace is a self-hosted MCP server that lets ChatGPT read, edit, search, and run code in your real local projects — your files, your tools, your terminal — without uploading anything to a third party. You run it on your machine, expose it through a tunnel you control, and approve the connection with a password only you have.
+DevSpace is a self-hosted MCP server that lets ChatGPT and other MCP clients read, edit, search, and run code in your local projects — your files, your tools, your terminal — without uploading your repository to a third party. You run one native Rust `devspace` binary on your machine, expose it through an HTTPS tunnel you control, and authorize clients through your OIDC issuer (Sky Auth) or static API keys.
 
-## Installation
+## Architecture
 
-DevSpace requires Node `>=24 <27` and Bun `>=1.4`. Node 24 LTS is recommended.
+This fork ships one native Rust binary (`devspace`) that runs all three server roles — standalone (`devspace serve`), multi-machine gateway (`devspace gateway --config <path>`), and private remote executor node (`devspace node --config <path>`) — together with setup, diagnostics, and key/auth CLI subcommands. Both debug and release builds embed the compiled React widget bundle (`dist/ui`), with `DEVSPACE_UI_DIR` available as a runtime override for live widget development. This repository does not publish an npm package.
 
-Install the DevSpace CLI:
+Three JavaScript/TypeScript components remain intentionally scoped outside the Rust server runtime:
+
+1. **Isolated on-demand `node_repl` bridge** — an optional stdio helper (`bin/node_repl`) spawned only when configured and enabled (hide with `DISABLED_CAPABILITIES=node_repl`). It is not a persistent DevSpace server runtime.
+2. **React widget frontend** — `src/ui/` built with Vite and `@heliasar/mcp-ui-kit` into `dist/ui/` before compiling the Rust binary (embedded at compile time in both debug and release builds).
+3. **Developer, verification, and release tooling** — Bun/Node tooling for `just dev` (`@heliasar/mcp-kit/dev-host`), `scripts/local-release.mjs`, TypeScript contract-oracle and parity harnesses, and daily T3 fixture verification.
+
+## Installation (Build From Source)
+
+Runtime requirements for the compiled `devspace` binary:
+
+- Git
+- Bash (via WSL on Windows)
+- `tmux` (for persistent terminals)
+
+Build-time requirements:
+
+- Rust toolchain (`cargo`, Rust 2024 edition)
+- Bun `>=1.4` and Node `>=24 <27` (for building the React widget assets and running verification harnesses)
+- `just` (optional, recommended for developer commands)
+
+Build the widget bundle and release binary from a checkout:
 
 ```bash
-bun install -g @waishnav/devspace
-# or: npm install -g @waishnav/devspace
+bun install --frozen-lockfile
+bun run build:app
+cargo build --release --locked --bin devspace
 ```
 
-Then initialize and start the server:
+The resulting executable is `target/release/devspace`. Place it on your `PATH` (for example `~/.local/bin/devspace`) or run it directly.
+
+Then initialize and start the standalone server:
 
 ```bash
 devspace init
 devspace serve
 ```
 
-Or run it without a global install:
+For multi-machine deployments, run the same binary in its explicit role:
 
 ```bash
-npx @waishnav/devspace init
-npx @waishnav/devspace serve
+devspace gateway --config /path/to/gateway.json
+devspace node --config /path/to/node.json
 ```
 
-During setup, DevSpace asks for:
+During `devspace init`, DevSpace asks for:
 
-- the local project folders ChatGPT is allowed to open through DevSpace
+- the local project folders MCP clients are allowed to open through DevSpace
 - the local port, usually `7676`
-- your public HTTPS base URL from Cloudflare Tunnel, ngrok, Pinggy, Tailscale Funnel, or
-  another reverse proxy
+- your public HTTPS base URL from Cloudflare Tunnel, ngrok, Pinggy, Tailscale Funnel, or another reverse proxy
 
 Use the public origin without `/mcp` during setup:
 
@@ -58,49 +78,25 @@ Use the public origin without `/mcp` during setup:
 https://your-tunnel-host.example.com
 ```
 
-You will configure your MCP client with the public `/mcp` URL after setup.
+Configure your MCP client with the public `/mcp` URL after setup.
 
-When the client connects, DevSpace opens an Owner password approval page. Enter
-the Owner password printed by `devspace init`. It is also stored in:
+### Authentication and CLI
 
-```text
-~/.devspace/auth.json
-```
+New OAuth client authorizations go through the configured central OIDC/JWKS issuer (`DEVSPACE_AUTH_ISSUER`, defaulting to Sky Auth) rather than a local password-approval server. DevSpace validates JWT bearer tokens against the issuer's JWKS and can verify active grant status when `DEVSPACE_GRANT_STATUS_SECRET_FILE` is configured.
 
-Keep that password private.
+For existing clients connected before migration, DevSpace preserves read/refresh/revoke continuity for stored local OAuth grants (`devspace-legacy-auth`) without opening new local client registrations or authorizations.
 
-### Headless OAuth credentials
-
-`devspace auth mint` automates DevSpace's existing authorization-code flow with
-PKCE. It performs discovery, dynamic client registration, owner approval, and
-the code exchange without opening a browser, starting a callback listener, or
-asking you to copy an authorization code or token.
-
-Write a portable OAuth bundle:
+For non-browser clients and scripts, DevSpace supports static API keys and browser-consented OAuth credential files via the native CLI (`--owner-token` is retired):
 
 ```bash
+devspace auth mint-key --json
+devspace auth list-keys
+devspace auth revoke-key --key-id <key-id>
 devspace auth mint --output /secure/path/devspace-oauth.json
+devspace auth mint --hermes-home "${HERMES_HOME:-$HOME/.hermes}" --server-name devspace
 ```
 
-Or write Hermes-native credentials:
-
-```bash
-devspace auth mint \
-  --hermes-home "${HERMES_HOME:-$HOME/.hermes}" \
-  --server-name devspace
-```
-
-Exactly one destination is required. The command reads the public URL and owner
-password from the normal DevSpace config files, with
-`DEVSPACE_PUBLIC_BASE_URL` and `DEVSPACE_OAUTH_OWNER_TOKEN` as environment
-overrides. `--url` and `--owner-token` are also available for controlled local
-use, although environment or config input avoids exposing the password in shell
-history and process listings. Credential files are written atomically with mode
-`0600`. Hermes-native minting refuses a server that configures `oauth.client_id`,
-because Hermes would replace the dynamically registered client and break refresh.
-Remote OAuth servers and every discovered endpoint must use HTTPS and the same
-origin; HTTP is accepted only for loopback development. The three Hermes files
-are staged and published as one rollback-protected credential set.
+`devspace init` writes `~/.devspace/config.json` only and leaves any existing legacy `auth.json` untouched. Credential files are written atomically with mode `0600`. Keep all credentials private. See [Setup Guide](docs/setup.md) and [Configuration Reference](docs/configuration.md) for details.
 
 ## Connect Your MCP Client
 
@@ -110,7 +106,7 @@ The default local endpoint is:
 http://127.0.0.1:7676/mcp
 ```
 
-Most users should connect through a public HTTPS tunnel:
+Most users connect through a public HTTPS tunnel:
 
 ```text
 https://your-tunnel-host.example.com/mcp
@@ -118,9 +114,7 @@ https://your-tunnel-host.example.com/mcp
 
 ## What ChatGPT Can Do
 
-Once connected, ChatGPT can open one of your approved project folders as a
-workspace. From there, it can inspect the repo, make scoped edits, run commands,
-and show you what changed.
+Once connected, ChatGPT can open one of your approved project folders as a workspace. From there, it can inspect the repo, make scoped edits, run commands, and show you what changed.
 
 DevSpace gives ChatGPT tools to:
 
@@ -130,31 +124,21 @@ DevSpace gives ChatGPT tools to:
 - report logical/canonical paths, real writability, Git state, shell tools, user-systemd, and privilege capabilities when a workspace opens
 - preserve configured path aliases while authorizing canonical filesystem targets
 - use explicit Git worktrees or automatic `isolated` workspaces that fall back to independent clones when source Git metadata is read-only
-- run persistent tmux-backed terminals for OpenCode, debuggers, REPLs, and other long interactive work
+- run persistent tmux-backed terminals for interactive processes, debuggers, and long builds
 - close workspaces explicitly, cleaning safe managed state while retaining dirty isolated work
 - follow project instructions from `AGENTS.md` and `CLAUDE.md`
 - discover local agent skills from your skill folders
-- show tool cards and optional change summaries in ChatGPT Apps-compatible hosts
+- show tool cards and live workspace activity in ChatGPT Apps and MCP Apps hosts
 
 ### Orchestrate T3 Code
 
-When T3 Code runs on the same machine, DevSpace can also let ChatGPT
-orchestrate it: find projects and threads by name, start full-access coding
-threads, steer, interrupt, and read them, answer agent questions, check an
-inbox of threads that need you or have finished, create and clone projects, and
-schedule tasks that start threads later. Orchestrator agents connected over MCP
-can also link pull requests to a thread and have its agent watch them, read or
-change a thread's model, and fork a thread. It is built for ChatGPT voice
-mode on a phone, and the thread links it returns open the work in the T3 Code
-app. The bridge is off by default; enable it in `~/.devspace/config.json` and
-restart DevSpace:
+When T3 Code runs on the same machine, DevSpace can also let ChatGPT orchestrate it: find projects and threads by name, start full-access coding threads, steer, interrupt, and read them, answer agent questions, check an inbox of threads that need you or have finished, create and clone projects, and schedule tasks that start threads later. Orchestrator agents connected over MCP can also link pull requests to a thread and have its agent watch them, read or change a thread's model, and fork a thread. The bridge is off by default; enable it in `~/.devspace/config.json` and restart DevSpace:
 
 ```json
 { "t3": { "enabled": true } }
 ```
 
-See [T3 Code orchestration](docs/t3-code.md) for how it works, setup, usage,
-and the security implications.
+See [T3 Code orchestration](docs/t3-code.md) for setup, usage, push events, and security implications.
 
 ## Mental Model
 
@@ -162,31 +146,29 @@ DevSpace is remote access to selected local folders and, when enabled by host po
 
 File tools use configured root policies with canonical-target authorization. A friendly alias such as `~/projects -> /srv/pool/projects` remains usable, while a nested symlink to an undeclared target is rejected. Roots may be read-only or read-write.
 
-Shell and terminal tools are deliberately broader than file tools: they can do anything available to the DevSpace service account and may be root-capable on a trusted-host deployment. DevSpace strips its own OAuth and node-bearer credentials from child environments, but it is not a sandbox around shell execution. Treat a connected client like a trusted coding partner with access to your machine.
+Shell and terminal tools are deliberately broader than file tools: they can do anything available to the DevSpace service account and may be root-capable on a trusted-host deployment. DevSpace strips its own control-plane credentials (`DEVSPACE_OAUTH_OWNER_TOKEN`, node bearer variables, `DEVSPACE_INFRA_SECRET_NAMES`, and—in standalone and gateway roles—`DEVSPACE_GRANT_STATUS_SECRET_FILE`) from child environments, but it is not a sandbox around shell execution. Treat a connected client like a trusted coding partner with access to your machine.
 
 For a normal ChatGPT coding session:
 
 1. Start your tunnel.
-2. Run `devspace serve`.
-3. Connect the MCP client to your public `/mcp` URL.
-4. Approve the connection with the Owner password.
-5. Ask ChatGPT to open a project inside one of your allowed roots.
-6. Read the returned capability warnings. Use `mode: "isolated"` when the source checkout is read-only. Active checkout opens are reused; pass `fresh: true` only for an intentionally separate session and review baseline.
-7. Use persistent terminal tools for long interactive processes, then `close_workspace` when the workstream is complete.
+2. Run `devspace serve` (or `devspace gateway --config <path>`).
+3. Connect the MCP client to your public `/mcp` URL and authorize via your OIDC issuer.
+4. Ask ChatGPT to open a project inside one of your allowed roots.
+5. Read the returned capability warnings. Use `mode: "isolated"` when the source checkout is read-only. Active checkout opens are reused; pass `fresh: true` only for an intentionally separate session and review baseline.
+6. Use persistent terminal tools for long interactive processes, then `close_workspace` when the workstream is complete.
 
 ## Platform Support
 
-DevSpace supports Linux, macOS, and Windows environments with a Bash-compatible
-shell.
+DevSpace supports Linux, macOS, and Windows through WSL.
 
-| Platform                                          | Status            | Notes                                          |
-| ------------------------------------------------- | ----------------- | ---------------------------------------------- |
-| Linux                                             | Supported         | Requires Node, Bun, Git, and Bash.             |
-| macOS                                             | Supported         | Requires Node, Bun, Git, and Bash.             |
-| Windows with Git Bash, WSL, MSYS2, or Cygwin Bash | Supported         | Git Bash is the simplest native Windows setup. |
-| Windows PowerShell or `cmd.exe` only              | Not supported yet | Install Git Bash or use WSL.                   |
+| Platform | Status | Notes |
+| --- | --- | --- |
+| Linux | Supported | Native Rust binary; requires Git, Bash, and `tmux` at runtime. |
+| macOS | Supported | Native Rust binary; requires Git, Bash, and `tmux` at runtime. |
+| Windows (WSL) | Supported | Run the Linux build inside WSL. |
+| Native Windows (Git Bash, PowerShell, `cmd.exe`) | Not supported | The native Rust binary uses Unix process and signal APIs; use WSL. |
 
-Run this to inspect your local setup:
+Inspect your local setup with:
 
 ```bash
 devspace doctor
@@ -195,60 +177,50 @@ devspace doctor
 ## Documentation
 
 - [Setup Guide](docs/setup.md)
-- [Svartal gateway with an Asgard node](docs/svartal-gateway.md)
-- [Earlier Asgard gateway and return to Saga](docs/asgard-gateway.md)
-- [T3 Code orchestration](docs/t3-code.md)
+- [Native CLI Reference](crates/devspace-cli/README.md)
 - [Configuration Reference](docs/configuration.md)
 - [Security Model](docs/security.md)
+- [T3 Code orchestration](docs/t3-code.md)
+- [Widget Host & Local Dev](docs/widget-host.md)
+- [Native Executor & Private Node](docs/rust-node.md)
+- [Native DevSpace Releases](docs/native-release.md)
+- [Svartal gateway with an Asgard node](docs/svartal-gateway.md)
+- [Earlier Asgard gateway and return to Saga](docs/asgard-gateway.md)
+- [Legacy Node Runtime Artifact](docs/runtime-artifact.md)
 - [Troubleshooting Gotchas](docs/gotchas.md)
-
-## Philosophy
-
-Every piece of software is becoming conversational. Natural language is
-redefining how we interact with tools, workflows, and systems.
-
-My bet is that ChatGPT becomes the operating system for everything. Once we
-reach AGI, we will simply talk to ChatGPT, and it will prompt, coordinate, and
-orchestrate sub-agents that set up the right loops for us.
-
-We are not there yet.
-
-DevSpace is one attempt to fast-forward that future: a way for MCP-capable
-hosts like ChatGPT and Claude to work directly with local project files through
-explicit, inspectable tools.
-
-## Built by Waishnav
-
-I'm Waishnav, the creator of [GitCMS](https://gitcms.dev/), a Git-backed CMS
-for markdown sites.
-
-I like building opinionated products, and DevSpace is another example of that.
-I'm on a journey to build a single-person company doing multiple millions in
-revenue. If you want to watch the failures, wins, lessons, and everything in
-between, come hang out with me on [X](https://x.com/wshxnv).
 
 ## Local Development
 
-Use Node `>=24 <27`, Bun `>=1.4`, and `tmux`.
-
-```sh
-bun install --frozen-lockfile
-bun run format
-bun run verify
-```
-
-Verification builds the widget assets needed for local development.
-
-Other commands:
+Install tool dependencies, build the widget bundle and Rust binary, and run verification without touching any live service or user `~/.devspace` configuration:
 
 ```bash
-bun run dev
-bun run start
-bun run build # versioned build: bumps patch and updates CHANGELOG.md
-bun run rebuild:local # versioned build, restart devspace.service, verify /healthz
+just setup       # bun install --frozen-lockfile, build widget assets, fetch Cargo deps
+just build       # build dist/ui and target/debug/devspace
+just dev         # launch local widget dev-host against target/debug/devspace on throwaway state
+just doctor      # run target/debug/devspace doctor in an isolated temporary HOME (use `devspace doctor` directly for real config)
+just verify      # format, lint, typecheck, Cargo checks/tests, Rust smoke, and TS oracle tests
 ```
 
-Use `bun run build -- --bump minor` or `bun run build -- --bump major` when a
-patch increment is not appropriate. Versioned builds require committed build
-inputs; `build:check` is the non-versioning validation path for work in progress
-and prepares the initial `dist` required by `rebuild:local`.
+Additional developer and verification commands:
+
+```bash
+just rust-parity         # compare target/debug/devspace against the pinned 58aa049 TS reference
+bun run format           # format TS/JS files (oxlint --fix + oxfmt)
+bun run test:t3-live     # opt-in live T3 suite (uses provider credits)
+bun run build            # versioned build: bumps patch and updates CHANGELOG.md
+```
+
+`just dev` (and `bun run dev`) runs `@heliasar/mcp-kit/dev-host` with an ephemeral Ed25519 JWKS (`MCP_DEV_JWKS_URL`, accepted in debug builds only and refused in release builds) and a throwaway Git fixture. It never modifies `~/.devspace` or restarts running services.
+
+### Legacy TypeScript Reference and Rollback
+
+The TypeScript runtime (`src/`), `dist/cli.js`, T3 contract snapshots (`src/testing/t3-tools.snapshot.json`, `src/testing/t3-contract-samples.json`), and historical release helpers remain in the repository as contract oracles and rollback targets while the migration settles:
+
+- `bun run build:check` builds `dist/ui` and compiles the legacy TypeScript `dist/` tree (used by historical Gitea/Node artifact workflows and TS rollback).
+- `just dev --connector ts` runs the widget dev-host against the TypeScript connector for side-by-side comparison.
+- `bun run release:prepare` / `bun run release:activate` (`scripts/local-release.mjs`) handle both native Rust releases and explicit rollback to prepared Node releases; see [Native DevSpace Releases](docs/native-release.md).
+- `bun run rebuild:local` is a Linux-only legacy helper for a user `devspace.service` running from a local `dist/` checkout; default developer commands never restart installed services.
+
+## Origin and License
+
+Originally created by [Waishnav](https://github.com/Waishnav/devspace) and licensed under the [MIT License](LICENSE).

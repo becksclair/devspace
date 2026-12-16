@@ -3,9 +3,19 @@ import { join } from "node:path";
 import { inc, valid } from "semver";
 
 const RELEASE_MARKER_PATTERN = /<!-- devspace-release: version=([^\s]+) commit=([0-9a-f]{40}) -->/;
-const RELEASE_METADATA_PATHS = new Set(["CHANGELOG.md", "package.json", "package-lock.json", "bun.lock", "bun.lockb"]);
+const RELEASE_METADATA_PATHS = new Set([
+  "CHANGELOG.md",
+  "Cargo.lock",
+  "Cargo.toml",
+  "package.json",
+  "package-lock.json",
+  "bun.lock",
+  "bun.lockb",
+]);
 const BUILD_INPUT_PATHS = new Set([
   "CHANGELOG.md",
+  "Cargo.lock",
+  "Cargo.toml",
   "package.json",
   "package-lock.json",
   "bun.lock",
@@ -67,7 +77,9 @@ export function assertFirstParentReleaseMarker(firstParentCommits, marker) {
 }
 
 export function isBuildInputPath(path) {
-  return path.startsWith("src/") || path.startsWith("scripts/") || BUILD_INPUT_PATHS.has(path);
+  return (
+    path.startsWith("src/") || path.startsWith("crates/") || path.startsWith("scripts/") || BUILD_INPUT_PATHS.has(path)
+  );
 }
 
 export function releaseNotesFromCommits(commits) {
@@ -125,6 +137,37 @@ export function updatePackageVersions(packagePath, packageLockPath, version) {
 
     packageLock.packages[""].version = version;
   });
+}
+
+export function updateCargoWorkspaceVersion(cargoTomlPath, version) {
+  if (!cargoTomlPath || !existsSync(cargoTomlPath)) return false;
+
+  const source = readFileSync(cargoTomlPath, "utf8");
+  const lines = source.split("\n");
+  let inWorkspacePackage = false;
+  let updated = false;
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const trimmed = lines[index].trim();
+    if (trimmed.startsWith("[")) {
+      inWorkspacePackage = trimmed === "[workspace.package]";
+      continue;
+    }
+
+    if (inWorkspacePackage && /^version\s*=\s*"[^"]*"/.test(trimmed)) {
+      lines[index] = lines[index].replace(/(version\s*=\s*)"[^"]*"/, `$1"${version}"`);
+      updated = true;
+      break;
+    }
+  }
+
+  if (!updated) {
+    throw new Error("Cargo.toml is missing [workspace.package] version");
+  }
+
+  writeFileSync(cargoTomlPath, lines.join("\n"));
+
+  return true;
 }
 
 export function resolveLockfilePath(repoRoot) {

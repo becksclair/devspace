@@ -14,6 +14,7 @@ import {
   parseLatestRelease,
   prependRelease,
   releaseNotesFromCommits,
+  updateCargoWorkspaceVersion,
   updatePackageVersions,
   withDirectoryRollback,
   withFileRollback,
@@ -102,6 +103,10 @@ test("keeps commit order and ignores release-only commits", () => {
   const notes = releaseNotesFromCommits([
     { subject: "First change", paths: ["src/server.ts"] },
     { subject: "Record release", paths: ["CHANGELOG.md", "package.json", "package-lock.json"] },
+    {
+      subject: "Record native release",
+      paths: ["CHANGELOG.md", "package.json", "bun.lock", "Cargo.toml", "Cargo.lock"],
+    },
     { subject: "Second change", paths: ["README.md"] },
   ]);
 
@@ -259,6 +264,36 @@ function mkdir(path) {
 
   return path;
 }
+
+test("recognizes Cargo workspace files as build inputs and updates workspace version", () => {
+  assert.equal(isBuildInputPath("Cargo.toml"), true);
+  assert.equal(isBuildInputPath("Cargo.lock"), true);
+  assert.equal(isBuildInputPath("crates/devspace/src/main.rs"), true);
+  assert.equal(isBuildInputPath("docs/setup.md"), false);
+
+  withTempDir((directory) => {
+    const cargoPath = join(directory, "Cargo.toml");
+    const original = [
+      "[workspace]",
+      'members = ["crates/*"]',
+      "",
+      "[workspace.package]",
+      'version = "2.0.2"',
+      'edition = "2024"',
+      "",
+      "[workspace.dependencies]",
+      'serde = { version = "1", features = ["derive"] }',
+      "",
+    ].join("\n");
+    writeFileSync(cargoPath, original);
+
+    assert.equal(updateCargoWorkspaceVersion(cargoPath, "2.0.3"), true);
+
+    const updated = readFileSync(cargoPath, "utf8");
+    assert.match(updated, /\[workspace\.package\]\nversion = "2\.0\.3"/);
+    assert.match(updated, /serde = \{ version = "1"/);
+  });
+});
 
 test("package-manager command honours JS and native npm_execpath", () => {
   const base = { execPath: "/usr/bin/node", platform: "linux", hasBunLock: true };

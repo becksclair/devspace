@@ -166,9 +166,22 @@ A tool subscription lasts as long as the caller's authorization unless you set `
 #### Limits
 
 - Each caller can hold 10 active subscriptions (`t3.events.maxSubscriptionsPerPrincipal`).
-- A subscription belongs to the caller that made it. Before every delivery attempt DevSpace checks that the caller's OAuth grant is still active or its static API key still exists. When it is not, the subscription is deleted and nothing is sent. Revoking an OAuth grant deletes its subscriptions at once.
-- An OAuth token issued before DevSpace tracked grant chains cannot be checked that way, so it cannot subscribe. Reconnecting the connector issues a new grant that can.
+- A subscription belongs to the caller that made it. Before creating or delivering a webhook, DevSpace checks grant liveness: Sky Auth grants require `DEVSPACE_GRANT_STATUS_SECRET_FILE` so the issuer's grant-status endpoint can confirm the grant is active (without it, liveness is `Unknown` and Sky Auth subscriptions are blocked), legacy local OAuth grants verify an unrevoked refresh token, and static API keys verify the key still exists. When a grant is inactive (`{"active":false}` or revoked), the subscription is deleted and nothing is sent. Revoking a legacy local OAuth grant deletes its subscriptions immediately; Sky Auth revocations take effect via the grant-status check before delivery. Legacy local subscriptions and Sky Auth subscriptions stay isolated by owner.
+- An OAuth token issued before DevSpace tracked grant chains cannot be checked that way, so it cannot subscribe until refreshed or reconnected.
 - Callback URLs must be public `https` URLs; see [Security Model](security.md#t3-push-events).
+
+## Offline contract and daily sync verification
+
+The Rust bridge (`crates/devspace-t3`) reuses the checked-in TypeScript snapshots (`src/testing/t3-tools.snapshot.json` and `src/testing/t3-contract-samples.json`) and shared FakeT3 scenarios so daily T3 syncs verify both implementations without running a live T3 server or spending credits:
+
+```bash
+bun install --frozen-lockfile
+cargo test --locked -p devspace-t3
+cargo clippy --locked -p devspace-t3 --all-targets -- -D warnings
+bun run tsx scripts/rust-t3/check.ts
+```
+
+Any newly added upstream tool fails the Rust snapshot test until explicitly classified in `crates/devspace-t3/src/specs.rs` and `src/t3-bridge.ts`. `.github/workflows/rust-node.yml` runs `scripts/rust-t3/check.ts` in CI on Linux and macOS alongside `cargo test --workspace --locked`. See `scripts/rust-t3/README.md` for the full daily sync procedure.
 
 ## Live verification
 

@@ -19,10 +19,10 @@ just dev --no-open                            # headless QA (prints the URL on s
 bun run widget:host --widgets changes         # alias for `bun scripts/dev.ts --no-open`
 ```
 
-When `target/debug/devspace` is built (or `--binary <path>` / `--connector rust` is passed),
-`just dev` spawns the Rust binary with `devspace gateway --config <tmp>` and `MCP_DEV_JWKS_URL`.
-Otherwise it runs the TypeScript dev connector (`scripts/dev-connector.ts`) with the exact same
-signed-JWT dev-profile contract (`iss: https://auth.heliasar.com`, `sub: devspace-dev`,
+`just dev` builds `dist/ui` and `target/debug/devspace`, then spawns the Rust binary with
+`devspace gateway --config <tmp>` and `MCP_DEV_JWKS_URL`. Pass `--connector ts` (or run
+`bun run dev:ts`) to use the TypeScript dev connector (`scripts/dev-connector.ts`) with the exact
+same signed-JWT dev-profile contract (`iss: https://auth.heliasar.com`, `sub: devspace-dev`,
 `scope: devspace`).
 
 Edits under `src/ui/` trigger `bun run build:app` and call `host.reload()`, which re-reads the
