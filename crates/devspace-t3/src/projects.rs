@@ -1,18 +1,59 @@
 use super::*;
 use url::Url;
 
+/// A repository's `host/path`, without credentials or a local path.
+static KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[a-z0-9.-]+(?::[0-9]+)?(?:/[^\s/@:?#]+)+$").unwrap());
+
 #[derive(Default)]
 pub(super) struct Projects {
     titles: HashMap<String, String>,
+    /// Each project's [`shared_key`], of those that have one.
+    keys: HashMap<String, String>,
     revisions: HashMap<String, u64>,
     misses: HashMap<String, Instant>,
+    /// Whether the host's whole list was read.
+    pub listed: bool,
 }
 
 fn project_id(row: &Value) -> Option<&str> {
     row["id"].as_str().or_else(|| row["projectId"].as_str())
 }
 
+/// What makes projects on two machines the same one: T3 groups them by repository, by `origin` when
+/// it has one. Folders inside one repository stay apart.
+pub(super) fn shared_key(row: &Value) -> Option<String> {
+    let identity = &row["repositoryIdentity"];
+    let repository = string(&identity["origin"]["canonicalKey"])
+        .or_else(|| string(&identity["canonicalKey"]))?
+        .to_lowercase();
+    let folder = string(&identity["rootPath"])
+        .zip(string(&row["workspaceRoot"]))
+        .and_then(|(root, folder)| Path::new(folder).strip_prefix(root).ok())
+        .map(|inner| inner.to_string_lossy().replace('\\', "/"))
+        .filter(|inner| !inner.is_empty());
+
+    KEY.is_match(&repository).then(|| match folder {
+        Some(folder) => format!("{repository}::{folder}"),
+        None => repository,
+    })
+}
+
 impl Projects {
+    pub fn key(&self, id: &str) -> Option<String> {
+        self.keys.get(id).cloned()
+    }
+
+    pub fn has(&self, id: &str) -> bool {
+        self.titles.contains_key(id)
+    }
+
+    pub fn with_key(&self, key: &str) -> Vec<String> {
+        let matches = self.keys.iter().filter(|(_, other)| *other == key);
+
+        matches.map(|(id, _)| id.clone()).collect()
+    }
+
     fn unknown(&mut self, rows: &[Value]) -> HashSet<String> {
         self.misses
             .retain(|_, t| t.elapsed() < Duration::from_secs(60));
@@ -23,10 +64,13 @@ impl Projects {
             .collect()
     }
 
-    fn remember(&mut self, row: &Value) {
+    pub fn remember(&mut self, row: &Value) {
         if let (Some(id), Some(title)) = (project_id(row), row["title"].as_str()) {
             self.titles.insert(id.into(), title.into());
             self.misses.remove(id);
+            if let Some(key) = shared_key(row) {
+                self.keys.insert(id.into(), key);
+            }
             *self.revisions.entry(id.into()).or_default() += 1;
         }
     }
@@ -34,7 +78,7 @@ impl Projects {
 
 impl Call<'_> {
     pub(super) fn project_title(&self, row: &Value) -> Value {
-        let projects = self.bridge.0.projects.lock().unwrap();
+        let projects = self.host.projects.lock().unwrap();
         json!(
             row["projectId"]
                 .as_str()
@@ -43,7 +87,7 @@ impl Call<'_> {
     }
 
     pub(super) async fn project(&self, args: Value) -> Result<Value> {
-        let projects = &self.bridge.0.projects;
+        let projects = &self.host.projects;
         let revision = args["projectId"]
             .as_str()
             .and_then(|id| projects.lock().unwrap().revisions.get(id).copied());
@@ -63,6 +107,18 @@ impl Call<'_> {
         } else {
             Ok(result)
         }
+    }
+
+    /// Every project of the host, as T3 gives them.
+    pub(super) async fn known_projects(&self) -> Result<Vec<Value>> {
+        let rows = self.project_rows(None).await?;
+        let mut cache = self.host.projects.lock().unwrap();
+        for row in &rows {
+            cache.remember(row);
+        }
+        cache.listed = true;
+
+        Ok(rows)
     }
 
     async fn project_rows(&self, find: Option<&str>) -> Result<Vec<Value>> {
@@ -88,17 +144,17 @@ impl Call<'_> {
     }
 
     pub(super) async fn ensure_titles(&self, rows: &[Value]) {
-        let inner = &self.bridge.0;
-        let mut unknown = inner.projects.lock().unwrap().unknown(rows);
+        let host = self.host;
+        let mut unknown = host.projects.lock().unwrap().unknown(rows);
         if unknown.is_empty() {
             return;
         }
         let _load = tokio::select! {
             _ = self.cancel.cancelled() => return,
-            lock = inner.loading_projects.lock() => lock,
+            lock = host.loading_projects.lock() => lock,
         };
         let revisions = {
-            let cache = inner.projects.lock().unwrap();
+            let cache = host.projects.lock().unwrap();
             unknown.retain(|id| !cache.titles.contains_key(id) && !cache.misses.contains_key(id));
             if unknown.is_empty() {
                 return;
@@ -110,7 +166,7 @@ impl Call<'_> {
         if result.is_err() && self.cancel.is_cancelled() {
             return;
         }
-        let mut cache = inner.projects.lock().unwrap();
+        let mut cache = host.projects.lock().unwrap();
         if let Ok(rows) = result {
             // Replace the snapshot while preserving any creates or renames that won the race.
             let Projects {
@@ -159,12 +215,16 @@ impl Call<'_> {
     pub(super) async fn listing(&self, args: Value) -> Result<Value> {
         let data = self.data(self.label, args).await?;
         if self.label == "t3_project_list" {
-            let mut cache = self.bridge.0.projects.lock().unwrap();
+            let fleet = self.bridge.has_fleet();
+            let mut cache = self.host.projects.lock().unwrap();
             let projects: Vec<_> = records(&data["projects"])
                 .map(|row| {
                     cache.remember(row);
                     let mut out = pick(row, &["title", "workspaceRoot"]);
                     out["projectId"] = json!(project_id(row));
+                    if fleet && let Some(key) = shared_key(row) {
+                        out["repository"] = json!(key);
+                    }
                     out
                 })
                 .collect();
@@ -199,8 +259,6 @@ impl Call<'_> {
     }
 
     async fn repository_keys(&self, args: &Value) -> Result<Vec<String>> {
-        static KEY: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^[a-z0-9.-]+(?::[0-9]+)?(?:/[^\s/@:?#]+)+$").unwrap());
         let detail = self
             .data(
                 "t3_thread_read",

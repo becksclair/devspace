@@ -536,6 +536,7 @@ dependencies = [
  "eventsource-stream",
  "futures-util",
  "getrandom 0.4.4",
+ "percent-encoding",
  "regex",
  "reqwest",
  "serde_json",

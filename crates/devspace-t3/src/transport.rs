@@ -192,7 +192,10 @@ impl Bridge {
 }
 
 impl Call<'_> {
-    pub(super) async fn invoke(&self, tool: &str, args: Value) -> Result<Value> {
+    pub(super) async fn invoke(&self, tool: &str, mut args: Value) -> Result<Value> {
+        if let Some(environment) = self.host.target() {
+            args["environmentId"] = json!(environment);
+        }
         let safe = specs::IDEMPOTENT_READ_TOOLS.contains(&tool)
             || specs::CLIENT_REQUEST_ID_TOOLS.contains(&tool)
             || matches!(

@@ -1,12 +1,14 @@
 //! Local T3 orchestration. Share one Bridge across sessions and the event follower.
 mod auth;
 mod catalog;
+mod fleet;
 mod inbox;
 mod projects;
 mod specs;
 mod transport;
 
 pub use auth::Config;
+pub use fleet::{Environment, thread_link};
 pub use inbox::{EventPosition, EventStore, InboxCursor, RecentEvent, inbox_project_scope};
 pub use specs::TOOL_NAMES;
 
@@ -32,8 +34,10 @@ struct Inner {
     http: reqwest::Client,
     session: AsyncMutex<Option<Arc<transport::Session>>>,
     catalog: Mutex<catalog::Catalog>,
-    projects: Mutex<projects::Projects>,
-    loading_projects: AsyncMutex<()>,
+    local: fleet::Host,
+    /// The machines in `t3.environments`. Empty keeps every call on this one.
+    linked: Vec<fleet::Host>,
+    placements: Mutex<fleet::Placements>,
     store: Option<Arc<dyn EventStore>>,
     inbox: Mutex<inbox::Inbox>,
     shutdown: CancellationToken,
@@ -43,6 +47,8 @@ struct Call<'a> {
     bridge: &'a Bridge,
     label: &'a str,
     cancel: CancellationToken,
+    /// Whose T3 Code runs the call.
+    host: &'a fleet::Host,
 }
 
 // Preserve upstream tool errors intact. Only these may be skipped during inbox enrichment.
@@ -68,6 +74,9 @@ impl Bridge {
         store: Option<Arc<dyn EventStore>>,
     ) -> anyhow::Result<Self> {
         anyhow::ensure!(config.enabled, "T3 bridge is disabled.");
+        let linked = config.environments.iter().cloned();
+        let linked = linked.map(fleet::Host::linked).collect();
+
         Ok(Self(Arc::new(Inner {
             auth: auth::Auth::new(config, state_dir, secret_names)?,
             http: reqwest::Client::builder()
@@ -76,8 +85,9 @@ impl Bridge {
                 .build()?,
             session: AsyncMutex::default(),
             catalog: Mutex::default(),
-            projects: Mutex::default(),
-            loading_projects: AsyncMutex::default(),
+            local: fleet::Host::default(),
+            linked,
+            placements: Mutex::default(),
             store,
             inbox: Mutex::default(),
             shutdown: CancellationToken::new(),
@@ -95,6 +105,7 @@ impl Bridge {
             bridge: self,
             label: name,
             cancel,
+            host: &self.0.local,
         };
         let args = if args.is_object() { args } else { json!({}) };
         let mut result = match call.route(args, principal_key).await {
@@ -117,13 +128,16 @@ impl Bridge {
             static HINT: LazyLock<Regex> = LazyLock::new(|| {
                 Regex::new(r"\s*Thread ids belong to one environment:[^.]*\.").unwrap()
             });
+            let hint = if self.has_fleet() {
+                " Pass environmentId, or the T3 thread link as threadId, to reach another machine."
+            } else {
+                " These tools reach only the T3 Code of the machine DevSpace runs on; find the thread with t3_thread_search or t3_thread_list."
+            };
             for block in result["content"].as_array_mut().unwrap() {
                 if block["type"] == "text"
                     && let Some(text) = block["text"].as_str()
                 {
-                    block["text"] = json!(HINT.replace_all(text,
-                        " These tools reach only the T3 Code of the machine DevSpace runs on; find the thread with t3_thread_search or t3_thread_list."
-                    ));
+                    block["text"] = json!(HINT.replace_all(text, hint));
                 }
             }
         }
@@ -145,23 +159,34 @@ impl Call<'_> {
         ))
     }
 
-    async fn route(&self, mut args: Value, principal: &str) -> Result<Value> {
+    async fn route(&self, args: Value, principal: &str) -> Result<Value> {
         let name = self.label;
         if !TOOL_NAMES.contains(&name) {
             return Err(Failure::Message(format!(
                 "{name} is not a DevSpace T3 tool."
             )));
         }
-        if !args["environmentId"].is_null() {
+        let fleet = self.bridge.has_fleet();
+        if !fleet && !args["environmentId"].is_null() {
             return Err(specs::T3_ENVIRONMENT_REJECTED_MESSAGE.into());
         }
         if self.cancel.is_cancelled() {
             return Err(self.sent_failure());
         }
+        if fleet {
+            return self.route_fleet(args, principal).await;
+        }
         if name == INBOX {
             return self.read_inbox(args, principal).await;
         }
-        shape(name, &mut args)?;
+
+        self.run(args, principal).await
+    }
+
+    /// Runs any tool but `t3_inbox` on the call's host.
+    async fn run(&self, mut args: Value, principal: &str) -> Result<Value> {
+        let name = self.label;
+        shape(name, &mut args, self.host.is_local())?;
         match name {
             "t3_thread_read" => self.read_thread(args).await,
             "t3_project_list" | "t3_thread_list" | "t3_thread_search" => self.listing(args).await,
@@ -259,7 +284,7 @@ const UPDATE: &[&str] = &["projectId", "title"];
 const SCHEDULE_HIDDEN: &[&str] = &["bindToCurrentThread", "sendMode"];
 const WEBHOOK: &[&str] = &["signature", "maxDeliveryAgeMinutes", "dedupe", "filters"];
 
-fn shape(name: &str, args: &mut Value) -> Result<()> {
+fn shape(name: &str, args: &mut Value, local: bool) -> Result<()> {
     remove(args, &["environmentId"]);
     if (specs::THREAD_REQUIRED_TOOLS.contains(&name) || name == "t3_thread_read")
         && string(&args["threadId"]).is_none()
@@ -312,13 +337,13 @@ fn shape(name: &str, args: &mut Value) -> Result<()> {
                 *args = pick(args, &["title"]);
             } else {
                 *args = pick(args, CREATE);
-                absolute_path(args, "workspaceRoot")?;
+                absolute_path(args, "workspaceRoot", local)?;
                 if args["createWorkspaceRootIfMissing"].is_null() {
                     args["createWorkspaceRootIfMissing"] = json!(true);
                 }
             }
         }
-        "t3_project_clone" => absolute_path(args, "destinationPath")?,
+        "t3_project_clone" => absolute_path(args, "destinationPath", local)?,
         "t3_project_update" => *args = pick(args, UPDATE),
         "schedule_task" => {
             if let Some(schedule) = args.get_mut("schedule") {
@@ -344,14 +369,19 @@ fn shape(name: &str, args: &mut Value) -> Result<()> {
     Ok(())
 }
 
-fn absolute_path(args: &mut Value, field: &str) -> Result<()> {
+fn absolute_path(args: &mut Value, field: &str, local: bool) -> Result<()> {
     let path = string(&args[field])
         .ok_or_else(|| {
             Failure::Message(format!("{field} is required and must be an absolute path."))
         })?
         .trim();
-    let expanded = auth::expand_home(path);
-    if !expanded.is_absolute() {
+    // `~` on a linked machine is that machine's home, so T3 expands it there.
+    let expanded = if local {
+        auth::expand_home(path)
+    } else {
+        path.into()
+    };
+    if !expanded.is_absolute() && (local || !path.starts_with("~/")) {
         return Err(Failure::Message(format!(
             "{field} must be an absolute path (or start with ~/), not \"{path}\"."
         )));

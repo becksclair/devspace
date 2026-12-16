@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use anyhow::Result;
 use mcp_kit::BoxFuture;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -14,6 +15,7 @@ use tokio::{sync::Notify, time::Instant};
 
 use crate::{
     dispatcher::Clock,
+    linked::Peers,
     principal::{Authority, Liveness, LocalCredentials, Principal},
     store::{EventName, EventStore, Filter, NewWebhook, Origin, Target, Webhook},
     webhook::{Delivery, PostError, Poster},
@@ -103,6 +105,27 @@ pub fn milestone(kind: &str, thread_id: &str) -> Value {
         "projectId": "project:a",
         "threadId": thread_id,
     })
+}
+
+/// No linked machines, except that `project:copy` is a copy of `project:a`.
+pub struct NoPeers;
+
+impl Peers for NoPeers {
+    fn environments(&self) -> Vec<String> {
+        vec!["other".into()]
+    }
+
+    fn threads<'a>(&'a self, _: &'a str, _: i64) -> BoxFuture<'a, Result<Vec<Value>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn thread<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, Result<Value>> {
+        Box::pin(async { Ok(Value::Null) })
+    }
+
+    fn same_project(&self, left: &str, right: &str) -> bool {
+        (left, right) == ("project:copy", "project:a")
+    }
 }
 
 /// Wall time that follows Tokio's clock, which tests pause.

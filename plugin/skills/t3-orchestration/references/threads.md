@@ -8,4 +8,6 @@
 
 **Start independent work.** Confirm authority, then `t3_thread_launch` with the verified `projectId` and a brief covering scope, constraints, proof and stopping point. Set `workspaceStrategy` to a worktree. Omit the base for the project default or specify a remote ref with `startFromOrigin: true`. A DevSpace checkout does not bind T3. Check branch and path with `t3_worktree_list` if unclear. After a timeout, look for the launch before retrying.
 
+**Choose a machine.** When `t3_thread_launch` accepts `environmentId`, omit it to let DevSpace place a shared project by free capacity. Pass it when the user names a machine or the work depends on one. A pinned launch that fails stays failed: report it, and never move it without asking. Retry a lost launch with the same `clientRequestId`, `projectId` and `environmentId`. Say where the work started.
+
 **Register an existing folder.** Check for duplicates. On explicit request use `t3_project_create` with `workspaceRoot` and `createWorkspaceRootIfMissing: false` to prevent a typo creating a folder.

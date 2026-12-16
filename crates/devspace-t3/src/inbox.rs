@@ -1,3 +1,4 @@
+use super::fleet::Host;
 use super::*;
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, SecondsFormat, Utc};
 use futures_util::{StreamExt, TryStreamExt, stream};
@@ -102,7 +103,7 @@ impl std::fmt::Display for EventPosition {
     }
 }
 
-fn time(value: &Value) -> Option<i64> {
+pub(super) fn time(value: &Value) -> Option<i64> {
     Some(
         DateTime::parse_from_rfc3339(value.as_str()?)
             .ok()?
@@ -147,13 +148,22 @@ fn outcome(row: &Value) -> Option<&'static str> {
     }
 }
 
-fn key(row: &Value) -> String {
+/// Names one outcome in a cursor's reported keys.
+fn key(host: &Host, row: &Value) -> String {
+    let machine = host.target().map(|id| format!("{id}/")).unwrap_or_default();
+
     format!(
-        "{} {}",
+        "{machine}{} {}",
         row["threadId"].as_str().unwrap_or_default(),
         row["updatedAt"].as_str().unwrap_or_default()
     )
 }
+
+/// How far a linked machine's clock may run behind this one before the inbox misses an outcome.
+const SKEW_MS: i64 = 60_000;
+/// Marks, among the reported keys, the time up to which a linked machine's outcomes were reported.
+/// Present only where that is not the cursor, such as after the machine did not answer.
+const AWAY: &str = "away:";
 
 const STORE_ERROR: &str = "T3 inbox event store is unavailable.";
 const CONCURRENCY: usize = 4;
@@ -169,6 +179,9 @@ struct Page {
     prefix: String,
     after: Option<EventPosition>,
     reported: Vec<String>,
+    /// Reported keys that an explicit `since` leaves out of the answer, but not out of the cursor.
+    kept: Vec<String>,
+    away: HashMap<String, i64>,
 }
 
 impl Page {
@@ -192,11 +205,19 @@ impl Page {
         } else {
             format!("{since}/")
         };
-        let mut reported = if explicit {
-            vec![]
-        } else {
-            saved.map(|c| c.reported_keys).unwrap_or_default()
-        };
+        let away = saved
+            .iter()
+            .flat_map(|saved| &saved.reported_keys)
+            .filter_map(|key| {
+                let (id, since) = key.strip_prefix(AWAY)?.split_once(' ')?;
+                Some((id.to_owned(), since.parse().ok()?))
+            })
+            .collect();
+        let mut reported = saved.map(|c| c.reported_keys).unwrap_or_default();
+        let mut kept = vec![];
+        if explicit {
+            kept = std::mem::take(&mut reported);
+        }
         let after = if events && args.get("recentEventsCursor").is_some() {
             let position=args["recentEventsCursor"]
                 .as_str()
@@ -210,7 +231,9 @@ impl Page {
                 .iter()
                 .find_map(|s| s.strip_prefix("event:").and_then(EventPosition::parse))
         };
-        reported.retain(|s| !s.starts_with("event:"));
+        for keys in [&mut reported, &mut kept] {
+            keys.retain(|s| !s.starts_with("event:") && !s.starts_with(AWAY));
+        }
         Ok(Self {
             since,
             implicit,
@@ -220,7 +243,29 @@ impl Page {
             prefix,
             after,
             reported,
+            kept,
+            away,
         })
+    }
+
+    /// Where the previous check without `since` left the host's outcomes.
+    fn unreported_since(&self, host: &Host) -> i64 {
+        match host.target() {
+            None => self.implicit,
+            Some(id) => *self.away.get(id).unwrap_or(&(self.implicit - SKEW_MS)),
+        }
+    }
+
+    fn since(&self, host: &Host) -> i64 {
+        if self.explicit {
+            self.since
+        } else {
+            self.unreported_since(host)
+        }
+    }
+
+    fn is_new(&self, host: &Host, updated_at: &Value) -> bool {
+        time(updated_at).is_some_and(|at| at > self.since(host))
     }
 
     fn events(
@@ -228,6 +273,7 @@ impl Page {
         store: &dyn EventStore,
         bridge: &Bridge,
         principal: &str,
+        projects: Option<&[String]>,
         out: &mut Value,
     ) -> Result<(bool, Option<EventPosition>)> {
         let mut page = store
@@ -236,7 +282,7 @@ impl Page {
                 self.checked,
                 101,
                 self.after,
-                self.projects.as_deref(),
+                projects,
             )
             .map_err(|_| STORE_ERROR)?;
         let drained = page.len() <= 100;
@@ -266,7 +312,9 @@ impl Page {
     // Implicit event reads include the cursor millisecond. An explicit since excludes it.
     fn advance(
         mut self,
-        shown: &[Value],
+        shown: &[(&Host, Value)],
+        hosts: &[&Host],
+        failed: &[&Host],
         drained: bool,
         events: bool,
         last: Option<EventPosition>,
@@ -281,14 +329,45 @@ impl Page {
             return None;
         }
         let cursor_ms = if advance { self.checked } else { self.since };
+        let mut away = vec![];
+        for host in hosts {
+            let Some(id) = host.target() else {
+                continue;
+            };
+            let since = self.unreported_since(host);
+            let behind = if advance {
+                failed.iter().any(|other| other.target() == Some(id))
+                    || (self.explicit && self.since > since)
+            } else {
+                self.away.contains_key(id)
+            };
+            if behind {
+                away.push((id, since));
+            }
+        }
+        let shown = shown.iter().map(|(host, row)| key(host, row));
         if advance {
-            self.reported.clear();
+            // The next check reads these machines from before this one, so it needs their keys.
+            let recent = |key: &String| {
+                key.split_once('/').is_some_and(|(id, rest)| {
+                    away.iter().any(|(away, _)| *away == id)
+                        || rest
+                            .split_once(' ')
+                            .and_then(|(_, at)| time(&json!(at)))
+                            .is_some_and(|at| at > cursor_ms - SKEW_MS)
+                })
+            };
+            self.reported.append(&mut self.kept);
+            self.reported.extend(shown);
+            self.reported.retain(recent);
         } else {
-            self.reported.extend(shown.iter().map(key));
+            self.reported.extend(shown);
             if self.projects.is_none() && !events && self.reported.len() > 1000 {
                 self.reported.drain(..self.reported.len() - 1000);
             }
         }
+        let away = away.iter().map(|(id, since)| format!("{AWAY}{id} {since}"));
+        self.reported.extend(away);
         if let Some(pos) = last
             && pos.ingested_at_ms >= cursor_ms
         {
@@ -363,29 +442,27 @@ impl Call<'_> {
                 .filter(|v| (1..=20).contains(v))
                 .ok_or("limit must be an integer from 1 to 20.")? as usize
         };
-        let targets = match &page.projects {
-            Some(ids) => ids.iter().cloned().map(Some).collect(),
-            None => vec![None],
-        };
-        let lists: Vec<_> = stream::iter(targets)
-            .map(|id| self.inbox_rows(id))
-            .buffered(CONCURRENCY)
-            .try_collect()
+        let scope = self.inbox_scope(page.projects.as_deref()).await?;
+        let (lists, unread) = self
+            .each(scope.targets, |call, ids| async move {
+                call.host_rows(ids).await
+            })
             .await?;
-        let truncated = lists.iter().any(|(_, more)| *more);
+        let failed: Vec<_> = scope.failed.into_iter().chain(unread).collect();
+        let truncated = lists.iter().any(|(_, (_, more))| *more);
         let mut rows: Vec<_> = lists
             .into_iter()
-            .flat_map(|(rows, _)| rows)
-            .filter(|r| r["snoozed"] != true && r["settled"] != true && r["archived"] != true)
+            .flat_map(|(host, (rows, _))| rows.into_iter().map(move |row| (host, row)))
             .collect();
-        self.ensure_titles(&rows).await;
-        rows.sort_by_cached_key(|r| std::cmp::Reverse(time(&r["updatedAt"])));
-        let mut out = self.attention(&rows, truncated).await?;
+        rows.sort_by_cached_key(|(_, r)| std::cmp::Reverse(time(&r["updatedAt"])));
+        let mut out = self
+            .attention(&rows, truncated || !failed.is_empty())
+            .await?;
         let reported: HashSet<_> = page.reported.iter().collect();
-        rows.retain(|row| outcome(row).is_some());
+        rows.retain(|(_, row)| outcome(row).is_some());
         let total = rows.len();
-        rows.retain(|r| {
-            time(&r["updatedAt"]).is_some_and(|t| t > page.since) && !reported.contains(&key(r))
+        rows.retain(|(host, r)| {
+            page.is_new(host, &r["updatedAt"]) && !reported.contains(&key(host, r))
         });
         out["counts"]["unsettledBacklog"] = json!(total - rows.len());
         let omitted = rows.len().saturating_sub(limit);
@@ -393,17 +470,18 @@ impl Call<'_> {
         let mut previews = 0;
         let tasks = rows
             .iter()
-            .map(|row| {
+            .map(|(host, row)| {
                 let finished = outcome(row) == Some("finished");
                 if finished {
                     previews += 1;
                 }
-                self.enrich(
-                    row,
-                    finished && previews <= 5,
-                    finished && store.is_some(),
-                    &page,
-                )
+                let call = self.at(host);
+                let preview = finished && previews <= 5;
+                let page = &page;
+                async move {
+                    call.enrich(row, preview, finished && store.is_some(), page)
+                        .await
+                }
             })
             .collect::<Vec<_>>();
         let shown: Vec<_> = stream::iter(tasks)
@@ -417,14 +495,27 @@ impl Call<'_> {
         let scoped = page.projects.is_some();
         let checked = page.checked;
         let (events_drained, last) = match store {
-            Some(store) => page.events(store, self.bridge, principal, &mut out)?,
+            Some(store) => {
+                let projects = scope.projects.as_deref();
+                page.events(store, self.bridge, principal, projects, &mut out)?
+            }
             None => (true, None),
         };
-        let drained = omitted == 0 && (!scoped || !truncated) && events_drained;
+        // Events of a project that could not be found may be among those just read, so the next check
+        // reads them all again. A full page still moves on, or later events would never be shown.
+        let last = if scope.unresolved && events_drained {
+            page.after
+        } else {
+            last
+        };
+        let drained =
+            omitted == 0 && (!scoped || !truncated) && !scope.unresolved && events_drained;
         if self.cancel.is_cancelled() {
             return Err(self.sent_failure());
         }
-        if let Some(cursor) = page.advance(&rows, drained, store.is_some(), last) {
+        let away: Vec<_> = failed.iter().map(|(host, _)| *host).collect();
+        let cursor = page.advance(&rows, &scope.hosts, &away, drained, store.is_some(), last);
+        if let Some(cursor) = cursor {
             if let Some(store) = store {
                 store
                     .save_inbox_cursor(&owner, reader, cursor, checked, scoped)
@@ -433,7 +524,50 @@ impl Call<'_> {
                 inner.inbox.lock().unwrap().cursors.insert(owner, cursor);
             }
         }
+        let failed = failed
+            .iter()
+            .map(|(host, failure)| host.unavailable(failure));
+        fleet::partial(&mut out, failed.collect());
         Ok(output(out))
+    }
+
+    /// The host's threads that belong in an inbox, and whether there are more.
+    async fn host_rows(&self, projects: Vec<Option<String>>) -> Result<(Vec<Value>, bool)> {
+        let lists: Vec<_> = stream::iter(projects)
+            .map(|id| self.inbox_rows(id))
+            .buffered(CONCURRENCY)
+            .try_collect()
+            .await?;
+        let truncated = lists.iter().any(|(_, more)| *more);
+        let rows: Vec<_> = lists
+            .into_iter()
+            .flat_map(|(rows, _)| rows)
+            .filter(|r| r["snoozed"] != true && r["settled"] != true && r["archived"] != true)
+            .collect();
+        self.ensure_titles(&rows).await;
+
+        Ok((rows, truncated))
+    }
+
+    /// The host's threads updated after `since`, subagents included, newest first.
+    pub(super) async fn threads_since(&self, since: i64) -> Result<Vec<Value>> {
+        let mut rows = vec![];
+        let mut args = json!({"allProjects":true,"includeSubagents":true,"limit":100});
+        for _ in 0..10 {
+            let data = self.data("t3_thread_list", args.clone()).await?;
+            for row in records(&data["threads"]) {
+                if time(&row["updatedAt"]).is_none_or(|at| at <= since) {
+                    return Ok(rows);
+                }
+                rows.push(row.clone());
+            }
+            if !data["nextCursor"].is_number() {
+                break;
+            }
+            args["cursor"] = data["nextCursor"].clone();
+        }
+
+        Ok(rows)
     }
 
     async fn inbox_rows(&self, project: Option<String>) -> Result<(Vec<Value>, bool)> {
@@ -467,16 +601,17 @@ impl Call<'_> {
     fn summary(&self, row: &Value) -> Value {
         let mut out = pick(row, &["threadId", "title", "link", "updatedAt"]);
         out["project"] = self.project_title(row);
+        self.host.stamp(&mut out);
         if let Some(id) = row["projectId"].as_str() {
             out["projectId"] = json!(id);
         }
         out
     }
 
-    async fn attention(&self, rows: &[Value], truncated: bool) -> Result<Value> {
+    async fn attention(&self, rows: &[(&Host, Value)], truncated: bool) -> Result<Value> {
         let active: Vec<_> = rows
             .iter()
-            .filter(|r| {
+            .filter(|(_, r)| {
                 matches!(
                     r["status"].as_str(),
                     Some("preparing" | "queued" | "starting" | "running" | "waiting")
@@ -489,7 +624,10 @@ impl Call<'_> {
         let tasks = active
             .iter()
             .take(60)
-            .map(|row| self.pending(row))
+            .map(|(host, row)| {
+                let call = self.at(host);
+                async move { call.answered(call.pending(row)).await }
+            })
             .collect::<Vec<_>>();
         let mut answers = stream::iter(tasks).buffered(CONCURRENCY);
         while let Some(answer) = answers.next().await {
@@ -574,7 +712,8 @@ impl Call<'_> {
         let mut out = self.summary(row);
         out["outcome"] = json!(outcome(row));
         if preview && string(&row["threadId"]).is_some() {
-            match self.tail(&row["threadId"], json!("messages"), 4, 300).await {
+            let tail = self.tail(&row["threadId"], json!("messages"), 4, 300);
+            match self.answered(tail).await {
                 Ok(data) => {
                     if let Some(text) = records(&data["items"])
                         .rev()
@@ -590,10 +729,11 @@ impl Call<'_> {
         }
         if updates {
             let mut messages = vec![];
-            if let Some(id) = string(&row["threadId"])
-                && let Err(e @ Failure::Message(_)) = self.updates(id, page, &mut messages).await
-            {
-                return Err(e);
+            if let Some(id) = string(&row["threadId"]) {
+                let updates = self.updates(id, page, &mut messages);
+                if let Err(e @ Failure::Message(_)) = self.answered(updates).await {
+                    return Err(e);
+                }
             }
             messages.reverse();
             out["updates"] = json!(messages);
@@ -616,7 +756,7 @@ impl Call<'_> {
             if index == 0 {
                 remove(&mut args, &["runLimit"]);
                 for run in records(&data["recentRuns"]) {
-                    if time(&run["completedAt"]).is_some_and(|t| t > page.since)
+                    if page.is_new(self.host, &run["completedAt"])
                         && let Some(id) = run["runId"].as_str()
                     {
                         settled.insert(id.to_owned());
@@ -625,7 +765,7 @@ impl Call<'_> {
             }
             let mut relevant = false;
             for item in records(&data["items"]).rev() {
-                let updated = time(&item["updatedAt"]).is_some_and(|t| t > page.since);
+                let updated = page.is_new(self.host, &item["updatedAt"]);
                 let in_run = item["runId"].as_str().is_some_and(|r| settled.contains(r));
                 relevant |= updated || in_run;
                 if item["type"] != "dynamic_tool"
@@ -752,6 +892,34 @@ mod tests {
             true,
         )
         .unwrap();
-        assert!(page.advance(&[], true, true, None).is_none());
+        assert!(page.advance(&[], &[], &[], true, true, None).is_none());
+    }
+
+    #[test]
+    fn a_machine_that_did_not_answer_keeps_its_place() {
+        let entry = fleet::environments(&json!({"b78d0fa1-5f91-4561-8341-7d47a94559d5": {}}));
+        let linked = Host::linked(entry.unwrap().remove(0));
+        let hosts = [&Host::default(), &linked];
+        let read = |saved| Page::new(&json!({}), None, Some(saved), true).unwrap();
+        let start = InboxCursor {
+            cursor_ms: 1_000_000,
+            reported_keys: vec![],
+        };
+
+        // Two checks without the machine, then one with it.
+        let first = read(start).advance(&[], &hosts, &hosts[1..], true, true, None);
+        let second = read(first.unwrap()).advance(&[], &hosts, &hosts[1..], true, true, None);
+        let page = read(second.unwrap());
+        assert!(page.since(hosts[0]) > 1_000_000);
+        assert_eq!(page.since(&linked), 1_000_000 - SKEW_MS);
+
+        // Its outcome is reported once, although the next check looks a minute further back.
+        let row = json!({"threadId":"thread","updatedAt":iso(page.checked).unwrap()});
+        let shown = [(&linked, row.clone())];
+        let third = page.advance(&shown, &hosts, &[], true, true, None).unwrap();
+        let page = read(third);
+        assert!(page.is_new(&linked, &row["updatedAt"]));
+        assert_eq!(page.reported, [key(&linked, &row)]);
+        assert!(page.away.is_empty());
     }
 }

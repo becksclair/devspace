@@ -13,7 +13,10 @@ The Rust tests read the checked-in tool snapshot and sanitized contract samples.
 The synthetic suite starts FakeT3, its temporary CLI and a Rust example process.
 It compares the registered TypeScript MCP descriptors with Rust online and offline,
 normalizing the order of required properties. It also exercises the shared bridge
-checks, S1–S11 and event cursor behavior. It needs no running T3, user workspace,
+checks, S1–S11 and event cursor behavior. `fleet.ts` runs the bridge against
+two linked FakeT3 machines and a third that is linked but not in `t3.environments`:
+merged lists, links, placement, pinning, lost replies, absent machines and the inbox.
+It needs no running T3, user workspace,
 production credentials or paid turns. Run the existing TypeScript checks too
 (`bun run verify`) while both implementations are shipped.
 

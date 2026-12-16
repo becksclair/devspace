@@ -139,6 +139,16 @@ interface EnvironmentLinkRecord {
   access: string;
   expiresAt: string;
   lastError: string | null;
+  /** The T3 Code that answers a call with this `environmentId`. */
+  peer: FakeT3 | null;
+}
+
+/** What `t3_environment_read` reports of a machine, in the units of real T3. */
+interface MachineLoad {
+  cpuCount: number;
+  cpuUsedPercent: number | null;
+  memoryAvailableGb: number;
+  memoryTotalGb: number;
 }
 
 type ScheduledRunStatus = "never" | "running" | "succeeded" | "failed";
@@ -313,6 +323,7 @@ const STALE_SESSION_MESSAGE =
 const NOT_IN_THREAD = "this MCP client is not running inside a T3 thread.";
 const OTHER_ENVIRONMENT_HINT =
   " Thread ids belong to one environment: for a thread on a linked one, find it with `t3_environment_links` and pass its `environmentId` to a tool that takes one.";
+const peerFailure = (message: string): CallToolResult => failure("environment_unavailable", message);
 const LINKS_NOT_LISTED = "Not listed: not linked yet. Call t3_environment_link with a hint from the user's words.";
 const PULL_REQUEST_PAGE_SIZE = 50;
 const PULL_REQUEST_URL = /^https:\/\/([^/]+)\/([^/]+\/[^/]+)\/pull\/(\d+)\/?$/;
@@ -875,7 +886,7 @@ export class FakeT3 {
   private readonly sleepScaleMs: number;
   private readonly completionDelayMs: number;
   private readonly tokenTtlSeconds: number;
-  private readonly environmentId = randomUUID();
+  readonly environmentId = randomUUID();
   private readonly toolsList: SnapshotTool[];
   private readonly toolsByName: Map<string, SnapshotTool>;
   private readonly secrets: string[] = [];
@@ -900,6 +911,14 @@ export class FakeT3 {
   private readonly pullRequestChecks = new Map<string, PullRequestChecksState>();
   private readonly contextTransfers: ContextTransferRecord[] = [];
   private readonly environmentLinks: EnvironmentLinkRecord[] = [];
+  private machineLabel = "fixture";
+  private machineLoad: MachineLoad = {
+    cpuCount: 8,
+    cpuUsedPercent: 20,
+    memoryAvailableGb: 16,
+    memoryTotalGb: 32,
+  };
+  private readonly lostPeerReplies = new Set<string>();
   private linkCounter = 0;
   private readonly idempotent = new Map<string, JsonObject>();
   private readonly waiters = new Set<() => void>();
@@ -1032,6 +1051,22 @@ export class FakeT3 {
     if (!project) throw new Error(`FakeT3.renameProject: unknown project ${projectId}`);
 
     project.title = title;
+  }
+
+  /** Makes T3 fail to read a project's git remote, as when git times out, until given one again. */
+  setProjectRemote(projectId: string, remoteUrl: string | null): void {
+    const project = this.projects.get(projectId);
+    if (!project) throw new Error(`FakeT3.setProjectRemote: unknown project ${projectId}`);
+
+    project.remoteUrl = remoteUrl;
+  }
+
+  /** Archives or restores a project in the T3 app, which DevSpace's own tools do not offer. */
+  archiveProject(projectId: string, archived = true): void {
+    const project = this.projects.get(projectId);
+    if (!project) throw new Error(`FakeT3.archiveProject: unknown project ${projectId}`);
+
+    project.archivedAt = archived ? nowIso() : null;
   }
 
   /** The project row exactly as `t3_project_list` shows it, or `undefined` once removed or deleted. */
@@ -1190,21 +1225,43 @@ export class FakeT3 {
     return this.sortedLinks(this.controlThread(threadId)).map((link) => this.pullRequestEntry(link));
   }
 
-  /** Adds a linked environment (another machine) to `t3_environment_links`. */
-  addEnvironmentLink(input: { label: string; status?: "reachable" | "unreachable" | "expired" }): {
+  /**
+   * Adds a linked environment (another machine) to `t3_environment_links`. With `peer`, calls that
+   * name it run on that fake, as T3 forwards them.
+   */
+  addEnvironmentLink(input: { label: string; status?: EnvironmentLinkRecord["status"]; peer?: FakeT3 }): {
     environmentId: string;
   } {
     const link: EnvironmentLinkRecord = {
-      environmentId: randomUUID(),
+      environmentId: input.peer?.environmentId ?? randomUUID(),
       label: input.label,
       status: input.status ?? "reachable",
       access: "full-access",
       expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
       lastError: input.status === "unreachable" ? "The linked environment did not answer." : null,
+      peer: input.peer ?? null,
     };
     this.environmentLinks.push(link);
 
     return { environmentId: link.environmentId };
+  }
+
+  setLinkStatus(environmentId: string, status: EnvironmentLinkRecord["status"]): void {
+    const link = this.environmentLinks.find((candidate) => candidate.environmentId === environmentId);
+    if (!link) throw new Error(`FakeT3.setLinkStatus: unknown environment ${environmentId}`);
+
+    link.status = status;
+  }
+
+  setMachine(input: { label?: string } & Partial<MachineLoad>): void {
+    const { label, ...load } = input;
+    this.machineLabel = label ?? this.machineLabel;
+    this.machineLoad = { ...this.machineLoad, ...load };
+  }
+
+  /** Runs the next forwarded `tool` call on its machine, then loses the reply between the two T3s. */
+  loseNextPeerReply(tool: string): void {
+    this.lostPeerReplies.add(tool);
   }
 
   /** Adds a pending user question to the thread's active run (starting a running turn if there is none). */
@@ -1779,6 +1836,12 @@ export class FakeT3 {
       const session = entry ? this.sessions.get(entry.authSessionId) : undefined;
       this.calls.push({ tool: name, args: structuredClone(args), label: session?.label ?? "" });
 
+      const runner = name === "t3_environment_links" ? this : this.runnerFor(args);
+      if ("refusal" in runner) return peerFailure(runner.refusal);
+
+      if (runner !== this) runner.calls.push({ tool: name, args: structuredClone(args), label: "peer" });
+      if (name === "t3_environment_read") return ok(runner.environmentRead());
+
       const tool = this.toolsByName.get(name);
       if (!tool) throw rpcError(ProtocolErrorCode.InvalidParams, `Tool '${name}' not found`);
 
@@ -1791,15 +1854,23 @@ export class FakeT3 {
       };
       ctx.mcpReq.signal.addEventListener("abort", onCancelled, { once: true });
       try {
-        result = ok(
-          await this.callTool(name, args, { clientId: session?.clientId ?? "unknown", signal: ctx.mcpReq.signal }),
-        );
+        const answer = await runner.callTool(name, args, {
+          clientId: session?.clientId ?? "unknown",
+          signal: ctx.mcpReq.signal,
+        });
+        result = ok(runner === this ? answer : runner.forPeer(name, answer));
       } catch (error) {
         if (error instanceof TextFailure) result = { isError: true, content: [{ type: "text", text: error.message }] };
         else if (error instanceof ToolFailure) result = failure(error.code, error.message);
         else throw error;
       } finally {
         ctx.mcpReq.signal.removeEventListener("abort", onCancelled);
+      }
+
+      if (runner !== this && this.lostPeerReplies.delete(name)) {
+        return peerFailure(
+          "The connection to the linked environment dropped before its reply arrived. The call may still have run there. Retry a read once. Do not repeat a send or launch unless reading there shows it did not arrive; if you cannot tell, tell the user the outcome is unknown.",
+        );
       }
 
       const hold = this.holds.get(name);
@@ -1818,6 +1889,58 @@ export class FakeT3 {
     });
 
     return server;
+  }
+
+  /** The T3 Code that `environmentId` names, as T3 forwards a call. Removes it from `args`. */
+  private runnerFor(args: JsonObject): FakeT3 | { refusal: string } {
+    const target = optString(args.environmentId);
+    delete args.environmentId;
+    if (target === undefined || target === this.environmentId) return this;
+
+    const link = this.environmentLinks.find((candidate) => candidate.environmentId === target);
+    if (!link?.peer)
+      return { refusal: `This environment is not linked to ${target}. t3_environment_links lists the linked ones.` };
+    if (link.status === "expired") {
+      const { label } = link;
+
+      return { refusal: `The link to ${label} expired. Link it again with a new pairing code from ${label}.` };
+    }
+    if (link.status === "unreachable")
+      return { refusal: `${link.label} did not answer at https://${link.label}.example.invalid.` };
+
+    return link.peer;
+  }
+
+  /** An answer as T3 gives it to a linked T3: thread links are Markdown chips with the ID unescaped. */
+  private forPeer<T>(tool: string, answer: T): T {
+    const prefix = this.link("");
+    const chip = (key: string, value: unknown) => {
+      if (key !== "link" || typeof value !== "string" || !value.startsWith(prefix)) return value;
+
+      const id = decodeURIComponent(value.slice(prefix.length));
+
+      const href = `t3-thread://v2/${this.environmentId}/${id}`;
+
+      // T3 leaves the title out of some answers.
+      return tool === "run_scheduled_task_now" ? `<${href}>` : `[${this.threads.get(id)?.title ?? ""}](${href})`;
+    };
+
+    return JSON.parse(JSON.stringify(answer, chip)) as T;
+  }
+
+  private environmentRead(): JsonObject {
+    return {
+      environmentId: this.environmentId,
+      label: this.machineLabel,
+      serverVersion: SERVER_INFO.version,
+      platform: { os: "linux", arch: "x64" },
+      preferences: {},
+      machine: {
+        pressure: { memory: "none", cpu: "none", io: "none", disk: "none" },
+        ...this.machineLoad,
+        diskFreeGb: 100,
+      },
+    };
   }
 
   private async callTool(name: string, args: JsonObject, context: CallContext): Promise<JsonObject> {
@@ -1887,7 +2010,7 @@ export class FakeT3 {
       case "t3_environment_links":
         return {
           environmentId: this.environmentId,
-          links: this.environmentLinks.map((link) => ({ ...link })),
+          links: this.environmentLinks.map(({ peer: _peer, ...link }) => link),
           notListed: LINKS_NOT_LISTED,
         };
       default:
