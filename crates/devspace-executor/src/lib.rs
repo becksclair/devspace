@@ -1,0 +1,229 @@
+mod config;
+mod contract;
+mod discovery;
+mod files;
+mod process;
+mod review;
+mod terminal;
+mod workspace;
+
+pub use config::Config;
+pub use contract::{PROTOCOL_MAJOR, TOOL_CONTRACT_HASH, TOOL_NAMES, validate};
+pub use discovery::autoload_skills;
+
+use anyhow::{Context, Result, ensure};
+use chrono::{DateTime, SecondsFormat, Utc};
+use rusqlite::Connection;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    fs,
+    sync::{Arc, Mutex, RwLock, Weak},
+    time::{Duration, Instant},
+};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Clone)]
+pub struct Executor(Arc<Core>);
+
+#[derive(Default)]
+struct WorkspaceLocks {
+    lifecycle: RwLock<()>,
+    review: Mutex<()>,
+}
+
+struct Core {
+    config: Config,
+    workspaces: Mutex<HashMap<String, Weak<WorkspaceLocks>>>,
+    checkout_registration: Mutex<()>,
+    terminal: Mutex<terminal::Backend>,
+    edits: Mutex<()>,
+    skills: Mutex<HashMap<String, discovery::Skills>>,
+}
+
+impl Executor {
+    pub fn new(config: Config) -> Result<Self> {
+        ensure!(
+            config.maintenance_interval_seconds > 0
+                && config.checkout_idle_ttl_seconds > 0
+                && config.isolated_idle_ttl_seconds > 0
+                && config.closed_session_ttl_seconds > 0,
+            "Invalid maintenance policy"
+        );
+        fs::create_dir_all(&config.state)?;
+        let interval = Duration::from_secs(config.maintenance_interval_seconds);
+        let core = Arc::new(Core {
+            config,
+            workspaces: Mutex::default(),
+            checkout_registration: Mutex::default(),
+            terminal: Mutex::default(),
+
+            edits: Mutex::new(()),
+            skills: Mutex::default(),
+        });
+        let db = core.database()?;
+        db.pragma_update(None, "journal_mode", "WAL")?;
+        workspace::migrate(&db)?;
+        db.execute_batch(include_str!("terminal.sql"))?;
+        let weak = Arc::downgrade(&core);
+        tokio::spawn(async move {
+            while let Some(core) = weak.upgrade() {
+                if !matches!(Executor(core).maintenance(Utc::now()).await, Ok(())) {
+                    eprintln!("DevSpace maintenance failed");
+                }
+                tokio::time::sleep(interval).await;
+            }
+        });
+        Ok(Self(core))
+    }
+
+    pub async fn maintenance(&self, now: DateTime<Utc>) -> Result<()> {
+        let core = self.0.clone();
+        tokio::task::spawn_blocking(move || {
+            core.workspaces
+                .lock()
+                .unwrap()
+                .retain(|_, lease| lease.strong_count() > 0);
+            let db = core.database()?;
+            core.terminal
+                .lock()
+                .unwrap()
+                .maintenance(&core.config, &db, now)?;
+            core.maintain_workspaces(&db, now)?;
+            db.execute_batch("PRAGMA wal_checkpoint(PASSIVE)")?;
+            Ok(())
+        })
+        .await?
+    }
+
+    pub async fn execute(
+        &self,
+        tool: &str,
+        args: Value,
+        request_id: &str,
+        cancel: CancellationToken,
+    ) -> Result<Value> {
+        ensure!(
+            (1..=128).contains(&request_id.encode_utf16().count()),
+            "requestId must be 1-128 characters"
+        );
+        let args = validate(tool, args)?;
+        let core = self.0.clone();
+        let name = tool.to_owned();
+        let started = Instant::now();
+        let signal = cancel.child_token();
+        let _guard = signal.clone().drop_guard();
+        let result =
+            tokio::task::spawn_blocking(move || core.dispatch(&name, &args, &signal)).await?;
+        eprintln!(
+            "{}",
+            json!({"event":"tool_call","tool":tool,"success":result.as_ref().is_ok_and(|r|r["isError"]!=true),"durationMs":started.elapsed().as_millis()})
+        );
+        result
+    }
+}
+
+impl Core {
+    fn database(&self) -> Result<Connection> {
+        let db = Connection::open(self.config.state.join("devspace.sqlite"))?;
+        db.pragma_update(None, "foreign_keys", true)?;
+        Ok(db)
+    }
+
+    // Never hold the map lock across filesystem work or SQLite operations.
+    fn locks(&self, id: &str) -> Arc<WorkspaceLocks> {
+        let mut map = self.workspaces.lock().unwrap();
+        let weak = map.entry(id.to_owned()).or_default();
+        weak.upgrade().unwrap_or_else(|| {
+            let locks = Arc::new(WorkspaceLocks::default());
+            *weak = Arc::downgrade(&locks);
+            locks
+        })
+    }
+
+    fn dispatch(&self, tool: &str, a: &Value, cancel: &CancellationToken) -> Result<Value> {
+        let db = self.database()?;
+        ensure!(!cancel.is_cancelled(), "Request cancelled");
+        if tool == "open_workspace" {
+            return self.open(&db, a);
+        }
+        let id = field(a, "workspaceId");
+        let locks = self.locks(id);
+        if tool == "close_workspace" {
+            let exclusive = locks.lifecycle.try_write();
+            let w = self.session(&db, id)?;
+            return self.close(&db, &w, exclusive.is_err());
+        }
+        let _lease = locks
+            .lifecycle
+            .try_read()
+            .map_err(|_| anyhow::anyhow!("Workspace is closing: {id}"))?;
+        let w = if tool == "terminal_close" {
+            self.session(&db, id)?
+        } else {
+            self.restore(&db, id)?
+        };
+        db.execute(
+            "UPDATE workspace_sessions SET last_used_at=? WHERE id=?",
+            (&now(), id),
+        )?;
+        ensure!(!cancel.is_cancelled(), "Request cancelled");
+        match tool {
+            "workspace_status" => self.status(&db, &w, &locks),
+            "show_changes" => {
+                let _guard = locks.review.lock().unwrap();
+                review::changes(&self.config, &w, a)
+            }
+            "run_shell" => {
+                let cwd = w.cwd(&self.config, a)?;
+                Ok(self
+                    .config
+                    .shell_tool(&cwd, a, cancel)
+                    .unwrap_or_else(error))
+            }
+            name if name.starts_with("terminal_") => {
+                self.terminal
+                    .lock()
+                    .unwrap()
+                    .execute(&self.config, &db, &w, tool, a)
+            }
+            _ => self.file_tool(&w, tool, a, cancel),
+        }
+    }
+}
+
+fn now() -> String {
+    timestamp(Utc::now())
+}
+fn timestamp(t: DateTime<Utc>) -> String {
+    t.to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+fn digest(data: impl AsRef<[u8]>) -> String {
+    Sha256::digest(data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+fn field<'a>(a: &'a Value, key: &str) -> &'a str {
+    a[key].as_str().unwrap_or_default()
+}
+fn text(s: impl AsRef<str>) -> Value {
+    json!({"content":[{"type":"text","text":s.as_ref()}]})
+}
+fn response(s: impl AsRef<str>, mut structured: Value) -> Value {
+    if let Some(map) = structured.as_object_mut() {
+        map.retain(|_, v| !v.is_null());
+    }
+    let mut result = text(s);
+    result["structuredContent"] = structured;
+    result
+}
+fn error(e: anyhow::Error) -> Value {
+    let mut r = text(e.to_string());
+    r["isError"] = json!(true);
+    r
+}
+fn path_str(path: &std::path::Path) -> Result<&str> {
+    path.to_str().context("Expected UTF-8 path")
+}

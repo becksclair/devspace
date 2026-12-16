@@ -1,0 +1,381 @@
+{
+  "hash": "sha256:1be0cd6c49b04de65a51adaf67bbb88769c56bb6091cd252a61ec86feb8fc5e9",
+  "names": [
+    "open_workspace",
+    "workspace_status",
+    "close_workspace",
+    "read_file",
+    "multi_read",
+    "write_file",
+    "edit_file",
+    "grep_files",
+    "find_files",
+    "list_directory",
+    "run_shell",
+    "terminal_start",
+    "terminal_read",
+    "terminal_write",
+    "terminal_resize",
+    "terminal_status",
+    "terminal_close",
+    "show_changes"
+  ],
+  "schemas": {
+    "open_workspace": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["checkout", "worktree", "isolated"]
+        },
+        "baseRef": {
+          "type": "string"
+        },
+        "create": {
+          "type": "boolean"
+        },
+        "fresh": {
+          "type": "boolean"
+        }
+      },
+      "required": ["path"]
+    },
+    "workspace_status": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        }
+      },
+      "required": ["workspaceId"]
+    },
+    "close_workspace": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        }
+      },
+      "required": ["workspaceId"]
+    },
+    "read_file": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": ["workspaceId", "path"]
+    },
+    "multi_read": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        },
+        "reads": {
+          "minItems": 1,
+          "maxItems": 20,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "offset": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "limit": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": ["path"]
+          }
+        },
+        "maxBytesPerFile": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 2000000
+        },
+        "maxTotalBytes": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 10000000
+        }
+      },
+      "required": ["workspaceId", "reads"]
+    },
+    "write_file": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": ["workspaceId", "path", "content"]
+    },
+    "edit_file": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "edits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "oldText": {
+                "type": "string"
+              },
+              "newText": {
+                "type": "string"
+              }
+            },
+            "required": ["oldText", "newText"]
+          }
+        }
+      },
+      "required": ["workspaceId", "path", "edits"]
+    },
+    "grep_files": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "include": {
+          "type": "string"
+        }
+      },
+      "required": ["workspaceId", "pattern"]
+    },
+    "find_files": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": ["workspaceId", "pattern"]
+    },
+    "list_directory": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": ["workspaceId", "path"]
+    },
+    "run_shell": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string"
+        },
+        "workingDirectory": {
+          "type": "string"
+        },
+        "timeout": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 300
+        }
+      },
+      "required": ["workspaceId", "command"]
+    },
+    "terminal_start": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1
+        },
+        "workingDirectory": {
+          "type": "string"
+        },
+        "cols": {
+          "type": "integer",
+          "minimum": 40,
+          "maximum": 400
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 200
+        },
+        "shellMode": {
+          "type": "string",
+          "enum": ["service", "login"]
+        },
+        "retainOnWorkspaceClose": {
+          "type": "boolean"
+        }
+      },
+      "required": ["workspaceId", "command"]
+    },
+    "terminal_read": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        },
+        "terminalId": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["screen", "history"]
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000
+        }
+      },
+      "required": ["workspaceId", "terminalId"]
+    },
+    "terminal_write": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        },
+        "terminalId": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "keys": {
+          "maxItems": 32,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "submit": {
+          "type": "boolean"
+        }
+      },
+      "required": ["workspaceId", "terminalId"]
+    },
+    "terminal_resize": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        },
+        "terminalId": {
+          "type": "string"
+        },
+        "cols": {
+          "type": "integer",
+          "minimum": 40,
+          "maximum": 400
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 200
+        }
+      },
+      "required": ["workspaceId", "terminalId", "cols", "rows"]
+    },
+    "terminal_status": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        },
+        "terminalId": {
+          "type": "string"
+        }
+      },
+      "required": ["workspaceId"]
+    },
+    "terminal_close": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        },
+        "terminalId": {
+          "type": "string"
+        },
+        "force": {
+          "type": "boolean"
+        }
+      },
+      "required": ["workspaceId", "terminalId"]
+    },
+    "show_changes": {
+      "type": "object",
+      "properties": {
+        "workspaceId": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string",
+          "enum": ["last_shown", "workspace_open"]
+        },
+        "markReviewed": {
+          "type": "boolean"
+        }
+      },
+      "required": ["workspaceId"]
+    }
+  }
+}

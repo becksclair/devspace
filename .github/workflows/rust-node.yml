@@ -1,0 +1,47 @@
+name: Rust node
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  parity:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.0
+      - name: Install test dependencies
+        run: |
+          if ! command -v tmux; then
+            if [ "$RUNNER_OS" = macOS ]; then
+              brew install tmux
+            else
+              sudo apt-get update
+              sudo apt-get install -y tmux
+            fi
+          fi
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          bun install --frozen-lockfile
+      - name: Check native code
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          cargo test --workspace --locked
+      - name: Exercise the release node through the TypeScript gateway
+        env:
+          DEVSPACE_SOURCE_COMMIT: ${{ github.sha }}
+        run: |
+          cargo build --locked --release --bin devspace
+          node --import tsx scripts/rust-node/parity.mjs
