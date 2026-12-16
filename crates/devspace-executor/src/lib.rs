@@ -112,14 +112,40 @@ impl Executor {
         let core = self.0.clone();
         let name = tool.to_owned();
         let started = Instant::now();
+        // Keep only generated IDs and counts. Both arguments and failure text
+        // can contain paths, credentials, or command output.
+        let workspace = field(&args, "workspaceId")
+            .strip_prefix("ws_")
+            .and_then(|id| uuid::Uuid::try_parse(id).ok());
+        let command_length = args["command"].as_str().map(|s| s.encode_utf16().count());
         let signal = cancel.child_token();
         let _guard = signal.clone().drop_guard();
         let result =
             tokio::task::spawn_blocking(move || core.dispatch(&name, &args, &signal)).await?;
-        eprintln!(
-            "{}",
-            json!({"event":"tool_call","tool":tool,"success":result.as_ref().is_ok_and(|r|r["isError"]!=true),"durationMs":started.elapsed().as_millis()})
-        );
+        let failure = match &result {
+            Ok(r) if r["isError"] != true => None,
+            _ if cancel.is_cancelled() => Some("cancelled"),
+            Ok(_) => Some("tool_error"),
+            Err(_) => Some("execution_error"),
+        };
+        let mut event = json!({
+            "ts": now(),
+            "level": if failure.is_some() { "warn" } else { "info" },
+            "event": "tool_call",
+            "tool": tool,
+            "success": failure.is_none(),
+            "durationMs": started.elapsed().as_millis(),
+        });
+        if let Some(id) = workspace {
+            event["workspaceId"] = json!(format!("ws_{id}"));
+        }
+        if let Some(len) = command_length {
+            event["commandLength"] = json!(len);
+        }
+        if let Some(label) = failure {
+            event["error"] = json!(label);
+        }
+        eprintln!("{event}");
         result
     }
 }

@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import Database from "better-sqlite3";
 import { createGatewayServer } from "../../src/server.ts";
@@ -88,6 +89,7 @@ let child, hello, server, gateway, session, url;
 let fault;
 let sequence = 0;
 const calls = new Set();
+const toolLogs = [];
 const access = randomUUID();
 const protocolVersion = "2025-03-26";
 
@@ -120,6 +122,14 @@ async function start(ts = false) {
     { env, stdio: ["ignore", "ignore", "pipe"] },
   );
   let log = "";
+  if (!ts) {
+    createInterface({ input: child.stderr }).on("line", (line) => {
+      if (line.startsWith("{")) {
+        const entry = JSON.parse(line);
+        if (entry.event === "tool_call") toolLogs.push(entry);
+      }
+    });
+  }
   child.stderr.on("data", (chunk) => {
     log = (log + chunk).slice(-2000);
   });
@@ -302,6 +312,7 @@ async function wireTests(workspaceId) {
     401,
   );
 
+  toolLogs.length = 0;
   const op = envelope("run_shell", { workspaceId, command: "printf x >> executions; sleep 0.2; printf done" });
   for (const [patch, code] of [
     [{ machineId: "wrong" }, "identity_mismatch"],
@@ -321,6 +332,33 @@ async function wireTests(workspaceId) {
   assert.equal(readFileSync(join(project, "executions"), "utf8"), "x");
   assert.equal((await post({ ...op, arguments: { workspaceId, command: "false" } })).error.code, "request_id_conflict");
   assert.equal((await post(op, "cancel")).state, "completed");
+
+  await post(envelope("read_file", { workspaceId: "ws_log-payload", path: join(root, "missing") }));
+  const command = "printf log-payload; exit 7";
+  const failed = await post(envelope("run_shell", { workspaceId, command }));
+  assert.equal(failed.result.isError, true);
+
+  await eventually(() => toolLogs.some((entry) => entry.tool === "run_shell" && !entry.success));
+  const shellLogs = toolLogs.filter((entry) => entry.tool === "run_shell");
+  for (const success of [true, false]) {
+    const entry = shellLogs.find((row) => row.success === success);
+    assert.ok(entry);
+    assert.equal(entry.workspaceId, workspaceId);
+    assert.equal(entry.level, success ? "info" : "warn");
+    assert.equal(new Date(entry.ts).toISOString(), entry.ts);
+    assert.ok(entry.durationMs >= 0);
+
+    if (!success) {
+      assert.equal(entry.error, "tool_error");
+      assert.equal(entry.commandLength, command.length);
+    }
+  }
+  const rejected = toolLogs.find((entry) => entry.tool === "read_file" && entry.error === "execution_error");
+  assert.ok(rejected);
+  assert.equal(rejected.workspaceId, undefined);
+
+  const logs = JSON.stringify(toolLogs);
+  for (const value of [root, token, "log-payload", "printf"]) assert.ok(!logs.includes(value));
 
   const slow = envelope("run_shell", { workspaceId, command: "touch running; sleep 1; touch leaked" });
   const pending = post(slow);
