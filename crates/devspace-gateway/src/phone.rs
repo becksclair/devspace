@@ -146,13 +146,24 @@ pub fn clean_arguments(tool: &str, args: Map<String, Value>) -> Map<String, Valu
             ],
         )),
         ("capture_screen", _) if on_phone => Some((true, &["surface", "backend"])),
-        ("list_resources", _) if on_phone => Some((
+        ("list_resources", _) if on_phone && text("resource") == "devices" => Some((
             true,
             &[
                 "surface",
                 "resource",
                 "include_system",
                 "include_mdns",
+                "filter",
+                "limit",
+                "query",
+            ],
+        )),
+        ("list_resources", _) if on_phone => Some((
+            true,
+            &[
+                "surface",
+                "resource",
+                "include_system",
                 "filter",
                 "limit",
                 "query",
@@ -355,7 +366,10 @@ mod tests {
 
     #[test]
     fn gestures_keep_their_point_and_timing() {
-        for (operation, timing) in [("long_press", "duration_ms"), ("double_tap", "interval_ms")] {
+        for (operation, timing, other) in [
+            ("long_press", "duration_ms", "interval_ms"),
+            ("double_tap", "interval_ms", "duration_ms"),
+        ] {
             let gesture = json!({"operation": operation, "session_id": "s", "appshot_id": "a",
                 "phone_snapshot_id": "p", "use_device_coordinates": false, "x": 0, "y": 7});
             assert_eq!(clean("phone_pointer", gesture.clone()), gesture);
@@ -367,22 +381,31 @@ mod tests {
             let mut noisy = timed.clone();
             noisy["serial"] = json!("r");
             noisy["end_x"] = json!(3);
-            noisy["text"] = json!("t");
+            noisy[other] = json!(5);
             assert_eq!(clean("phone_pointer", noisy), timed);
         }
     }
 
     #[test]
-    fn listing_phones_keeps_the_choice_to_search_the_network() {
-        let list = json!({"surface": "phone", "resource": "devices"});
-        assert_eq!(clean("list_resources", list.clone()), list);
+    fn only_listing_devices_takes_the_choice_to_search_the_network() {
+        for resource in ["devices", "apps", "current_app"] {
+            let list = json!({"surface": "phone", "resource": resource, "session_id": "s"});
+            assert_eq!(clean("list_resources", list.clone()), list);
 
-        for include in [true, false] {
-            let mut chosen = list.clone();
-            chosen["include_mdns"] = json!(include);
-            let mut noisy = chosen.clone();
-            noisy["window_id"] = json!(1);
-            assert_eq!(clean("list_resources", noisy), chosen);
+            for include in [true, false] {
+                let mut chosen = list.clone();
+                chosen["include_mdns"] = json!(include);
+                let expected = if resource == "devices" {
+                    &chosen
+                } else {
+                    &list
+                };
+                assert_eq!(
+                    clean("list_resources", chosen.clone()),
+                    *expected,
+                    "{resource}"
+                );
+            }
         }
     }
 
