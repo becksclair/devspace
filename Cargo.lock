@@ -377,6 +377,7 @@ version = "2.0.2"
 dependencies = [
  "anyhow",
  "axum",
+ "devspace-cli",
  "devspace-executor",
  "devspace-gateway",
  "serde",
@@ -386,6 +387,27 @@ dependencies = [
  "tokio",
  "tokio-util",
  "uuid",
+]
+
+[[package]]
+name = "devspace-cli"
+version = "2.0.2"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64",
+ "chrono",
+ "devspace-gateway",
+ "getrandom 0.4.4",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "url",
 ]
 
 [[package]]

@@ -14,6 +14,11 @@ tokio.workspace = true
 tokio-util.workspace = true
 uuid.workspace = true
 axum = "0.8"
+devspace-cli = { path = "../devspace-cli" }
 devspace-executor = { path = "../devspace-executor" }
 devspace-gateway = { path = "../devspace-gateway" }
 subtle = "2"
+
+[[test]]
+name = "commands"
+path = "../../scripts/rust-cli/commands.rs"
