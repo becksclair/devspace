@@ -51,3 +51,9 @@ audience, issuer, expiration and reserved identity prefixes.
 For a mismatched Events `Mcp-Name`, the reference returns HTTP 200 with JSON-RPC code `-32043`.
 The native kit returns HTTP 400 with `-32020`. Both outcomes are asserted separately. Client registration,
 legacy refresh and subscription continuity are outside this comparison.
+
+The TypeScript router skips `terminal` and `terminals`, leaving the executor's workspace ID in
+`terminal_status`. It can also rewrite a structured result whose entire value equals that ID.
+The native router maps `workspaceId` and `executorWorkspaceId` fields even inside terminal records,
+preserves ordinary result strings, and retains the reference's workspace lifecycle text substitutions.
+The gateway router tests cover these edge cases separately.
