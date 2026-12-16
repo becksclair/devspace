@@ -115,14 +115,26 @@ async fn callback(
 }
 
 /// The issuer's answers by grant id. A missing one is an outage.
-type Grants = Arc<Mutex<HashMap<String, bool>>>;
+type Grants = Arc<Mutex<HashMap<String, Status>>>;
+
+#[derive(Clone)]
+enum Status {
+    Active(bool),
+    /// Reports that it was asked and never answers.
+    Silent(Arc<Notify>),
+}
 
 async fn grant_status(
     State(grants): State<Grants>,
     Form(request): Form<HashMap<String, String>>,
 ) -> Response {
-    match grants.lock().unwrap().get(&request["grant_id"]) {
-        Some(active) => Json(json!({ "active": active })).into_response(),
+    let status = grants.lock().unwrap().get(&request["grant_id"]).cloned();
+    match status {
+        Some(Status::Active(active)) => Json(json!({ "active": active })).into_response(),
+        Some(Status::Silent(asked)) => {
+            asked.notify_one();
+            std::future::pending().await
+        }
         None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
@@ -626,9 +638,12 @@ async fn a_grant_delivers_waits_out_an_outage_and_stops_when_revoked() {
         issuer: f.issuer.clone(),
         grant_id: "g".into(),
     };
-    let status = |active: Option<bool>| match active {
-        Some(active) => _ = f.grants.lock().unwrap().insert("g".into(), active),
-        None => _ = f.grants.lock().unwrap().remove("g"),
+    let status = |active: Option<bool>| {
+        let mut grants = f.grants.lock().unwrap();
+        match active {
+            Some(active) => _ = grants.insert("g".into(), Status::Active(active)),
+            None => _ = grants.remove("g"),
+        }
     };
     let unconfirmed = f.subscribe(&owner, "hook", TtlRequest::Default).await;
     assert_eq!(unconfirmed.unwrap_err().code, -32000);
@@ -723,7 +738,7 @@ impl Outage {
     fn answer(&self, active: Option<bool>) {
         let mut grants = self.f.grants.lock().unwrap();
         match active {
-            Some(active) => _ = grants.insert("g".into(), active),
+            Some(active) => _ = grants.insert("g".into(), Status::Active(active)),
             None => _ = grants.remove("g"),
         }
     }
@@ -921,6 +936,45 @@ async fn a_post_interrupted_by_a_restart_repeats_its_webhook_id() {
     let posts = o.delivers(2).await;
     assert_eq!(posts[0].webhook_id, posts[1].webhook_id);
     assert_eq!(posts[0].body["data"], posts[1].body["data"]);
+}
+
+#[tokio::test]
+async fn a_later_held_wake_also_repeats_its_webhook_id() {
+    let mut o = Outage::new().await;
+    o.f.settle();
+    let release = o.f.callbacks.hold("hook");
+    o.answer(Some(true));
+    until("the first wake", || o.deliveries().len() == 1).await;
+    release.notify_one();
+    until("the second wake", || o.deliveries().len() == 2).await;
+    o.f.runtime.close().await;
+    o.f.callbacks.held.lock().unwrap().clear();
+    let directory = o.f.directory.path().to_owned();
+    o.restart(&directory);
+
+    let posts = o.delivers(3).await;
+    assert_ne!(posts[0].webhook_id, posts[1].webhook_id);
+    assert_eq!(posts[1].webhook_id, posts[2].webhook_id);
+}
+
+#[tokio::test]
+async fn a_restart_during_the_first_check_keeps_the_wake() {
+    let mut o = Outage::new().await;
+    o.answer(Some(true));
+    o.delivers(1).await;
+    until("the settled wake", || o.held().is_none()).await;
+
+    let asked = Arc::new(Notify::new());
+    let silent = Status::Silent(Arc::clone(&asked));
+    o.f.grants.lock().unwrap().insert("g".into(), silent);
+    o.f.settle();
+    asked.notified().await;
+    assert_eq!(o.held(), None);
+    o.answer(None);
+    o.close_and_restart().await;
+    assert!(o.held().is_some());
+    o.answer(Some(true));
+    o.delivers(2).await;
 }
 
 struct Handler;

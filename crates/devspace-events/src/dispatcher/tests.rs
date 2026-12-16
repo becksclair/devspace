@@ -6,10 +6,13 @@ use tokio::sync::Notify;
 use super::*;
 use crate::{
     principal::Principal,
+    subscriptions::{Subscriptions, TargetLocks},
+    target::TargetPolicy,
     testing::{
         Credentials, Receiver, T0, advance, authority, chain, clock, grant, inbox, milestone,
-        open_store, save, static_key, thread,
+        open_store, save, static_key, take_logs, thread,
     },
+    webhook::WebhookClient,
 };
 
 const QUIET: Duration = Duration::from_millis(1500);
@@ -273,6 +276,40 @@ async fn a_refused_delivery_is_dropped_and_gone_unsubscribes() {
     assert_eq!(f.store.webhook(&webhook.id).unwrap(), None);
 }
 
+/// The TypeScript server's log lines, which existing filters match.
+#[tokio::test(start_paused = true)]
+async fn deliveries_are_logged_like_the_typescript_server() {
+    take_logs();
+    let f = Fixture::new();
+    let id = f.inbox(chain("a"), "https://hooks.example/secret-path").id;
+    let line = |level: &str, outcome: &str, attempt: u64| {
+        json!({
+            "level": level, "message": "t3_webhook_delivered", "subscriptionId": id,
+            "host": "hooks.example", "outcome": outcome, "attempt": attempt,
+        })
+    };
+    let gone = json!({
+        "level": "INFO", "message": "t3_webhook_removed", "subscriptionId": id,
+        "host": "hooks.example", "reason": "gone",
+    });
+
+    for (answers, expected) in [
+        (vec![Some(200)], line("INFO", "accepted", 1)),
+        (
+            vec![Some(503), None, Some(200)],
+            line("INFO", "accepted", 3),
+        ),
+        (vec![Some(400)], line("INFO", "drop", 1)),
+        (vec![Some(500); 4], line("WARN", "failed", 4)),
+        (vec![Some(410)], gone),
+    ] {
+        f.receiver.answer(&answers);
+        f.settle("thread:a");
+        advance(secs(400)).await;
+        assert_eq!(take_logs(), [expected]);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn ended_authorization_deletes_without_sending() {
     let f = Fixture::new();
@@ -483,20 +520,28 @@ async fn a_held_wake_leaves_out_the_owners_answers() {
         resolved["requestId"] = json!(request_id);
         f.dispatcher.on_milestone(&resolved);
     };
+    // Recorded after the milestone arrived, so the next check drops it.
+    let answer = |request_id: &str| {
+        resolve(request_id);
+        let own = (request_id.to_owned(), grant("a").key());
+        f.self_actions.lock().unwrap().insert(own);
+    };
     f.settle("thread:a");
+    answer("ask:own:fired");
     advance(secs(2)).await;
-    resolve("ask:own");
     resolve("ask:other");
-    // Recorded after the milestone arrived, so the next recheck drops it.
-    f.self_actions
-        .lock()
-        .unwrap()
-        .insert(("ask:own".into(), grant("a").key()));
+    answer("ask:own:next");
     advance(secs(60)).await;
 
-    let (_, held) = f.store.held().unwrap().remove(0);
-    assert!(held.contains("run_settled") && held.contains("ask:other"));
-    assert!(!held.contains("ask:own"), "{held}");
+    let held = || f.store.held().unwrap().remove(0).1;
+    let before = held();
+    assert!(before.contains("run_settled") && before.contains("ask:other"));
+    assert!(!before.contains("ask:own"), "{before}");
+
+    // T3 remembers an answer for ten minutes, and an outage can last longer.
+    f.self_actions.lock().unwrap().clear();
+    advance(secs(120)).await;
+    assert_eq!(held(), before);
 }
 
 #[tokio::test(start_paused = true)]
@@ -508,4 +553,41 @@ async fn an_unreadable_held_wake_is_dropped() {
 
     assert!(f.store.held().unwrap().is_empty());
     assert_eq!(f.dispatcher.pending_count(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn subscribing_again_after_the_expiry_drops_the_waiting_wake() {
+    let f = Fixture::new();
+    let mut new = inbox(chain("a"), "https://hooks.example/outage");
+    new.expires_at_ms = Some(T0 + 100_000);
+    let id = save(&f.store, &new, T0).id;
+    let subscriptions = Subscriptions {
+        store: Arc::clone(&f.store),
+        dispatcher: f.dispatcher.clone(),
+        authority: authority(&f.credentials),
+        client: WebhookClient {
+            policy: TargetPolicy::new("https://devspace.example", None).unwrap(),
+            timeout: secs(5),
+        },
+        clock: Arc::clone(&f.clock),
+        max_per_owner: 10,
+        locks: TargetLocks::default(),
+    };
+    f.credentials.set("a", Liveness::Unknown);
+    f.settle("thread:a");
+
+    // Between two checks, so the expired row is still there.
+    advance(secs(110)).await;
+    assert_eq!(f.dispatcher.pending_count(), 1);
+    f.credentials.set("a", Liveness::Active);
+    let saved = subscriptions
+        .subscribe(new.target, new.secret, new.origin, new.filter, None)
+        .await;
+    assert_eq!(saved.ok().unwrap().webhook.id, id);
+    advance(secs(120)).await;
+    assert_eq!(f.receiver.count(), 0);
+
+    f.settle("thread:a");
+    advance(QUIET).await;
+    assert_eq!(f.receiver.count(), 1);
 }

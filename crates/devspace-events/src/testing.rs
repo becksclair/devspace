@@ -1,8 +1,9 @@
 //! Fixtures for this crate's unit tests.
 
 use std::{
+    cell::RefCell,
     collections::{HashMap, VecDeque},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Once},
     time::Duration,
 };
 
@@ -213,5 +214,45 @@ impl Poster for Receiver {
 
             answer.ok_or(PostError::Failed)
         })
+    }
+}
+
+thread_local! {
+    static LOGS: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The log events of this test's thread since the last call. The first call starts recording, for
+/// every thread: a callsite that another test reaches without a subscriber would stay disabled.
+pub fn take_logs() -> Vec<Value> {
+    static START: Once = Once::new();
+
+    START.call_once(|| {
+        tracing_subscriber::fmt()
+            .json()
+            .flatten_event(true)
+            .without_time()
+            .with_target(false)
+            .with_writer(|| LogWriter)
+            .init();
+        tracing::callsite::rebuild_interest_cache();
+    });
+
+    serde_json::Deserializer::from_slice(&LOGS.take())
+        .into_iter()
+        .map(Result::unwrap)
+        .collect()
+}
+
+struct LogWriter;
+
+impl std::io::Write for LogWriter {
+    fn write(&mut self, line: &[u8]) -> std::io::Result<usize> {
+        LOGS.with_borrow_mut(|logs| logs.extend(line));
+
+        Ok(line.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }

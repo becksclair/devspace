@@ -33,6 +33,7 @@ futures-util = "0.3"
 rmcp = { version = "=3.12.1", default-features = false }
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json"] }
 
 [[example]]
 name = "events-harness"

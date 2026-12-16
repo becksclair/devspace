@@ -247,7 +247,7 @@ impl Dispatcher {
             let Held { fired, next } = match serde_json::from_str(&held) {
                 Ok(held) => held,
                 Err(error) => {
-                    tracing::error!(subscription_id = %id, %error, "t3_webhook_held_unreadable");
+                    tracing::error!(subscriptionId = %id, %error, "t3_webhook_held_unreadable");
                     inner.store.hold(&id, None)?;
                     continue;
                 }
@@ -308,7 +308,7 @@ impl Inner {
             let settled = match self.deliver(&id, &cancel, &owner_key, fired).await {
                 Ok(settled) => settled,
                 Err(error) => {
-                    tracing::warn!(subscription_id = %id, %error, "t3_webhook_delivery_error");
+                    tracing::warn!(subscriptionId = %id, %error, "t3_webhook_delivery_error");
                     true
                 }
             };
@@ -339,35 +339,32 @@ impl Inner {
     }
 
     /// Keeps the slot's wakes in the store until they are settled, when their owner is a grant.
-    fn hold(&self, id: &str, cancel: &CancellationToken) {
-        let mut slots = self.slots();
-        if !self.removed(cancel)
-            && let Some(slot) = slots.get_mut(id)
-        {
+    fn hold(&self, id: &str) {
+        if let Some(slot) = self.slots().get_mut(id) {
             slot.held = true;
             self.mirror(id, slot);
         }
     }
 
-    /// Writes what the slot still has to deliver. The owner's own answers are left out here, because
-    /// a restart forgets them.
-    fn mirror(&self, id: &str, slot: &Slot) {
-        let mut held = Held {
+    /// Writes what the slot still has to deliver. The owner's own answers leave the slot here, because
+    /// they are only known for a while and not after a restart.
+    fn mirror(&self, id: &str, slot: &mut Slot) {
+        self.drop_self_actions(&mut slot.batch, &slot.owner_key);
+        if let Some(fired) = &mut slot.fired {
+            self.drop_self_actions(&mut fired.batch, &slot.owner_key);
+        }
+        slot.fired.take_if(|fired| fired.batch.is_empty());
+
+        let empty = slot.fired.is_none() && slot.batch.is_empty();
+        let held = Held {
             fired: slot.fired.clone(),
             next: slot.batch.clone(),
         };
-        self.drop_self_actions(&mut held.next, &slot.owner_key);
-        if let Some(fired) = &mut held.fired {
-            self.drop_self_actions(&mut fired.batch, &slot.owner_key);
-        }
-        held.fired = held.fired.filter(|fired| !fired.batch.is_empty());
-
-        let empty = held.fired.is_none() && held.next.is_empty();
         let stored = serde_json::to_string(&held)
             .map_err(anyhow::Error::from)
             .and_then(|wake| self.store.hold(id, (!empty).then_some(&wake)));
         if let Err(error) = stored {
-            tracing::error!(subscription_id = %id, %error, "t3_webhook_hold_error");
+            tracing::error!(subscriptionId = %id, %error, "t3_webhook_hold_error");
         }
     }
 
@@ -437,6 +434,7 @@ impl Inner {
 
         let mut body = None;
         let mut retries = self.timing.retry_delays.iter();
+        let mut attempt = 0_u64;
 
         loop {
             let Some(webhook) = self.authorize(id, cancel).await? else {
@@ -451,40 +449,44 @@ impl Inner {
                 Some(body) => body,
                 none => none.insert(payload(&webhook, &event_id, &batch, now_ms)?),
             };
-            let attempt = tokio::select! {
+            attempt += 1;
+            let answer = tokio::select! {
                 () = self.shutdown.cancelled() => return Ok(false),
-                attempt = self.attempt(&webhook, &event_id, body, now_ms) => attempt,
+                answer = self.attempt(&webhook, &event_id, body, now_ms) => answer,
             };
-            let record = |outcome| {
-                tracing::info!(
-                    subscription_id = %id, host = %callback_host(&webhook.target.url), ?outcome,
-                    "t3_webhook_delivered"
-                );
-                self.store.record_delivery(
-                    id,
-                    &LastDelivery {
-                        outcome,
-                        event_id: event_id.clone(),
-                        at_ms: now_ms,
-                    },
-                )?;
 
-                Ok(true)
-            };
-            match attempt {
-                Attempt::Accepted => return record(Outcome::Accepted),
-                Attempt::Drop => return record(Outcome::Failed),
+            let (outcome, name) = match answer {
+                Attempt::Accepted => (Outcome::Accepted, "accepted"),
+                Attempt::Drop => (Outcome::Failed, "drop"),
                 Attempt::Gone => return self.remove(&webhook, "gone").map(|()| true),
-                Attempt::Retry => {}
+                Attempt::Retry => match retries.next() {
+                    Some(delay) => tokio::select! {
+                        () = cancel.cancelled() => return Ok(false),
+                        () = sleep(*delay) => continue,
+                    },
+                    None => (Outcome::Failed, "failed"),
+                },
+            };
+            let last = LastDelivery {
+                outcome,
+                event_id,
+                at_ms: now_ms,
+            };
+            self.store.record_delivery(id, &last)?;
+
+            // As the TypeScript server logs it, so existing log filters match.
+            let host = callback_host(&webhook.target.url);
+            if name == "failed" {
+                tracing::warn!(
+                    subscriptionId = %id, %host, outcome = name, attempt, "t3_webhook_delivered"
+                );
+            } else {
+                tracing::info!(
+                    subscriptionId = %id, %host, outcome = name, attempt, "t3_webhook_delivered"
+                );
             }
 
-            let Some(delay) = retries.next() else {
-                return record(Outcome::Failed);
-            };
-            tokio::select! {
-                () = cancel.cancelled() => return Ok(false),
-                () = sleep(*delay) => {}
-            }
+            return Ok(true);
         }
     }
 
@@ -501,7 +503,7 @@ impl Inner {
             let liveness = tokio::select! {
                 () = cancel.cancelled() => {
                     // A shutdown during the check leaves it unanswered too.
-                    self.hold(id, cancel);
+                    self.hold(id);
 
                     return Ok(None);
                 }
@@ -519,9 +521,9 @@ impl Inner {
                 Liveness::Unknown => {}
             }
 
-            self.hold(id, cancel);
+            self.hold(id);
             tracing::warn!(
-                subscription_id = %id, retry_in_ms = wait.as_millis(), "t3_webhook_deferred"
+                subscriptionId = %id, retryInMs = wait.as_millis(), "t3_webhook_deferred"
             );
             tokio::select! {
                 () = cancel.cancelled() => return Ok(None),
@@ -534,7 +536,9 @@ impl Inner {
     /// The stored subscription, removed first if it has expired.
     fn current(&self, id: &str) -> Result<Option<Webhook>> {
         if self.store.delete_expired(id, (self.clock)())? {
-            tracing::info!(subscription_id = %id, reason = "expired", "t3_webhook_removed");
+            tracing::info!(
+                subscriptionId = %id, reason = "authorization_ended", "t3_webhook_removed"
+            );
         }
 
         self.store.webhook(id)
@@ -543,7 +547,7 @@ impl Inner {
     fn remove(&self, webhook: &Webhook, reason: &str) -> Result<()> {
         self.store.delete(&webhook.id)?;
         tracing::info!(
-            subscription_id = %webhook.id, host = %callback_host(&webhook.target.url), reason,
+            subscriptionId = %webhook.id, host = %callback_host(&webhook.target.url), reason,
             "t3_webhook_removed"
         );
 
