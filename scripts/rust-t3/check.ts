@@ -11,6 +11,7 @@ import { registerT3Tools, T3Bridge, t3SessionLabel, T3_UNREACHABLE_MESSAGE } fro
 import { FakeT3 } from "../../src/testing/fake-t3.js";
 import * as checks from "../../src/testing/t3-checks.js";
 import { runScenarios } from "../../src/testing/t3-scenarios.js";
+import { checkFleet } from "./fleet.js";
 
 type Json = Record<string, unknown>;
 
@@ -45,8 +46,8 @@ async function fixture(
   }
 }
 
-function driver(fake: FakeT3, events: boolean) {
-  const config = { enabled: true, cliPath: fake.cliPath, runtimeFile: fake.runtimeFile };
+function driver(fake: FakeT3, events: boolean, settings: Json = {}) {
+  const config = { enabled: true, cliPath: fake.cliPath, runtimeFile: fake.runtimeFile, ...settings };
   const child = spawn(binary, [], {
     env: {
       PATH: process.env.PATH,
@@ -339,3 +340,17 @@ await fixture(true, async (fake, { call, catalog, send }) => {
 
   console.log("ok - scoped readers, tied event timestamps, self actions, settled-run and UTF-16 update recovery");
 });
+
+const machines = await Promise.all([FakeT3.start(), FakeT3.start(), FakeT3.start()]);
+const [local, remote, excluded] = machines;
+local.setMachine({ label: "desk" });
+remote.setMachine({ label: "server" });
+local.addEnvironmentLink({ label: "server", peer: remote });
+local.addEnvironmentLink({ label: "excluded", peer: excluded });
+const fleet = driver(local, true, { environments: { [remote.environmentId]: {} } });
+try {
+  await checkFleet({ local, remote, excluded, call: fleet.call, catalog: fleet.catalog });
+  fleet.verify();
+} finally {
+  await fleet.close().finally(() => Promise.all(machines.map((machine) => machine.stop())));
+}

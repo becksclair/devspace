@@ -1,6 +1,46 @@
 use super::*;
 
 pub(super) const T3_GUIDANCE: &str = "Find threads with t3_thread_search or t3_thread_list; never ask the user for IDs. Refer to threads by title and project, and give the thread link when the user may want to open it in the T3 app. Threads you launch always run in full-access mode.";
+/// Follows [`T3_GUIDANCE`] when `t3.environments` is set.
+pub(super) const FLEET_GUIDANCE: &str = "These tools cover each machine that t3_environment_links lists, and results name theirs in `machine` and `environmentId`. Pass that `environmentId` with an ID from another machine. `partial: true` means the machines in `unavailable` did not answer, so do not report their work as absent.";
+
+/// The summary and note of a tool that covers several machines.
+pub(super) fn fleet_text(spec: &Spec) -> (&'static str, String) {
+    let more = match spec.name {
+        "t3_environment_links" => {
+            return (
+                "List the machines these T3 tools can use: this one, and in `links` the linked ones. Each has `environmentId`, `label`, `status` (`reachable`, `unreachable`, `not_linked`, `expired`, `disabled`, `incompatible`, or `error`), `weight`, and its `load` now. A machine with `weight` 0 takes work only when a call names it. Linked machines are added in the T3 Code app and in DevSpace's `t3.environments` setting.",
+                String::new(),
+            );
+        }
+        "t3_thread_launch" => {
+            return (
+                spec.summary,
+                "Without `environmentId`, a project whose repository is on several machines starts on the one with the most free CPU and memory, as in the T3 app. With it, the thread starts on that machine or not at all; `projectId` may be the project's ID on any machine. A `scratch` thread, and a launch with `attachments`, `worktreePath`, or `repositories`, stays on the project's own machine. `placement` says how the machine was chosen. If the result is lost, repeat the call with the same `clientRequestId`, `projectId`, and `environmentId`, so that it cannot start a second thread.".into(),
+            );
+        }
+        "t3_project_list" => {
+            "Projects with the same `repository` on different machines are one shared project."
+        }
+        "t3_thread_list" | "t3_thread_search" | "list_scheduled_tasks" => {
+            "It covers every machine. `projectId` includes the project's copies on other machines; `environmentId` narrows it to one."
+        }
+        "t3_inbox" => {
+            "It covers every machine, and `projectIds` includes each project's copies on other machines."
+        }
+        "orchestrator_capabilities" | "t3_project_create" | "t3_project_clone" => {
+            "It uses this machine unless `environmentId` names another."
+        }
+        "schedule_task" => "The task belongs to the machine that has the project.",
+        _ => "",
+    };
+
+    (
+        spec.summary,
+        format!("{} {more}", spec.note).trim().to_owned(),
+    )
+}
+
 pub(super) const T3_ENVIRONMENT_REJECTED_MESSAGE: &str = "environmentId is not supported: these tools act only on the T3 Code of the machine DevSpace runs on, so a thread cannot be started or reached on another machine through them. t3_environment_links only lists linked machines. To act on this machine instead, call the tool again without environmentId.";
 pub(super) const SCHEDULE_DESCRIPTION: &str = "Trigger: {type:'interval',everyMs} (everyMs at least 60000), {type:'fixed_time',timeOfDay:'HH:MM',weekdays?} (weekdays 0-6, 0 is Sunday; default every day), or {type:'once',runAt} (ISO-8601).";
 pub(super) const WATCH_UNTIL_DESCRIPTION: &str = "How long T3 keeps the watching thread working on the watch. Omit it to keep the current value; a new watch starts at \"checks\". \"checks\": until the PR's checks finish. \"merged\": until the PR merges or closes or the watch is removed. The watch wakes the thread's agent either way.";
@@ -37,6 +77,7 @@ pub(super) const IDEMPOTENT_READ_TOOLS: &[&str] = &[
     "t3_worktree_list",
     "t3_project_read",
     "t3_environment_links",
+    "t3_environment_read",
 ];
 pub(super) fn inbox_schema() -> Value {
     json!({

@@ -16,6 +16,8 @@ pub struct Config {
     pub cli_path: PathBuf,
     pub runtime_file: PathBuf,
     pub url: Option<String>,
+    /// The linked machines the T3 tools may use.
+    pub environments: Vec<Environment>,
 }
 
 pub(super) fn expand_home(path: &str) -> PathBuf {
@@ -57,7 +59,7 @@ impl Config {
                 ensure!(
                     matches!(
                         key.as_str(),
-                        "enabled" | "cliPath" | "runtimeFile" | "url" | "events"
+                        "enabled" | "cliPath" | "runtimeFile" | "url" | "events" | "environments"
                     ),
                     "Invalid t3.{key} in config.json: unknown setting"
                 );
@@ -95,6 +97,7 @@ impl Config {
             cli_path: path("cliPath", "~/.t3/bin/t3")?,
             runtime_file: path("runtimeFile", "~/.t3/userdata/server-runtime.json")?,
             url,
+            environments: fleet::environments(&raw["environments"])?,
         })
     }
 }

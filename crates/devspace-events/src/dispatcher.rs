@@ -8,7 +8,7 @@ use std::{
 
 use anyhow::Result;
 use chrono::{DateTime, SecondsFormat};
-use devspace_t3::{EventStore as _, inbox_project_scope};
+use devspace_t3::{EventStore as _, inbox_project_scope, thread_link};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::time::{Instant, sleep, sleep_until};
@@ -17,6 +17,7 @@ use url::Position;
 use uuid::Uuid;
 
 use crate::{
+    linked::Peers,
     principal::{Authority, Liveness},
     store::{EventName, EventStore, LastDelivery, Outcome, Webhook},
     webhook::{Delivery, Poster, timestamp},
@@ -111,6 +112,7 @@ struct Inner {
     store: Arc<EventStore>,
     authority: Arc<Authority>,
     is_self_action: SelfAction,
+    peers: Arc<dyn Peers>,
     poster: Arc<dyn Poster>,
     timing: Timing,
     clock: Clock,
@@ -131,6 +133,7 @@ impl Dispatcher {
         store: Arc<EventStore>,
         authority: Arc<Authority>,
         is_self_action: SelfAction,
+        peers: Arc<dyn Peers>,
         poster: Arc<dyn Poster>,
         timing: Timing,
         clock: Clock,
@@ -139,6 +142,7 @@ impl Dispatcher {
             store,
             authority,
             is_self_action,
+            peers,
             poster,
             timing,
             clock,
@@ -155,7 +159,7 @@ impl Dispatcher {
             .flatten();
 
         self.wake(|webhook, batch| {
-            if !wants(webhook, kind, milestone) {
+            if !wants(webhook, kind, milestone, &*self.0.peers) {
                 return false;
             }
             if batch.entries.len() < MAX_ENTRIES {
@@ -604,11 +608,18 @@ impl Inner {
     }
 }
 
-fn wants(webhook: &Webhook, kind: &str, milestone: &Value) -> bool {
-    let listed = |ids: &[String], field: &str| {
+fn wants(webhook: &Webhook, kind: &str, milestone: &Value, peers: &dyn Peers) -> bool {
+    let listed = |ids: &[String], field: &str, same: &dyn Fn(&str, &str) -> bool| {
         milestone[field]
             .as_str()
-            .is_some_and(|id| ids.iter().any(|listed| listed == id))
+            .is_some_and(|id| ids.iter().any(|listed| listed == id || same(listed, id)))
+    };
+    // A thread may be listed by its link. Only a linked machine's milestones name theirs.
+    let links_to = |listed: &str, id: &str| {
+        thread_link(listed).is_some_and(|(environment, thread)| {
+            let machine = milestone["environmentId"].as_str();
+            thread == id && machine.is_none_or(|machine| machine == environment)
+        })
     };
 
     match webhook.target.event {
@@ -618,13 +629,13 @@ fn wants(webhook: &Webhook, kind: &str, milestone: &Value) -> bool {
                     .filter
                     .project_ids
                     .as_ref()
-                    .is_none_or(|ids| listed(ids, "projectId"))
+                    .is_none_or(|ids| listed(ids, "projectId", &|a, b| peers.same_project(a, b)))
         }
         EventName::Thread => webhook
             .filter
             .thread_ids
             .as_ref()
-            .is_some_and(|ids| listed(ids, "threadId")),
+            .is_some_and(|ids| listed(ids, "threadId", &links_to)),
     }
 }
 

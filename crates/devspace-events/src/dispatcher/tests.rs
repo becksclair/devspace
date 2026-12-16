@@ -9,8 +9,8 @@ use crate::{
     subscriptions::{Subscriptions, TargetLocks},
     target::TargetPolicy,
     testing::{
-        Credentials, Receiver, T0, advance, authority, chain, clock, grant, inbox, milestone,
-        open_store, save, static_key, take_logs, thread,
+        Credentials, NoPeers, Receiver, T0, advance, authority, chain, clock, grant, inbox,
+        milestone, open_store, save, static_key, take_logs, thread,
     },
     webhook::WebhookClient,
 };
@@ -44,6 +44,7 @@ impl Fixture {
                     .unwrap()
                     .contains(&(request_id.to_owned(), key.to_owned()))
             }),
+            Arc::new(NoPeers),
             Arc::clone(&receiver) as Arc<dyn Poster>,
             Timing {
                 quiet_window: QUIET,
@@ -173,6 +174,32 @@ async fn inbox_subscriptions_filter_by_project_and_skip_resolutions() {
     assert_eq!(
         f.receiver.take()[0].body["data"]["kinds"],
         json!(["pr_watch_wake"])
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn subscriptions_match_project_copies_and_thread_links() {
+    let f = Fixture::new();
+    let mut copy = inbox(chain("copy"), "https://hooks.example/copy");
+    copy.filter.project_ids = Some(vec!["project:copy".into()]);
+    save(&f.store, &copy, T0);
+    let here = "https://app.t3.codes/threads/server/thread%3Aa";
+    let elsewhere = "https://app.t3.codes/threads/other/thread%3Aa";
+    for (path, link) in [("link", here), ("elsewhere", elsewhere)] {
+        let url = format!("https://hooks.example/{path}");
+        save(&f.store, &thread(chain(path), &url, &[link]), T0);
+    }
+
+    let mut settled = milestone("thread.run_settled", "thread:a");
+    settled["environmentId"] = json!("server");
+    f.dispatcher.on_milestone(&settled);
+    advance(QUIET * 2).await;
+
+    let mut urls: Vec<_> = f.receiver.take().into_iter().map(|post| post.url).collect();
+    urls.sort();
+    assert_eq!(
+        urls,
+        ["https://hooks.example/copy", "https://hooks.example/link"]
     );
 }
 

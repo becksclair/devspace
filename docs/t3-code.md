@@ -34,7 +34,7 @@ Add a `t3` block to `config.json` in the DevSpace configuration directory (`~/.d
 
 `enabled` defaults to `false`. `cliPath` and `runtimeFile` are shown at their defaults and can be omitted. `url` has no default; set it (for example `"http://127.0.0.1:3773"`) to pin T3's origin, in which case `runtimeFile` is ignored. Settings are read at startup, and invalid values stop DevSpace from starting; see the [Configuration Reference](configuration.md#t3-code-bridge).
 
-[Push events](#push-events) are off until `"events": { "enabled": true }` is added inside the `t3` block. The other `t3.events` keys (coalescing windows, webhook timeout, subscription cap, callback host allowlist) are in the [Configuration Reference](configuration.md#t3-push-events).
+[Push events](#push-events) are off until `"events": { "enabled": true }` is added inside the `t3` block. `t3.environments` adds [linked machines](#linked-machines). The other `t3.events` keys (coalescing windows, webhook timeout, subscription cap, callback host allowlist) are in the [Configuration Reference](configuration.md#t3-push-events).
 
 ### Enable on Svartal
 
@@ -60,7 +60,7 @@ After disabling, the bridge's last T3 session may stay listed in T3 until it exp
 ## Using the bridge
 
 Check `tools/list` for operations and inputs. If an initial scan shows empty inputs while T3 is starting, refresh the connector once the live schemas load.
-A caller outside a T3 thread needs an explicit thread ID. The bridge only controls the local T3 instance.
+A caller outside a T3 thread needs an explicit thread ID. The bridge controls the local T3 instance and, when `t3.environments` is set, the [linked machines](#linked-machines) it lists.
 Manage project deletion, machine links, workflow administration and MCP credentials in T3 itself.
 
 ### Sending messages and following runs
@@ -93,6 +93,48 @@ A disconnected client can leave a running agent behind.
 
 The inbox excludes settled, archived and snoozed threads. Use a separate reader
 for webhook processing so automatic checks do not consume updates intended for a person.
+
+### Linked machines
+
+One DevSpace connection can work with T3 Code on several machines. DevSpace connects only to the local T3 Code, which forwards calls over its own environment links. T3 links are separate from DevSpace nodes: a node is never contacted for T3 because it is a node.
+
+1. Link the other machine in T3 Code on the DevSpace machine, with full access. A link with less access can read that machine's threads, but it can change only the threads it started.
+2. List the machine under `t3.environments` by its environment ID, the UUID in its thread links:
+
+   ```json
+   {
+     "t3": {
+       "enabled": true,
+       "environments": {
+         "0c8a7b7e-2f0d-4c55-9d53-3b5f6f0f1a11": { "label": "build server", "weight": 50 }
+       }
+     }
+   }
+   ```
+
+3. Restart DevSpace, refresh the connector, and call `t3_environment_links` to check each machine's status.
+
+DevSpace uses only listed machines. It never contacts another machine linked in T3 Code, and refuses a call that names one. `label` is a name callers may use besides the machine's own. `weight`, from 0 to 100, works like the weights in T3's load balancing settings; 0 means the machine takes work only when a call names it. An entry for the DevSpace machine itself sets only its weight. Without `t3.environments` the tools act on this machine alone and refuse `environmentId`.
+
+| To | Call |
+| --- | --- |
+| See what runs on every machine | `t3_thread_list({})`; each row has `machine` and `environmentId` |
+| Look at one machine | `t3_thread_list({ environmentId: "build server" })` |
+| Open a thread from its link | `t3_thread_read({ threadId: "https://app.t3.codes/threads/<environment>/<thread>" })` |
+| Start work where there is room | `t3_thread_launch({ projectId, title, message })` |
+| Start work on one machine | `t3_thread_launch({ projectId, title, message, environmentId: "build server" })` |
+
+**Identity.** A thread link works wherever a `threadId` does. A bare ID means this machine first. If this machine does not have it, DevSpace asks the others and uses the only one that does. If two have it, or a machine does not answer, the call fails and asks for `environmentId`.
+
+**Shared projects.** Projects on different machines are one shared project when they have the same git remote (the upstream, for a fork) and the same folder inside the repository, as with T3's "repository" grouping. `t3_project_list` shows this as `repository`. Any copy's `projectId` works in lists, launches and the inbox.
+
+**Placement.** Without `environmentId`, a shared project starts on the machine with the highest score, which T3's app also uses: `weight × CPU cores × idle CPU share × free memory share`. Machines above 95% CPU, below 5% free memory, without a load reading, with weight 0, or whose provider cannot run the chosen model are passed over. If none is left, nothing starts. `placement` in the result shows the candidates. T3's app also prefers machines marked as always on; T3 does not report that to DevSpace, so use weights instead. Scratch threads, and launches with attachments, an existing worktree or extra repositories, stay on the project's own machine.
+
+**Pinned work.** A launch with `environmentId` starts there or fails. It is never moved.
+
+**Retries.** Repeat a launch whose result was lost with the same `clientRequestId`, `projectId` and `environmentId`. DevSpace remembers where it sent an automatic launch and sends the retry there. This memory, like T3's own for request IDs, ends when DevSpace restarts, so after a restart look for the thread first.
+
+**Machines that do not answer.** Combined results carry `partial: true` and list the machine in `unavailable` with its status. The inbox keeps that machine's place, so outcomes from its absence appear once it answers again. A combined read waits at most 8 seconds for a linked machine.
 
 ### Scheduled tasks
 
@@ -128,6 +170,8 @@ There are two events:
 
 - **`t3.inbox_activity`** fires when a thread finishes, needs input, or gets a guest request, when a pull-request watch wakes, and after an upstream gap. Answering a question (`thread.input_resolved`, `thread.guest_request_resolved`) does not wake it. Call `t3_inbox({ reader: "webhook" })` with the same `projectIds` if you scoped the subscription.
 - **`t3.thread_activity`** fires on any milestone of the threads in `threadIds`, except the resolution of a question the subscriber answered itself. The next step is `t3_thread_read`.
+
+With [linked machines](#linked-machines), both events also cover those machines, a project filter includes the project's copies, and `threadIds` accepts thread links. T3 streams events only for its own threads, so DevSpace checks a linked machine every 15 seconds while a subscription is active. It reports `run_settled` and `needs_input` from there. It cannot see answered questions, guest requests or pull-request wakes on a linked machine.
 
 Activity is coalesced per subscription: a delivery goes out 1.5 seconds after the last milestone, and at most 5 seconds after the first, so five threads finishing together are one webhook. A milestone that arrives while a delivery is in flight starts a new window when it completes. DevSpace skips a `t3.inbox_activity` delivery when the caller's all-project `webhook` cursor already covers the latest milestone in the batch. For a project-scoped subscription, the `webhook` cursor for that same project set can also suppress the delivery.
 
@@ -223,13 +267,17 @@ An Electron `CompileAndCall` warning on stderr is harmless. If the launcher repo
 
 **`Pass threadId: this MCP client is not running inside a T3 thread.`** T3's own refusal for a tool that needs a thread. DevSpace requires `threadId` before forwarding, so this appears only when a tool reached T3 without one; update DevSpace if T3 added a thread-bound tool.
 
-**`Thread … was not found. These tools reach only the T3 Code of the machine DevSpace runs on; …`** The thread does not exist on this machine. T3's own text ends with advice to pass an `environmentId`, which DevSpace refuses, so DevSpace replaces it. Find the thread with `t3_thread_search`; if it lives on another machine, use a DevSpace that runs there.
+**`Thread … was not found. These tools reach only the T3 Code of the machine DevSpace runs on; …`** The thread does not exist on this machine, and `t3.environments` is not set. T3's own text ends with advice to pass an `environmentId`, which DevSpace refuses, so DevSpace replaces it. Find the thread with `t3_thread_search`; if it lives on another machine, set up [linked machines](#linked-machines).
 
 **`watch_pull_request watches only pull requests of the thread's own repository …`** The pull request is in another repository, or the thread's project has no git remote that T3 recognises (see [Pull requests](#pull-requests)). Start the watch from a thread whose project is a checkout of that repository, or link the pull request with `link_pull_requests` and follow it with `list_thread_pull_requests`. If the URL is right and still refused, pass it in its plain form, `https://<host>/<owner>/<name>/pull/<number>`.
 
 **`Could not change whether the pull request is watched.`** from `watch_pull_request`. T3 refuses a watch from a thread that is settled or archived. Unsettle the thread with `t3_thread_organize` first; archiving also settles a thread, so an archived one needs `unarchive` and then `unsettle`. Or watch from a thread that is still in use.
 
-**`environmentId is not supported: …`** The call named a machine. DevSpace's T3 tools act only on the T3 Code of the machine DevSpace runs on, and nothing was sent to T3. To act on this machine, repeat the call without `environmentId`; to work on another machine, connect to a DevSpace that runs there.
+**`environmentId is not supported: …`** The call named a machine, but `t3.environments` is not set, so nothing was sent to T3. To act on this machine, repeat the call without `environmentId`; to work on another machine, set up [linked machines](#linked-machines).
+
+**`… is not a machine in t3.environments, so nothing was sent.`** The call or thread link names a machine that DevSpace may not use. The error lists the ones it may.
+
+**A linked machine's status is `not_linked`.** It is in `t3.environments`, but T3 Code on the DevSpace machine has no link to it. Link it in T3 Code with a pairing code from that machine.
 
 **A linked pull request shows `state: null`, or `unlink_pull_requests` leaves it linked.** T3 has not read the pull request from its host yet. It normally does within a few seconds of linking; it cannot when T3 Code has no access to the pull request's host.
 

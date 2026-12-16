@@ -31,7 +31,7 @@ impl Bridge {
         if wait {
             catalog.failed = Some(Instant::now());
         }
-        definitions(&HashMap::new(), self.0.store.is_some())
+        definitions(&HashMap::new(), self.0.store.is_some(), self.has_fleet())
     }
 
     pub(super) fn refresh_catalog(&self) -> watch::Receiver<()> {
@@ -59,6 +59,7 @@ impl Bridge {
             bridge: self,
             label: "tools/list",
             cancel: CancellationToken::new(),
+            host: &self.0.local,
         };
         let mut tools = HashMap::new();
         let mut args = json!({});
@@ -79,18 +80,22 @@ impl Bridge {
             };
             args = json!({"cursor":cursor});
         }
-        Ok(definitions(&tools, self.0.store.is_some()))
+        Ok(definitions(
+            &tools,
+            self.0.store.is_some(),
+            self.has_fleet(),
+        ))
     }
 }
 
-fn definitions(live: &HashMap<String, Value>, events: bool) -> Vec<Value> {
+fn definitions(live: &HashMap<String, Value>, events: bool, fleet: bool) -> Vec<Value> {
     SPECS
         .iter()
-        .map(|spec| definition(spec, live.get(spec.name), events))
+        .map(|spec| definition(spec, live.get(spec.name), events, fleet))
         .collect()
 }
 
-fn definition(spec: &Spec, tool: Option<&Value>, events: bool) -> Value {
+fn definition(spec: &Spec, tool: Option<&Value>, events: bool, fleet: bool) -> Value {
     let mut schema = if spec.name == INBOX {
         let mut schema = inbox_schema();
         if events {
@@ -111,9 +116,17 @@ fn definition(spec: &Spec, tool: Option<&Value>, events: bool) -> Value {
     } else {
         json!({"type":"object"})
     };
+    if fleet {
+        add_machines(spec.name, &mut schema);
+    }
     wire_schema(&mut schema);
     schema["$schema"] = json!("https://json-schema.org/draft/2020-12/schema");
-    let mut body = spec.summary.to_owned();
+    let (summary, note) = if fleet {
+        fleet_text(spec)
+    } else {
+        (spec.summary, spec.note.to_owned())
+    };
+    let mut body = summary.to_owned();
     if let Some(tool) = tool {
         let original = tool["description"].as_str().unwrap_or_default();
         let (text, unmatched) = rewrite(spec, original);
@@ -130,12 +143,17 @@ fn definition(spec: &Spec, tool: Option<&Value>, events: bool) -> Value {
             body = text;
         }
     }
-    if !spec.note.is_empty() {
+    if !note.is_empty() {
         body.push(' ');
-        body.push_str(spec.note);
+        body.push_str(&note);
     }
+    let guidance = if fleet {
+        format!("{T3_GUIDANCE} {FLEET_GUIDANCE}")
+    } else {
+        T3_GUIDANCE.to_owned()
+    };
     json!({
-        "name":spec.name, "title":spec.title, "description":format!("{body}\n{T3_GUIDANCE}"),
+        "name":spec.name, "title":spec.title, "description":format!("{body}\n{guidance}"),
         "inputSchema":schema,
         "annotations":{
             "readOnlyHint":spec.read_only,
@@ -144,6 +162,38 @@ fn definition(spec: &Spec, tool: Option<&Value>, events: bool) -> Value {
         },
         "_meta":{}
     })
+}
+
+/// Adds what the tools accept once they cover several machines.
+fn add_machines(name: &str, schema: &mut Value) {
+    if matches!(name, INBOX | "t3_environment_links") {
+        return;
+    }
+    if !schema["properties"].is_object() {
+        schema["properties"] = json!({});
+    }
+    let fields = &mut schema["properties"];
+    fields["environmentId"] = json!({
+        "type":"string", "minLength":1,
+        "description":if name == "t3_thread_launch" {
+            "Start on exactly this machine: its environmentId or name. Omit it to let DevSpace place a shared project."
+        } else {
+            "The machine to use: its environmentId or name from t3_environment_links."
+        }
+    });
+    for field in ["threadId", "targetThreadId"] {
+        if let Some(schema) = fields.get_mut(field) {
+            let text = schema["description"].as_str().unwrap_or_default();
+            let text = format!("{text} A T3 thread link also works, and names the machine.");
+            schema["description"] = json!(text.trim());
+        }
+    }
+    if matches!(name, "t3_thread_list" | "t3_project_list") {
+        fields["cursor"] = json!({
+            "anyOf":[{"type":"string"}, {"type":"integer","minimum":0}],
+            "description":"The nextCursor of the previous page."
+        });
+    }
 }
 
 // Preserve the MCP descriptors clients saw after the TypeScript SDK's Zod conversion.
@@ -321,7 +371,7 @@ mod tests {
                 "{} has stale description rewrites: {unmatched:?}",
                 spec.name
             );
-            let live = definition(spec, Some(tool), false);
+            let live = definition(spec, Some(tool), false, false);
             let schema = &live["inputSchema"];
             assert!(schema["properties"].get("environmentId").is_none());
             if THREAD_REQUIRED_TOOLS.contains(&spec.name) {
@@ -338,6 +388,24 @@ mod tests {
     }
 
     #[test]
+    fn the_catalog_names_machines_only_with_a_fleet() {
+        let snapshot: Value =
+            serde_json::from_str(include_str!("../../../src/testing/t3-tools.snapshot.json"))
+                .unwrap();
+        for spec in SPECS {
+            let tool = records(&snapshot["tools"]).find(|t| t["name"] == spec.name);
+            let tool = definition(spec, tool, true, true);
+            let text = tool["description"].as_str().unwrap();
+            for stale in ["this machine only", "cannot be started on a linked machine"] {
+                assert!(!text.contains(stale), "{}: {stale}", spec.name);
+            }
+            let covers_all = matches!(spec.name, INBOX | "t3_environment_links");
+            let machine = tool["inputSchema"]["properties"].get("environmentId");
+            assert_eq!(machine.is_none(), covers_all, "{}", spec.name);
+        }
+    }
+
+    #[test]
     fn upstream_changes_cannot_add_approval_actions() {
         let mut schema =
             json!({"properties":{"action":{"enum":["list","read","respond","approve"]}}});
@@ -347,6 +415,6 @@ mod tests {
             json!(["list", "read", "respond"])
         );
         let mut args = json!({"threadId":"fixture","action":"approve"});
-        assert!(shape("t3_pending_request", &mut args).is_err());
+        assert!(shape("t3_pending_request", &mut args, true).is_err());
     }
 }

@@ -24,8 +24,8 @@ use tokio::sync::Notify;
 
 use super::*;
 use crate::testing::{
-    Credentials, HEX_SECRET, WHSEC, chain, inbox, milestone, open_store, save, serve, static_key,
-    until,
+    Credentials, HEX_SECRET, NoPeers, WHSEC, chain, inbox, milestone, open_store, save, serve,
+    static_key, until,
 };
 
 /// T3 is down, so tests feed milestones to the dispatcher directly.
@@ -273,6 +273,7 @@ fn start(store: Arc<EventStore>, credentials: &Arc<Credentials>, issuer: &str) -
         },
         Parts {
             upstream: Arc::new(Offline),
+            peers: Arc::new(NoPeers),
             is_self_action: Arc::new(|_, _| false),
             reconnect_delays: RECONNECT_DELAYS,
             seams: TestSeams {

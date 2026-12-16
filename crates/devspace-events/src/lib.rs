@@ -18,6 +18,7 @@
 mod config;
 mod dispatcher;
 mod follower;
+mod linked;
 mod native;
 mod principal;
 mod store;
@@ -45,6 +46,7 @@ pub use tools::WEBHOOK_TOOL_NAMES;
 
 use dispatcher::{Clock, Dispatcher, RECHECK_DELAYS, RETRY_DELAYS, SelfAction, Timing};
 use follower::{Follower, Signal, Upstream};
+use linked::{POLL_DELAYS, Peers, Poller};
 use principal::Authority;
 use subscriptions::{Subscriptions, TargetLocks};
 use target::TargetPolicy;
@@ -90,6 +92,7 @@ struct Running {
 /// What differs between production and this crate's tests.
 struct Parts {
     upstream: Arc<dyn Upstream>,
+    peers: Arc<dyn Peers>,
     is_self_action: SelfAction,
     reconnect_delays: [Duration; 2],
     seams: TestSeams,
@@ -114,7 +117,8 @@ impl EventsRuntime {
     pub async fn start_with_test_seams(options: EventsOptions, seams: TestSeams) -> Result<Self> {
         let actions = options.bridge.clone();
         let parts = Parts {
-            upstream: Arc::new(options.bridge),
+            upstream: Arc::new(options.bridge.clone()),
+            peers: Arc::new(options.bridge),
             is_self_action: Arc::new(move |request_id, key| {
                 actions.is_self_action(request_id, key)
             }),
@@ -154,6 +158,7 @@ impl EventsRuntime {
             Arc::clone(&store),
             Arc::clone(&authority),
             parts.is_self_action,
+            Arc::clone(&parts.peers),
             Arc::new(client.clone()) as Arc<dyn Poster>,
             Timing {
                 quiet_window: config.quiet_window,
@@ -196,6 +201,20 @@ impl EventsRuntime {
             shutdown: CancellationToken::new(),
             tasks: TaskTracker::new(),
         };
+        for environment in parts.peers.environments() {
+            let wake = subscriptions.dispatcher.clone();
+            let poller = Poller {
+                environment,
+                peers: Arc::clone(&parts.peers),
+                store: Arc::clone(&subscriptions.store),
+                clock: Arc::clone(&subscriptions.clock),
+                delays: POLL_DELAYS,
+                signal: Box::new(move |milestone| wake.on_milestone(milestone)),
+            };
+            running
+                .tasks
+                .spawn(poller.run(running.shutdown.child_token()));
+        }
         let shutdown = running.shutdown.clone();
         running
             .tasks

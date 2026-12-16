@@ -12,6 +12,7 @@ chrono = "0.4"
 eventsource-stream = "0.2"
 futures-util = "0.3"
 getrandom = "0.4"
+percent-encoding = "2"
 regex = "1"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "form", "stream"] }
 serde_json.workspace = true
