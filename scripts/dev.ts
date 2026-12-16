@@ -35,6 +35,18 @@ import {
 
 const REPO_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const DEFAULT_RUST_BINARY = join(REPO_ROOT, "target", "debug", "devspace");
+const TSX_CLI = realpathSync(join(REPO_ROOT, "node_modules", ".bin", "tsx"));
+
+/** Resolves the real Node binary under the caller's environment (bypassing version-manager shims when HOME is overridden). */
+function resolveNodeExecutable(): string {
+  const probe = Bun.spawnSync(["node", "-p", "process.execPath"], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const resolved = probe.stdout.toString().trim();
+
+  return probe.success && resolved ? resolved : "node";
+}
 const UI_SOURCE_DIR = join(REPO_ROOT, "src", "ui");
 const UI_DIST_DIR = join(REPO_ROOT, "dist", "ui");
 const WIDGET_MODES: HarnessWidgetMode[] = ["full", "changes", "workspace"];
@@ -197,13 +209,18 @@ interface RunningConnector {
 
 let activeConnectorStop: (() => Promise<void>) | undefined;
 
+const nodeBinary = useRust ? undefined : resolveNodeExecutable();
+
 async function spawnConnector(): Promise<RunningConnector> {
   if (shuttingDown) throw new Error("shutting down");
 
-  const command = useRust ? rustBinary : process.execPath;
+  // Run the TS dev connector under Node + tsx so native Node addons (better-sqlite3) load with
+  // Node's ABI rather than Bun's N-API shim.
+  const command = useRust ? rustBinary : nodeBinary!;
   const args = useRust
     ? ["gateway", "--config", configPath]
     : [
+        TSX_CLI,
         join(REPO_ROOT, "scripts", "dev-connector.ts"),
         "--config",
         configPath,
