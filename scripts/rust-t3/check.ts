@@ -11,7 +11,7 @@ import { registerT3Tools, T3Bridge, t3SessionLabel, T3_UNREACHABLE_MESSAGE } fro
 import { FakeT3 } from "../../src/testing/fake-t3.js";
 import * as checks from "../../src/testing/t3-checks.js";
 import { runScenarios } from "../../src/testing/t3-scenarios.js";
-import { checkFleet } from "./fleet.js";
+import { checkFleet, checkFleetRestart } from "./fleet.js";
 
 type Json = Record<string, unknown>;
 
@@ -347,10 +347,23 @@ local.setMachine({ label: "desk" });
 remote.setMachine({ label: "server" });
 local.addEnvironmentLink({ label: "server", peer: remote });
 local.addEnvironmentLink({ label: "excluded", peer: excluded });
-const fleet = driver(local, true, { environments: { [remote.environmentId]: {} } });
+const environments = { [remote.environmentId]: {} };
 try {
-  await checkFleet({ local, remote, excluded, call: fleet.call, catalog: fleet.catalog });
-  fleet.verify();
+  const fleet = driver(local, true, { environments });
+  try {
+    await checkFleet({ local, remote, excluded, call: fleet.call, catalog: fleet.catalog });
+    fleet.verify();
+  } finally {
+    await fleet.close();
+  }
+
+  const restarted = driver(local, true, { environments });
+  try {
+    const seed = (events: Json[]) => restarted.send("seed", { at: Date.now() - 50, events });
+    await checkFleetRestart({ local, remote, call: restarted.call, seed });
+  } finally {
+    await restarted.close();
+  }
 } finally {
-  await fleet.close().finally(() => Promise.all(machines.map((machine) => machine.stop())));
+  await Promise.all(machines.map((machine) => machine.stop()));
 }

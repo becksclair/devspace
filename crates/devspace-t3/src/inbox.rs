@@ -501,6 +501,13 @@ impl Call<'_> {
             }
             None => (true, None),
         };
+        // Events of a project that could not be found may be among those just read, so the next check
+        // reads them all again. A full page still moves on, or later events would never be shown.
+        let last = if scope.unresolved && events_drained {
+            page.after
+        } else {
+            last
+        };
         let drained =
             omitted == 0 && (!scoped || !truncated) && !scope.unresolved && events_drained;
         if self.cancel.is_cancelled() {

@@ -1053,6 +1053,14 @@ export class FakeT3 {
     project.title = title;
   }
 
+  /** Makes T3 fail to read a project's git remote, as when git times out, until given one again. */
+  setProjectRemote(projectId: string, remoteUrl: string | null): void {
+    const project = this.projects.get(projectId);
+    if (!project) throw new Error(`FakeT3.setProjectRemote: unknown project ${projectId}`);
+
+    project.remoteUrl = remoteUrl;
+  }
+
   /** Archives or restores a project in the T3 app, which DevSpace's own tools do not offer. */
   archiveProject(projectId: string, archived = true): void {
     const project = this.projects.get(projectId);
@@ -1850,7 +1858,7 @@ export class FakeT3 {
           clientId: session?.clientId ?? "unknown",
           signal: ctx.mcpReq.signal,
         });
-        result = ok(runner === this ? answer : runner.forPeer(answer));
+        result = ok(runner === this ? answer : runner.forPeer(name, answer));
       } catch (error) {
         if (error instanceof TextFailure) result = { isError: true, content: [{ type: "text", text: error.message }] };
         else if (error instanceof ToolFailure) result = failure(error.code, error.message);
@@ -1904,14 +1912,17 @@ export class FakeT3 {
   }
 
   /** An answer as T3 gives it to a linked T3: thread links are Markdown chips with the ID unescaped. */
-  private forPeer<T>(answer: T): T {
+  private forPeer<T>(tool: string, answer: T): T {
     const prefix = this.link("");
     const chip = (key: string, value: unknown) => {
       if (key !== "link" || typeof value !== "string" || !value.startsWith(prefix)) return value;
 
       const id = decodeURIComponent(value.slice(prefix.length));
 
-      return `[${this.threads.get(id)?.title ?? ""}](t3-thread://v2/${this.environmentId}/${id})`;
+      const href = `t3-thread://v2/${this.environmentId}/${id}`;
+
+      // T3 leaves the title out of some answers.
+      return tool === "run_scheduled_task_now" ? `<${href}>` : `[${this.threads.get(id)?.title ?? ""}](${href})`;
     };
 
     return JSON.parse(JSON.stringify(answer, chip)) as T;

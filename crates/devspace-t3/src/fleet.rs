@@ -90,6 +90,10 @@ pub fn thread_link(text: &str) -> Option<(String, String)> {
         .strip_prefix('[')
         .and_then(|text| text.strip_suffix(')')?.rsplit_once("]("))
         .map_or(text, |(_, href)| href);
+    let href = href
+        .strip_prefix('<')
+        .and_then(|href| href.strip_suffix('>'))
+        .unwrap_or(href);
     // T3 writes these IDs as they are, percent signs included.
     if let Some(path) = href.strip_prefix("t3-thread://v2/") {
         return path
@@ -231,7 +235,8 @@ pub(super) struct Scope<'a> {
     pub failed: Vec<(&'a Host, Failure)>,
     /// The projects whose events belong in the answer.
     pub projects: Option<Vec<String>>,
-    /// Whether a project may be on a machine that did not answer, so nothing of it was read.
+    /// Whether a machine that did not answer may have a copy that is not known, or the project
+    /// itself, so something of it was not read.
     pub unresolved: bool,
 }
 
@@ -376,29 +381,47 @@ impl<'a> Directory<'a> {
 
 /// Where an automatic launch went, so that a retry of it cannot start a second thread elsewhere.
 /// No failure clears an entry: a bridge retry can hide that an earlier attempt did start the thread.
+///
+/// Each is kept by caller, request ID and every name the project had: the caller's ID, the chosen
+/// copy's, and the repository. T3 may not know a repository at the time of the retry.
 #[derive(Default)]
 pub(super) struct Placements(HashMap<(String, String, String), (Instant, String, String)>);
 
 impl Placements {
+    fn find(&self, principal: &str, request: &str, names: &[String]) -> Option<(String, String)> {
+        names.iter().find_map(|name| {
+            let key = (principal.to_owned(), request.to_owned(), name.clone());
+            let (_, id, project) = self.0.get(&key)?;
+
+            Some((id.clone(), project.clone()))
+        })
+    }
+
     /// Keeps the first choice for a request.
     fn keep(
         &mut self,
-        key: (String, String, String),
-        id: String,
-        project: String,
+        principal: &str,
+        request: &str,
+        mut names: Vec<String>,
+        chosen: (String, String),
     ) -> (String, String) {
-        if self.0.len() >= MAX_PLACEMENTS
-            && let Some(oldest) = self
-                .0
-                .iter()
-                .min_by_key(|(_, kept)| kept.0)
-                .map(|(k, _)| k.clone())
-        {
-            self.0.remove(&oldest);
+        if let Some(earlier) = self.find(principal, request, &names) {
+            return earlier;
         }
-        let (_, id, project) = self.0.entry(key).or_insert((Instant::now(), id, project));
+        let (id, project) = chosen;
+        names.push(project.clone());
+        let now = Instant::now();
+        for name in names {
+            let key = (principal.to_owned(), request.to_owned(), name);
+            self.0.insert(key, (now, id.clone(), project.clone()));
+        }
+        while self.0.len() > MAX_PLACEMENTS
+            && let Some(oldest) = self.0.values().map(|kept| kept.0).min()
+        {
+            self.0.retain(|_, kept| kept.0 != oldest);
+        }
 
-        (id.clone(), project.clone())
+        (id, project)
     }
 }
 
@@ -664,7 +687,8 @@ impl<'a> Call<'a> {
         let directory = self.directory(&hosts).await?;
         let mut targets: Vec<_> = hosts.iter().map(|host| (*host, vec![])).collect();
         let mut all = projects.to_vec();
-        let mut unresolved = false;
+        let unlisted = |host: &Host| !host.projects.lock().unwrap().listed;
+        let mut unresolved = directory.failed.iter().any(|(host, _)| unlisted(host));
         for project in projects {
             let members = match directory.members(project) {
                 Ok(members) => members,
@@ -1052,11 +1076,11 @@ impl<'a> Call<'a> {
             .as_str()
             .unwrap_or_default()
             .to_owned();
-        // A retry may name the project by the copy that the first answer gave.
-        let shared = directory.key(project).unwrap_or_else(|| project.clone());
-        let key = (principal.to_owned(), request, shared);
+        let names: Vec<_> = std::iter::once(project.clone())
+            .chain(directory.key(project))
+            .collect();
         let placements = || self.bridge.0.placements.lock().unwrap();
-        let earlier = placements().0.get(&key).cloned();
+        let earlier = placements().find(principal, &request, &names);
         let members = directory.members(project)?;
         let mut placement = if earlier.is_some() {
             json!({"mode":"retry"})
@@ -1070,7 +1094,7 @@ impl<'a> Call<'a> {
         partial(&mut placement, directory.unavailable());
 
         let chosen = match earlier {
-            Some((_, id, project)) => (id, project),
+            Some(earlier) => earlier,
             None => {
                 let (host, project) = if placement["mode"] == "automatic" {
                     let (best, candidates) = self.choose(&members, &args).await;
@@ -1085,7 +1109,7 @@ impl<'a> Call<'a> {
                 };
                 let id = host.id().unwrap_or_default();
 
-                placements().keep(key, id, project)
+                placements().keep(principal, &request, names, (id, project))
             }
         };
         let (id, project) = chosen;
@@ -1409,6 +1433,8 @@ mod tests {
             format!(" https://app.t3.codes/threads/{ID}/{thread}?view=activity#end"),
             format!("t3-thread://v2/{ID}/{thread}"),
             format!("[A \\[b\\](c) title](t3-thread://v2/{ID}/{thread})"),
+            format!("<t3-thread://v2/{ID}/{thread}>"),
+            format!("[Title](<t3-thread://v2/{ID}/{thread}>)"),
         ] {
             assert_eq!(
                 thread_link(&link),
@@ -1497,25 +1523,24 @@ mod tests {
     #[test]
     fn a_request_keeps_its_first_placement() {
         let mut placements = Placements::default();
-        let key = || {
-            (
-                "caller".to_owned(),
-                "request".to_owned(),
-                "project".to_owned(),
-            )
-        };
-        placements.keep(key(), "first".into(), "a".into());
-        assert_eq!(
-            placements.keep(key(), "second".into(), "b".into()),
-            ("first".into(), "a".into())
-        );
-        for index in 0..MAX_PLACEMENTS {
-            placements.keep(
-                (index.to_string(), String::new(), String::new()),
-                String::new(),
-                String::new(),
-            );
+        let names = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
+        let to = |id: &str, project: &str| (id.to_owned(), project.to_owned());
+        let first = to("server", "copy");
+        placements.keep("caller", "request", names(&["here", "repo"]), first.clone());
+        for name in ["here", "repo", "copy"] {
+            let again = placements.keep("caller", "request", names(&[name]), to("desk", "here"));
+            assert_eq!(again, first, "{name}");
         }
-        assert_eq!(placements.0.len(), MAX_PLACEMENTS);
+        assert_eq!(placements.find("other", "request", &names(&["here"])), None);
+        assert_eq!(placements.find("caller", "other", &names(&["here"])), None);
+
+        for index in 0..MAX_PLACEMENTS {
+            placements.keep("caller", &index.to_string(), vec![], first.clone());
+        }
+        assert!(placements.0.len() <= MAX_PLACEMENTS);
+        assert_eq!(
+            placements.find("caller", "request", &names(&["here"])),
+            None
+        );
     }
 }

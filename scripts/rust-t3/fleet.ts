@@ -15,6 +15,11 @@ export interface Fleet {
   catalog: () => Promise<checks.CatalogTool[]>;
 }
 
+export interface FleetRestart extends Pick<Fleet, "local" | "remote" | "call"> {
+  /** Stores milestones as if T3 had just reported them. */
+  seed: (events: Json[]) => Promise<unknown>;
+}
+
 const REPOSITORY = "https://github.com/example/shared.git";
 const rows = (value: unknown) => value as Json[];
 const ids = (value: unknown, key = "threadId") => rows(value).map((row) => row[key]);
@@ -186,8 +191,23 @@ export async function checkFleet({ local, remote, excluded, call, catalog }: Fle
 
   local.setMachine({ cpuCount: 8 });
 
-  // --- An archived copy takes no part ---
+  // --- A retry while T3 cannot say which repository the project has ---
   remote.setMachine({ cpuCount: 512 });
+  for (const [first, then, machine] of [
+    [REPOSITORY, null, "server"],
+    [null, REPOSITORY, "desk"],
+  ] as const) {
+    const args = { projectId: shared, clientRequestId: randomUUID() };
+    local.setProjectRemote(shared, first);
+    const started = await launch(args);
+    assert.equal(started.machine, machine);
+
+    local.setProjectRemote(shared, then);
+    const again = await launch(args);
+    assert.deepEqual([again.machine, again.threadId], [machine, started.threadId]);
+  }
+
+  // --- An archived copy takes no part ---
   remote.archiveProject(copy);
   const single = await launch({ projectId: shared });
   assert.deepEqual([single.machine, (single.placement as Json).mode], ["desk", "only"]);
@@ -319,6 +339,10 @@ export async function checkFleet({ local, remote, excluded, call, catalog }: Fle
   });
   assert.equal(task.machine, "server");
 
+  const ran = await checks.ok(call, "run_scheduled_task_now", { taskId: task.scheduledTaskId });
+  assert.match(String(ran.link), /^https:\/\/app\.t3\.codes\/threads\//);
+  assert.equal((await checks.ok(call, "t3_thread_read", { threadId: ran.link })).machine, "server");
+
   const tasks = rows((await checks.ok(call, "list_scheduled_tasks")).tasks);
   assert.deepEqual(ids(tasks, "machine"), ["server"]);
 
@@ -334,4 +358,37 @@ export async function checkFleet({ local, remote, excluded, call, catalog }: Fle
   assert.equal(excluded.calls.length, 0, "a linked machine outside the setting is never contacted");
 
   console.log("ok - project and task ownership, fleet catalog, and an untouched excluded machine");
+}
+
+/** A bridge that starts while the linked machine is away, so it does not know that machine's projects. */
+export async function checkFleetRestart({ local, remote, call, seed }: FleetRestart) {
+  const remoteUrl = "https://github.com/example/restarted.git";
+  const here = local.addProject({ title: "Restarted", remoteUrl }).projectId;
+  const there = remote.addProject({ title: "Restarted copy", remoteUrl }).projectId;
+  const other = local.addProject({ title: "Other" }).projectId;
+  const event = (projectId: string) => ({ type: "thread.run_settled", projectId });
+  const scopes = [
+    { projectIds: [here], during: [event(here)], after: [event(there), event(here)] },
+    {
+      projectIds: [there, other],
+      during: [event(there), event(other)],
+      after: [event(there), event(here), event(other)],
+    },
+  ];
+  local.setLinkStatus(remote.environmentId, "unreachable");
+  await seed(scopes[1].after);
+  const read = async (projectIds: string[]) => {
+    const { partial, recentEvents } = await checks.ok(call, "t3_inbox", { projectIds });
+
+    return [partial, recentEvents];
+  };
+  for (const { projectIds, during } of scopes) assert.deepEqual(await read(projectIds), [true, during]);
+
+  local.setLinkStatus(remote.environmentId, "reachable");
+  for (const { projectIds, after } of scopes) {
+    assert.deepEqual(await read(projectIds), [undefined, after], "nothing was passed over meanwhile");
+    assert.deepEqual(await read(projectIds), [undefined, []]);
+  }
+
+  console.log("ok - inbox events of a machine that was away when DevSpace started");
 }
