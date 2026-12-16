@@ -17,7 +17,7 @@ export interface WidgetState {
 }
 
 export type WidgetAction =
-  | { type: "toolResult"; result: CallToolResult }
+  | { type: "toolResult"; result: CallToolResult; preserveCardIfMissing?: boolean }
   | { type: "toggleExpanded" }
   | { type: "showAllReviewFiles" }
   | { type: "toggleActivityExpanded" }
@@ -39,6 +39,7 @@ export function widgetReducer(state: WidgetState, action: WidgetAction): WidgetS
   switch (action.type) {
     case "toolResult": {
       const card = cardFromToolResult(action.result);
+      if (!card && action.preserveCardIfMissing && state.card !== null) return state;
 
       return {
         ...initialWidgetState,

@@ -1,13 +1,13 @@
-// Smoke test for the developer widget host (src/testing/widget-host), without a browser.
+// Integration test for the DevSpace widget harness (src/testing/widget-host), without a browser.
 //
-// Starts the harness's server pieces, runs every scenario's tool calls through the same /api
-// proxy the host page uses, and checks each display result against the widget's own card
-// validators (src/ui/card-types.ts). With a built widget bundle (dist/ui) it also checks the
-// widget resource (MIME type, CSP metadata, asset reachability); without one, it runs the
-// servers with widgets off and skips those checks.
+// Starts a real DevSpace server in standalone and gateway modes, runs every DevSpace multi-step
+// scenario against freshly seeded Git fixtures, and checks each display result against the
+// widget's own card validators (src/ui/card-types.ts). With a built widget bundle (dist/ui) it
+// also checks both CSP dialects, cache-safe earlier-build resource URIs, stale entry asset
+// remapping, @heliasar/mcp-ui-kit notice files, and zero WebAssembly compilation in widget chunks.
 
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { CANONICAL_TOOL_NAMES, TOOL_SCHEMAS, type ToolName } from "./tool-contract.js";
 import {
   startHarness,
@@ -15,6 +15,7 @@ import {
   type HarnessOptions,
   type RunningHarness,
 } from "./testing/widget-host/harness-server.js";
+import { McpHttpClient } from "./testing/widget-host/mcp-http-client.js";
 import {
   SCENARIOS,
   ToolCatalog,
@@ -24,10 +25,9 @@ import {
   scenarioUnavailableReason,
   toolResourceUri,
   toolVisibility,
+  type HarnessTransport,
   type Scenario,
 } from "./testing/widget-host/scenarios.js";
-import { widgetContentSecurityPolicy } from "./testing/widget-host/sandbox-proxy.js";
-import { createProxyTransport } from "./testing/widget-host/transport.js";
 
 const bundle = widgetBundleExists();
 const runs: Array<HarnessOptions & { label: string }> = bundle
@@ -46,14 +46,6 @@ if (!bundle) {
     "widget-host: dist/ui is absent; skipping widget resource checks (run `bun run build:check` to include them).",
   );
 }
-
-assert.equal(
-  widgetContentSecurityPolicy({ resourceDomains: ["http://a.test"], connectDomains: ["http://b.test"] }),
-  "default-src 'none'; script-src 'self' 'unsafe-inline' http://a.test; style-src 'self' 'unsafe-inline' http://a.test; " +
-    "connect-src 'self' http://b.test; img-src 'self' data: http://a.test; font-src 'self' http://a.test; " +
-    "media-src 'self' data: http://a.test; frame-src 'none'; object-src 'none'; base-uri 'self'",
-);
-assert.match(widgetContentSecurityPolicy(undefined, true), /script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';/);
 
 /**
  * MCP hosts frame the widget under a CSP without 'wasm-unsafe-eval', so a shipped chunk that
@@ -75,6 +67,12 @@ if (bundle) {
     [],
     "no widget chunk compiles WebAssembly (the hosts' CSP blocks it)",
   );
+
+  for (const notice of ["LICENSE.liquid-glass", "THIRD-PARTY-NOTICES.txt"]) {
+    const noticePath = new URL(`../dist/ui/${notice}`, import.meta.url);
+    assert.ok(existsSync(noticePath), `dist/ui must ship ${notice}`);
+    assert.ok(readFileSync(noticePath, "utf8").trim().length > 0, `dist/ui/${notice} must be non-empty`);
+  }
 }
 
 const covered = new Set<string>();
@@ -98,9 +96,16 @@ function checkPublicInput(name: ToolName, input: unknown): void {
   assert.deepEqual(shape(input), shape(expected), `${name} public input differs from the executor contract`);
 }
 
+function createDirectTransport(harness: RunningHarness, client: McpHttpClient): HarnessTransport {
+  return {
+    rpc: (method, params) => client.request(method, params),
+    createFixture: () => harness.createFixture(),
+  };
+}
+
 // Count setup and teardown calls too. Only successful calls trigger the SDK's output validation.
-function trackedTransport(harness: RunningHarness) {
-  const transport = createProxyTransport(`${harness.hostUrl}api`);
+function trackedTransport(harness: RunningHarness, client: McpHttpClient): HarnessTransport {
+  const transport = createDirectTransport(harness, client);
   const rpc: typeof transport.rpc = async (method, params) => {
     const outcome = await transport.rpc(method, params);
     if (method === "tools/call" && "result" in outcome && !outcome.result.isError && outcome.result.structuredContent) {
@@ -113,40 +118,12 @@ function trackedTransport(harness: RunningHarness) {
   return { ...transport, rpc };
 }
 
-async function checkProxyBoundaries(harness: RunningHarness): Promise<void> {
-  const api = `${harness.hostUrl}api`;
-  const rejectedMethod = await fetch(`${api}/mcp`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ method: "initialize", params: {} }),
-  });
-  assert.equal(rejectedMethod.status, 400, "proxy rejects methods outside its allowlist");
-
-  const crossOrigin = await fetch(`${api}/info`, { headers: { Origin: "https://example.com" } });
-  assert.equal(crossOrigin.status, 403, "proxy rejects cross-origin requests");
-
-  const info = (await (await fetch(`${api}/info`)).json()) as Record<string, unknown>;
-  assert.equal(info.widgets, harness.widgets);
-  assert.equal(JSON.stringify(info).includes("obsk_"), false, "info never carries the static key");
-
-  const sandbox = await fetch(`${harness.sandboxOrigin}/sandbox.html`);
-  assert.equal(sandbox.status, 200);
-
-  const sandboxHtml = await sandbox.text();
-  assert.match(sandboxHtml, /ui\/notifications\/sandbox-proxy-ready/);
-  assert.ok(
-    sandboxHtml.includes(JSON.stringify(new URL(harness.hostUrl).origin)),
-    "sandbox only talks to the host origin",
-  );
-  assert.notEqual(
-    new URL(harness.sandboxOrigin).origin,
-    new URL(harness.hostUrl).origin,
-    "sandbox and host origins differ",
-  );
-}
-
-async function checkWidgetResource(harness: RunningHarness, catalog: ToolCatalog): Promise<void> {
-  const transport = createProxyTransport(`${harness.hostUrl}api`);
+async function checkWidgetResource(
+  harness: RunningHarness,
+  client: McpHttpClient,
+  catalog: ToolCatalog,
+): Promise<void> {
+  const transport = createDirectTransport(harness, client);
   const uris = catalog.resourceUris();
   assert.equal(uris.length, 1, "one widget resource is advertised");
 
@@ -163,15 +140,30 @@ async function checkWidgetResource(harness: RunningHarness, catalog: ToolCatalog
   const html = content.text as string;
   assert.match(html, /<script type="module"/);
 
-  const csp = (
-    content._meta as { ui?: { csp?: { resourceDomains?: string[]; connectDomains?: string[] } } } | undefined
-  )?.ui?.csp;
-  assert.deepEqual(csp?.resourceDomains, [harness.devspaceOrigin]);
-  assert.deepEqual(csp?.connectDomains, [harness.devspaceOrigin]);
+  // Both CSP dialects must be present and allow only the public origin.
+  const meta = content._meta as
+    | {
+        ui?: { csp?: { resourceDomains?: string[]; connectDomains?: string[] } };
+        "openai/widgetCSP"?: { resource_domains?: string[]; connect_domains?: string[] };
+      }
+    | undefined;
+  assert.deepEqual(meta?.ui?.csp?.resourceDomains, [harness.devspaceOrigin]);
+  assert.deepEqual(meta?.ui?.csp?.connectDomains, [harness.devspaceOrigin]);
+  assert.deepEqual(meta?.["openai/widgetCSP"]?.resource_domains, [harness.devspaceOrigin]);
+  assert.deepEqual(meta?.["openai/widgetCSP"]?.connect_domains, [harness.devspaceOrigin]);
+
+  // Cache-safe old-resource handling: an earlier build's resource URI answers with the current card.
+  const staleUri = "ui://devspace/workspace-app-000000000000.html";
+  const staleOutcome = await transport.rpc("resources/read", { uri: staleUri });
+  assert.ok("result" in staleOutcome, "earlier-build resource URI resolves to the current bundle");
+
+  const staleContents = staleOutcome.result.contents as Array<Record<string, unknown>>;
+  assert.equal(staleContents[0]?.uri, staleUri);
+  assert.equal(staleContents[0]?.text, html);
 
   // Every asset the widget HTML references is reachable cross-origin, as the sandboxed frame needs.
   const assetUrls = Array.from(html.matchAll(/(?:src|href)="([^"]+)"/g), (match) => match[1]);
-  assert.ok(assetUrls.length >= 1);
+  assert.ok(assetUrls.length >= 2, "entry script and stylesheet are referenced");
 
   for (const assetUrl of assetUrls) {
     assert.ok(
@@ -179,21 +171,43 @@ async function checkWidgetResource(harness: RunningHarness, catalog: ToolCatalog
       `asset ${assetUrl} is under the declared resource domain`,
     );
 
-    const asset = await fetch(assetUrl, { headers: { Origin: harness.sandboxOrigin } });
+    const asset = await fetch(assetUrl, { headers: { Origin: "http://127.0.0.1:1" } });
     assert.equal(asset.status, 200, `asset ${assetUrl}`);
     assert.equal(asset.headers.get("access-control-allow-origin"), "*");
 
     await asset.body?.cancel();
   }
+
+  // Stale entry asset names remap to the current build with Cache-Control: no-cache.
+  for (const staleAsset of ["assets/workspace-app-00000000.js", "assets/workspace-app-00000000.css"]) {
+    const response = await fetch(`${harness.devspaceOrigin}/mcp-app-assets/${staleAsset}`, {
+      headers: { Origin: "http://127.0.0.1:1" },
+    });
+    assert.equal(response.status, 200, `stale asset ${staleAsset} remaps to current entry`);
+    assert.equal(response.headers.get("cache-control"), "no-cache");
+    assert.equal(response.headers.get("access-control-allow-origin"), "*");
+
+    await response.body?.cancel();
+  }
 }
 
-async function runScenario(harness: RunningHarness, catalog: ToolCatalog, scenario: Scenario): Promise<void> {
-  const transport = trackedTransport(harness);
+async function runScenario(
+  harness: RunningHarness,
+  client: McpHttpClient,
+  catalog: ToolCatalog,
+  scenario: Scenario,
+): Promise<void> {
+  const transport = trackedTransport(harness, client);
   const ctx = createScenarioContext(transport, catalog);
   const prepared = await scenario.prepare(ctx);
   const result = await ctx.call(prepared.display.tool, prepared.display.arguments);
   const failure = checkDisplayResult(scenario, catalog, result);
   assert.equal(failure, undefined, `${scenario.id}: ${failure}`);
+
+  if (scenario.expect === "error-card" || scenario.expect === "tool-error") {
+    const metaCard = (result._meta as { card?: { isError?: unknown } } | undefined)?.card;
+    assert.equal(metaCard?.isError, true, `${scenario.id}: _meta.card.isError must be true for window.openai`);
+  }
 
   if (scenario.id === "terminal") {
     const { workspaceId, terminalId } = prepared.display.arguments;
@@ -237,9 +251,11 @@ async function runScenario(harness: RunningHarness, catalog: ToolCatalog, scenar
 try {
   for (const run of runs) {
     const harness = await startHarness(run);
+    assert.ok(harness.bearerToken, "static-key harness exposes a bearer token");
+
+    const client = new McpHttpClient({ endpoint: new URL(harness.mcpUrl), bearerToken: harness.bearerToken });
     try {
-      await checkProxyBoundaries(harness);
-      const transport = createProxyTransport(`${harness.hostUrl}api`);
+      const transport = createDirectTransport(harness, client);
       const catalog = await ToolCatalog.load(transport);
       for (const tool of catalog.tools) {
         const name = canonicalToolName(tool.name);
@@ -257,7 +273,7 @@ try {
       }
       const requireWidget = run.widgets !== "off";
       if (bundle) {
-        await checkWidgetResource(harness, catalog);
+        await checkWidgetResource(harness, client, catalog);
         for (const tool of catalog.tools) {
           if (toolResourceUri(tool)) assert.ok(toolVisibility(tool).includes("model"), `${tool.name} is model-visible`);
         }
@@ -266,11 +282,12 @@ try {
         if (covered.has(scenario.id)) continue;
         if (scenarioUnavailableReason(scenario, catalog, { requireWidget })) continue;
 
-        await runScenario(harness, catalog, scenario);
+        await runScenario(harness, client, catalog, scenario);
         covered.add(scenario.id);
         console.log(`ok - ${scenario.id} (${run.label})`);
       }
     } finally {
+      await client.close();
       await harness.close();
     }
   }

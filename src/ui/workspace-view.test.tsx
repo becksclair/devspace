@@ -1,11 +1,26 @@
 // Server-renders each card kind with react-dom/server and checks its structure and text.
 
 import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { ToolResultCard } from "./card-types.js";
 import { EMPTY_ACTIVITY_FEED, applyActivityPage, type ActivityFeed } from "./activity-feed.js";
 import { initialWidgetState, type WidgetState } from "./widget-state.js";
-import { firstEnabledFrom, WidgetErrorBoundary, WorkspaceView, type WorkspaceViewProps } from "./workspace-view.js";
+import type { WorkspaceViewProps } from "./workspace-view.js";
+
+// @heliasar/mcp-ui-kit ships source TSX without a tsconfig.json and imports its stylesheet
+// directly; tsx falls back to classic JSX inside node_modules, so provide React and ignore CSS.
+(globalThis as { React?: typeof React }).React = React;
+registerHooks({
+  load(url, context, nextLoad) {
+    if (url.endsWith(".css")) return { format: "module", source: "", shortCircuit: true };
+
+    return nextLoad(url, context);
+  },
+});
+
+const { firstEnabledFrom, WidgetErrorBoundary, WorkspaceView } = await import("./workspace-view.js");
 
 function render(
   card: ToolResultCard | null,
@@ -200,7 +215,7 @@ assert.match(
 );
 assert.match(
   html,
-  /<div class="review-actions"><button class="review-action" type="button">Show 2 more files<\/button><\/div>/,
+  /<div class="review-actions"><button type="button" class="mcp-glass-button review-action"><canvas aria-hidden="true"><\/canvas>Show 2 more files<\/button><\/div>/,
 );
 assert.equal(count(render(review, { reviewFilesExpanded: true }), /review-actions/), 0);
 
@@ -257,7 +272,7 @@ assert.match(
 );
 assert.match(
   html,
-  /<div class="activity-footer"><button class="review-action" type="button">Show 2 earlier<\/button><\/div>/,
+  /<div class="activity-footer"><button type="button" class="mcp-glass-button review-action"><canvas aria-hidden="true"><\/canvas>Show 2 earlier<\/button><\/div>/,
 );
 
 html = render(workspace, { activityExpanded: true }, { feed });
