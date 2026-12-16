@@ -329,6 +329,8 @@ export function checkCatalog(
     const single = !options.fleet || ["t3_inbox", "t3_environment_links"].includes(tool.name);
     assert.equal("environmentId" in properties, !single, `${tool.name} environmentId`);
 
+    const own = Object.keys(properties).filter((name) => name !== "environmentId");
+
     if ((THREAD_REQUIRED_T3_TOOLS as readonly string[]).includes(tool.name)) {
       assert.ok("threadId" in properties && required.includes("threadId"), `${tool.name} must require threadId`);
     }
@@ -391,10 +393,10 @@ export function checkCatalog(
       assert.doesNotMatch(description, /Newest first/, "the bridge returns the latest messages oldest first");
     }
     if (tool.name === "t3_project_create") {
-      assert.deepEqual(Object.keys(properties).sort(), ["createWorkspaceRootIfMissing", "title", "workspaceRoot"]);
+      assert.deepEqual(own.sort(), ["createWorkspaceRootIfMissing", "title", "workspaceRoot"]);
     }
     if (tool.name === "t3_project_update") {
-      assert.deepEqual(Object.keys(properties).sort(), ["projectId", "title"]);
+      assert.deepEqual(own.sort(), ["projectId", "title"]);
       assert.ok(required.includes("projectId"), "t3_project_update requires projectId");
     }
     if (tool.name === "watch_pull_request") {
