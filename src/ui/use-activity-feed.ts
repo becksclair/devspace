@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
+import type { CallToolResult } from "@modelcontextprotocol/client";
 import type { App } from "@modelcontextprotocol/ext-apps/react";
 import type { ToolResultCard } from "./card-types.js";
+import type { OpenAiHost } from "./openai-host.js";
 import {
   ACTIVITY_REQUEST_TIMEOUT_MS,
   ACTIVITY_RETRY_DELAY_MS,
@@ -27,15 +29,18 @@ export function useActivityFeed(
   card: ToolResultCard | null,
   cardVersion: number,
   active: boolean,
+  openai: OpenAiHost | null = null,
 ): ActivityFeed {
   const [state, setState] = useState<{ version: number; feed: ActivityFeed }>({
     version: cardVersion,
     feed: EMPTY_ACTIVITY_FEED,
   });
   const workspaceId = card?.tool === "open_workspace" ? card.workspaceId : undefined;
+  const useBridgeTools = Boolean(app?.getHostCapabilities()?.serverTools);
+  const openAiCallTool = openai?.callTool;
 
   useEffect(() => {
-    if (!app || !active || !workspaceId) return;
+    if ((!useBridgeTools && !openAiCallTool) || !active || !workspaceId) return;
 
     const controller = new AbortController();
     const { signal } = controller;
@@ -47,10 +52,13 @@ export function useActivityFeed(
       let feed = EMPTY_ACTIVITY_FEED;
       while (!signal.aborted) {
         try {
-          const result = await app.callServerTool(
-            { name: ACTIVITY_TOOL, arguments: activityPollArguments(workspaceId, feed) },
-            { timeout: ACTIVITY_REQUEST_TIMEOUT_MS, signal },
-          );
+          const args = activityPollArguments(workspaceId, feed);
+          const result = useBridgeTools
+            ? await app!.callServerTool(
+                { name: ACTIVITY_TOOL, arguments: args },
+                { timeout: ACTIVITY_REQUEST_TIMEOUT_MS, signal },
+              )
+            : await callWithTimeoutAndSignal(openAiCallTool!(ACTIVITY_TOOL, args), ACTIVITY_REQUEST_TIMEOUT_MS, signal);
           if (signal.aborted) return;
 
           const page: unknown = result.structuredContent;
@@ -70,9 +78,48 @@ export function useActivityFeed(
     })();
 
     return () => controller.abort();
-  }, [app, active, workspaceId, cardVersion]);
+  }, [app, useBridgeTools, openAiCallTool, active, workspaceId, cardVersion]);
 
   return state.version === cardVersion ? state.feed : EMPTY_ACTIVITY_FEED;
+}
+
+function callWithTimeoutAndSignal(
+  pending: Promise<CallToolResult>,
+  timeoutMs: number,
+  signal: AbortSignal,
+): Promise<CallToolResult> {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new Error("aborted"));
+
+      return;
+    }
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal.removeEventListener("abort", onAbort);
+    };
+    const onAbort = () => {
+      cleanup();
+      reject(new Error("aborted"));
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error("Activity poll timed out."));
+    }, timeoutMs);
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    pending.then(
+      (result) => {
+        cleanup();
+        resolve(result);
+      },
+      (error: unknown) => {
+        cleanup();
+        reject(error);
+      },
+    );
+  });
 }
 
 function abortableDelay(ms: number, signal: AbortSignal): Promise<void> {
