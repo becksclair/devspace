@@ -353,6 +353,9 @@ async function listTools(
   }
 }
 
+// The Rust gateway lists this one when `t3.environments` is set. `scripts/rust-t3/fleet.ts` checks it.
+const RUST_ONLY_TOOLS = ["t3_thread_move"];
+
 // Bare lowercase code spans in the plugin are tool names. Check the names advertised to
 // clients, including the offline T3 catalog and the simulated Sky CUA bridge.
 async function checkPluginTools(names: Set<string>) {
@@ -387,7 +390,7 @@ try {
         if (widgets === "workspace") {
           assert.ok(names.has("workspace_activity"), `${label}: workspace_activity is listed`);
 
-          if (!minimalTools && profile === "standard") await checkPluginTools(names);
+          if (!minimalTools && profile === "standard") await checkPluginTools(new Set([...names, ...RUST_ONLY_TOOLS]));
         }
 
         for (const tool of tools) {
