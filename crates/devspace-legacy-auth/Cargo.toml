@@ -1,0 +1,25 @@
+[package]
+name = "devspace-legacy-auth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum = "0.8"
+base64 = "0.23"
+getrandom = "0.4"
+mcp-kit = { git = "https://github.com/becksclair/mcp-kit-rs", rev = "01c9e3714c341858192253be76fdab8a4b9ae1b7" }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle = "2.6"
+tokio.workspace = true
+url = "2"
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
