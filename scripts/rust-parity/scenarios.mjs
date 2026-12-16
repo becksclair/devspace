@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { until } from "./fixture.mjs";
@@ -294,17 +295,18 @@ export async function resume({ origin, tokens, fake, restart }, api, report, wor
 
 // A refreshed token for one grant must continue the same reader. A second grant starts fresh.
 export async function identity({ origin, issue }, threadId) {
-  for (const claims of [
-    { aud: origin + "/other" },
-    { iss: origin },
-    { exp: 1 },
-    { client_id: "static-key:sample" },
-    { jti: "devspace-legacy-chain:sample" },
+  for (const [label, token] of [
+    ["signature", issue({}, generateKeyPairSync("ed25519").privateKey)],
+    ["aud", issue({ aud: origin + "/other" })],
+    ["iss", issue({ iss: origin })],
+    ["exp", issue({ exp: 1 })],
+    ["client_id", issue({ client_id: "static-key:sample" })],
+    ["jti", issue({ jti: "devspace-legacy-chain:sample" })],
   ]) {
     const response = await fetch(origin + "/mcp", {
       method: "POST",
       headers: {
-        authorization: "Bearer " + issue(claims),
+        authorization: "Bearer " + token,
         "content-type": "application/json",
         accept: "application/json, text/event-stream",
       },
@@ -313,7 +315,7 @@ export async function identity({ origin, issue }, threadId) {
       signal: AbortSignal.timeout(5000),
     });
     await response.body?.cancel();
-    assert.equal(response.status, 401, Object.keys(claims)[0]);
+    assert.equal(response.status, 401, label);
   }
   for (const [grant_id, expected] of [
     ["grant-a", true],

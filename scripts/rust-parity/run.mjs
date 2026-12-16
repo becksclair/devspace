@@ -6,6 +6,21 @@ import { discovery, catalog, widget, widgetModes } from "./catalog.mjs";
 import { workspace, bridges, forms, events, resume, identity } from "./scenarios.mjs";
 
 function normalize(report, { origin, home }) {
+  // Releases can move ahead of the pinned reference. Every surface must agree within one build.
+  const { packageVersion } = report.health;
+  assert.match(packageVersion, /^\d+\.\d+\.\d+(?:[-+].+)?$/);
+
+  for (const info of [
+    report.initialize.serverInfo,
+    report.disabled.serverInfo,
+    report.discover.result._meta["io.modelcontextprotocol/serverInfo"],
+  ]) {
+    assert.equal(info.version, packageVersion, "serverInfo and health disagree on package version");
+
+    delete info.version;
+  }
+  delete report.health.packageVersion;
+
   const ids = new Map();
   function visit(value, key) {
     if (Array.isArray(value)) return value.map((item) => visit(item));

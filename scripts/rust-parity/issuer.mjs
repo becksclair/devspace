@@ -15,7 +15,7 @@ export async function startIssuer(origin) {
   }).listen(0, "127.0.0.1");
   await once(server, "listening");
   const issuer = `http://127.0.0.1:${server.address().port}`;
-  function issue(claims = {}) {
+  function issue(claims = {}, signingKey = privateKey) {
     const now = Math.floor(Date.now() / 1000);
     const payload = {
       iss: issuer,
@@ -31,7 +31,7 @@ export async function startIssuer(origin) {
     };
     const input = [header, payload].map((value) => Buffer.from(JSON.stringify(value)).toString("base64url")).join(".");
 
-    return input + "." + sign(null, Buffer.from(input), privateKey).toString("base64url");
+    return input + "." + sign(null, Buffer.from(input), signingKey).toString("base64url");
   }
 
   return { issuer, issue, close: () => server.close() };
