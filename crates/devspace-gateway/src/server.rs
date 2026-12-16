@@ -32,6 +32,7 @@ use uuid::Uuid;
 use crate::{
     auth::{self, LegacyDiscovery, Local, Verifier},
     bridge::{ReplLimit, SkyCua},
+    events_headers,
     executor::config_for,
     log::Log,
     mcp::{Gateway, Machines, T3},
@@ -542,7 +543,7 @@ async fn at_front(State(front): State<Arc<Front>>, mut request: Request, next: N
 impl Front {
     async fn answer(&self, request: Request, next: Next) -> Response {
         let Some(legacy) = &self.legacy else {
-            return next.run(request).await;
+            return events_headers::run(request, next, self.log).await;
         };
         if let Some(metadata) = legacy.metadata(&request) {
             return metadata;
@@ -551,7 +552,7 @@ impl Front {
         let token = auth::bearer(request.headers())
             .filter(|_| request.uri().path() == "/mcp")
             .map(str::to_owned);
-        let response = next.run(request).await;
+        let response = events_headers::run(request, next, self.log).await;
         match token {
             Some(token) if response.status() == StatusCode::UNAUTHORIZED => {
                 legacy.redirect(token, response).await

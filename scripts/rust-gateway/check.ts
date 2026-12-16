@@ -968,6 +968,96 @@ await check("events: sessionless requests next to sessions", async (launch) => {
   }
 });
 
+await check("events: requests whose headers do not name them", async (launch) => {
+  const fake = await FakeT3.start();
+  try {
+    const gateway = await launch({ t3: fake });
+    const client = gateway.as();
+    const version = { "mcp-protocol-version": "2026-07-28" };
+    const secret = `whsec_${randomBytes(32).toString("base64")}`;
+    // Nothing listens there, so a subscription gets as far as calling it.
+    const url = `https://127.0.0.1:${await freePort()}/synthetic`;
+    const params = { name: INBOX, arguments: {}, delivery: { mode: "webhook", url, secret } };
+
+    for (const [method, body] of [
+      ["events/list", {}],
+      ["events/subscribe", params],
+      ["events/unsubscribe", params],
+    ] as const) {
+      const named = { "mcp-method": method, "mcp-name": INBOX };
+      const expected = await client.send(method, body, { headers: { ...version, ...named } });
+      assert.equal(expected.status, 200);
+
+      const partial: Record<string, string>[] = [{}, { "mcp-method": method }, { "mcp-name": INBOX }];
+      for (const left of partial) {
+        const reply = await client.send(method, body, { headers: { ...version, ...left } });
+        const outcome = ({ status, result, error }: typeof reply) => ({ status, result, error });
+        assert.deepEqual(outcome(reply), outcome(expected), `${method} with ${JSON.stringify(left)}`);
+      }
+    }
+    assert.match(
+      String((await client.send("events/subscribe", params, { headers: version })).error?.message),
+      /verification/i,
+    );
+
+    // A header that contradicts the body is refused, whatever the other one says.
+    const contradictions: Record<string, string>[] = [
+      { "mcp-method": "events/list" },
+      { "mcp-method": "events/unsubscribe" },
+      { "mcp-method": "tools/call" },
+      { "mcp-name": "t3.thread_activity" },
+      { "mcp-method": "events/subscribe", "mcp-name": "t3.thread_activity" },
+    ];
+    for (const wrong of contradictions) {
+      const reply = await client.send("events/subscribe", params, { headers: { ...version, ...wrong } });
+      assert.equal(reply.status, 400, JSON.stringify(wrong));
+      assert.ok(reply.error, JSON.stringify(wrong));
+    }
+
+    // Nor does an event header let another call through, in a session or not.
+    const session = gateway.as();
+    await session.initialize();
+    const { workspaceId } = await session.ok("open_workspace", { path: gateway.home.project });
+    const ran = join(gateway.home.project, "ran");
+    const other = { name: "bash", arguments: { workspaceId, command: `echo > ${ran}` } };
+    for (const [as, headers] of [
+      [client, version],
+      [session, {}],
+    ] as const) {
+      const reply = await as.send("tools/call", other, { headers: { ...headers, "mcp-method": "events/subscribe" } });
+      assert.equal(reply.status, 400);
+      assert.equal(reply.error?.code, -32020);
+      assert.ok(!existsSync(ran));
+    }
+
+    // Sign-in, the size limit and switched-off capabilities apply as ever.
+    const status = async (as: Client, body: Json, headers = {}) =>
+      (await as.send("events/subscribe", body, { headers: { ...version, ...headers } })).status;
+    assert.equal(await status(new Client(gateway.origin), params), 401);
+    assert.equal(await status(new Client(gateway.origin, "unknown"), params), 401);
+    assert.equal(await status(client, { ...params, padding: "x".repeat(5 * 1024 * 1024) }), 413);
+    assert.equal(await status(client, params, { "x-disabled-capabilities": "t3" }), 400);
+
+    // The log tells which headers came and what happened, and nothing else of the request.
+    const lines = gateway.logged("mcp_events_request");
+    const seen = lines.map(({ method, methodHeader, nameHeader, status, errorCode }) =>
+      [method, methodHeader, nameHeader, status, errorCode ?? "ok"].join(" "),
+    );
+    for (const line of ["events/list false false 200 ok", "events/unsubscribe true false 200 ok"]) {
+      assert.ok(seen.includes(line), `${line} in\n${seen.join("\n")}`);
+    }
+    assert.ok(
+      seen.some((line) => /^events\/subscribe false false 200 -\d+$/.test(line)),
+      seen.join("\n"),
+    );
+
+    const output = gateway.server.output();
+    assert.ok(!output.includes(secret) && !output.includes("/synthetic"));
+  } finally {
+    await fake.stop();
+  }
+});
+
 await check("old grants: refresh, renewal, revocation, and never a word to the new issuer", async (launch) => {
   const fake = await FakeT3.start({ completionDelayMs: 5 });
   const hooks = await new Subscriber().start();

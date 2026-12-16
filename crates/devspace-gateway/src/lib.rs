@@ -6,6 +6,7 @@ pub mod arguments;
 pub mod auth;
 pub mod bridge;
 pub mod catalog;
+pub mod events_headers;
 pub mod executor;
 pub mod log;
 pub mod mcp;

@@ -41,6 +41,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    events_headers,
     log::Log,
     mcp::{Disabled, Gateway, Negotiated, Session},
     server::RequestInfo,
@@ -159,6 +160,10 @@ impl Sessions {
         let call = (parts.method == Method::POST).then(|| Call::begin(&self.calls));
         let message = serde_json::from_slice(&body).unwrap_or(Value::Null);
         self.log_request(&parts, &message);
+        if events_headers::contradicts(&parts, &message) {
+            let error = "Mcp-Method header must match the body method";
+            return rpc_error(StatusCode::BAD_REQUEST, -32020, error);
+        }
 
         let response = match session_id(&parts.headers) {
             Some(id) => self.in_session(&id, parts, body, message).await,
@@ -166,7 +171,10 @@ impl Sessions {
                 self.start(parts, body, message).await
             }
             None if self.serves_without_session(&parts, &message) => {
-                self.without_session(parts, message).await
+                match events_headers::name(&parts, &body, &message) {
+                    Some(named) => named,
+                    None => self.without_session(parts, message).await,
+                }
             }
             None => {
                 self.refuse(&parts, "missing_mcp_session", None);
