@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::time::{Instant, sleep, sleep_until};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
+use url::Position;
 use uuid::Uuid;
 
 use crate::{
@@ -688,10 +689,10 @@ pub(crate) fn iso(ms: i64) -> String {
 
 /// The callback's host for logs, never its path or query.
 fn callback_host(url: &str) -> String {
-    url::Url::parse(url)
-        .ok()
-        .and_then(|url| url.host_str().map(str::to_owned))
-        .unwrap_or_else(|| "invalid".into())
+    url::Url::parse(url).map_or_else(
+        |_| "invalid".into(),
+        |url| url[Position::BeforeHost..Position::AfterPort].to_owned(),
+    )
 }
 
 #[cfg(test)]

@@ -281,16 +281,18 @@ async fn a_refused_delivery_is_dropped_and_gone_unsubscribes() {
 async fn deliveries_are_logged_like_the_typescript_server() {
     take_logs();
     let f = Fixture::new();
-    let id = f.inbox(chain("a"), "https://hooks.example/secret-path").id;
+    let id = f
+        .inbox(chain("a"), "https://hooks.example:8443/secret-path")
+        .id;
     let line = |level: &str, outcome: &str, attempt: u64| {
         json!({
             "level": level, "message": "t3_webhook_delivered", "subscriptionId": id,
-            "host": "hooks.example", "outcome": outcome, "attempt": attempt,
+            "host": "hooks.example:8443", "outcome": outcome, "attempt": attempt,
         })
     };
     let gone = json!({
         "level": "INFO", "message": "t3_webhook_removed", "subscriptionId": id,
-        "host": "hooks.example", "reason": "gone",
+        "host": "hooks.example:8443", "reason": "gone",
     });
 
     for (answers, expected) in [
