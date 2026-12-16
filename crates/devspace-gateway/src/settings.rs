@@ -88,6 +88,12 @@ pub enum TrustProxy {
     OneHop,
 }
 
+/// Whether this is a debug build told to trust a local test issuer. Only then
+/// may the port be 0, for any free one.
+pub fn dev_profile(env: Env) -> bool {
+    cfg!(debug_assertions) && env("MCP_DEV_JWKS_URL").is_some_and(|url| !url.is_empty())
+}
+
 /// Reads one environment variable.
 pub type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
@@ -161,7 +167,12 @@ impl Settings {
             None if file["port"].is_null() => "7676".into(),
             None => file["port"].to_string(),
         };
-        let port = port.trim().parse().ok().filter(|port| *port > 0);
+        let any_port = dev_profile(env);
+        let port = port
+            .trim()
+            .parse()
+            .ok()
+            .filter(|port| *port > 0 || any_port);
         let port: u16 = port.context("Invalid PORT")?;
         let public_base_url =
             match get("DEVSPACE_PUBLIC_BASE_URL").or_else(|| file_text("publicBaseUrl")) {
@@ -316,11 +327,18 @@ pub fn config_path(env: Env) -> Result<PathBuf> {
     Ok(absolute(&dir)?.join("config.json"))
 }
 
-/// Whether `devspace serve` knows which folders to open, from the file or the
-/// environment. If not, the user should run `devspace init` first.
+/// Whether `devspace serve` knows which folders to open, from the environment
+/// or the file. If not, the user should run `devspace init` first, because the
+/// fallback is whatever folder the server happens to start in.
 pub fn is_configured(env: Env) -> Result<bool> {
     let named = |name| env(name).is_some_and(|value| !value.is_empty());
-    Ok(named("DEVSPACE_ROOTS") || named("DEVSPACE_ALLOWED_ROOTS") || config_path(env)?.exists())
+    if named("DEVSPACE_ROOTS") || named("DEVSPACE_ALLOWED_ROOTS") {
+        return Ok(true);
+    }
+    let file = read_config(&config_path(env)?)?;
+    Ok(["roots", "allowedRoots"]
+        .iter()
+        .any(|key| file[key].as_array().is_some_and(|roots| !roots.is_empty())))
 }
 
 /// Names the file that holds the credential for Sky Auth's grant status.
@@ -507,7 +525,7 @@ fn list(value: Option<String>) -> Vec<String> {
         .collect()
 }
 
-fn strings(value: &Value, name: &str) -> Result<Vec<String>> {
+pub(crate) fn strings(value: &Value, name: &str) -> Result<Vec<String>> {
     if value.is_null() {
         return Ok(vec![]);
     }
@@ -525,7 +543,7 @@ fn choice(value: Option<String>, name: &str, first: &str, second: &str) -> Resul
     }
 }
 
-fn positive(env: Env, name: &str, file: &Value, default: u64) -> Result<u64> {
+pub(crate) fn positive(env: Env, name: &str, file: &Value, default: u64) -> Result<u64> {
     let value = match env(name).filter(|value| !value.is_empty()) {
         Some(value) => value,
         None if file.is_null() => return Ok(default),
@@ -615,7 +633,10 @@ mod tests {
             .unwrap()
         };
         assert!(!configured(None) && !configured(Some("")) && configured(Some("/srv")));
-        std::fs::write(dir.path().join("config.json"), "{}").unwrap();
+        let save = |text| std::fs::write(dir.path().join("config.json"), text).unwrap();
+        save(r#"{"publicBaseUrl": "https://devspace.example.com"}"#);
+        assert!(!configured(None), "a file that names no folder");
+        save(r#"{"allowedRoots": ["/srv"]}"#);
         assert!(configured(None));
     }
 

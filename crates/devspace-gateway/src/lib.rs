@@ -2,13 +2,24 @@
 //! to the local executor or to remote DevSpace nodes.
 
 pub mod activity;
+pub mod arguments;
+pub mod auth;
+pub mod bridge;
 pub mod catalog;
+pub mod executor;
+pub mod log;
+pub mod mcp;
 pub mod node_client;
+pub mod phone;
+pub mod results;
 pub mod role_config;
 pub mod router;
+pub mod server;
+pub mod sessions;
 pub mod settings;
 pub mod static_keys;
 pub mod tailnet;
+pub mod widget;
 pub mod workspace_store;
 
 use futures_util::future::BoxFuture;

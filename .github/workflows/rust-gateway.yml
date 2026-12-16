@@ -1,0 +1,31 @@
+name: Rust gateway
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.0
+      - name: Install test dependencies
+        run: |
+          command -v tmux || { sudo apt-get update && sudo apt-get install -y tmux; }
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          bun install --frozen-lockfile
+      - name: Build the widget and the binary
+        run: |
+          bun run build:app
+          cargo build --locked -p devspace
+      - name: Exercise the gateway over HTTP
+        run: node --import tsx scripts/rust-gateway/check.ts target/debug/devspace

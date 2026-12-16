@@ -18,7 +18,11 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 use uuid::Uuid;
 
-use crate::{ExecutionTarget, TargetError, tailnet::is_tailnet_host};
+use crate::{
+    ExecutionTarget, TargetError,
+    settings::{dev_profile, is_loopback, process_env},
+    tailnet::is_tailnet_host,
+};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const CANCEL_TIMEOUT: Duration = Duration::from_secs(2);
@@ -74,6 +78,12 @@ struct HelloState {
     pending: Option<PendingHello>,
 }
 
+/// Whether the node token may reach `host` without TLS: inside the tailnet, or
+/// on this machine for a development server.
+pub fn allows_plain_http(host: &str) -> bool {
+    is_tailnet_host(host) || (dev_profile(&process_env) && is_loopback(host))
+}
+
 pub struct NodeClient(Arc<Inner>);
 
 struct Inner {
@@ -98,7 +108,7 @@ impl NodeClient {
             "Remote node URL must use HTTPS or HTTP"
         );
         anyhow::ensure!(
-            url.scheme() == "https" || url.host_str().is_some_and(is_tailnet_host),
+            url.scheme() == "https" || url.host_str().is_some_and(allows_plain_http),
             "Remote node HTTP is only allowed for Tailnet targets (100.64.0.0/10, fd7a:115c:a1e0::/48, or *.ts.net)"
         );
 

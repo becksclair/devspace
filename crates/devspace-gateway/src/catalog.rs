@@ -32,12 +32,37 @@ pub fn public_name<'a>(settings: &Settings, tool: &'a str) -> &'a str {
     short.map_or(tool, |(_, short, _)| short)
 }
 
-/// The executor tool behind a public name.
-pub fn executor_name<'a>(settings: &Settings, tool: &'a str) -> &'a str {
-    let long = SHORT
-        .iter()
-        .find(|(_, short, _)| settings.short_names && *short == tool);
-    long.map_or(tool, |(name, ..)| name)
+/// The executor tool behind a public name, if this server lists that name.
+/// The REPL tools are not workspace tools, so they are never found here.
+pub fn find(settings: &Settings, gateway: bool, public: &str) -> Option<&'static str> {
+    names()
+        .filter(|name| is_listed(settings, gateway, false, name))
+        .find(|name| public_name(settings, name) == public)
+}
+
+/// The input schema of one of DevSpace's own tools, by its internal name.
+pub fn input_schema(tool: &str) -> &'static Value {
+    let tools = CATALOG["tools"].as_array().into_iter().flatten();
+    let tool = tools.zip(names()).find(|(_, name)| *name == tool);
+    tool.map_or(&Value::Null, |(tool, _)| &tool["inputSchema"])
+}
+
+fn names() -> impl Iterator<Item = &'static str> {
+    let tools = CATALOG["tools"].as_array();
+    tools.expect("catalog.json lists tools").iter().map(|tool| {
+        tool["name"]
+            .as_str()
+            .expect("every tool in catalog.json has a name")
+    })
+}
+
+fn is_listed(settings: &Settings, gateway: bool, node_repl: bool, name: &str) -> bool {
+    match name {
+        "workspace_activity" => gateway && settings.widgets == Widgets::Workspace,
+        "show_changes" => gateway || settings.widgets == Widgets::Changes,
+        "grep_files" | "find_files" | "list_directory" => !settings.minimal_tools,
+        name => node_repl || !NODE_REPL_TOOLS.contains(&name),
+    }
 }
 
 /// DevSpace's own tools in listing order, as MCP tool objects.
@@ -49,19 +74,12 @@ pub fn tools(
     node_repl: bool,
     card: Option<&str>,
 ) -> Vec<Value> {
-    let listed = |name: &str| match name {
-        "workspace_activity" => gateway && settings.widgets == Widgets::Workspace,
-        "show_changes" => gateway || settings.widgets == Widgets::Changes,
-        "grep_files" | "find_files" | "list_directory" => !settings.minimal_tools,
-        name => node_repl || !NODE_REPL_TOOLS.contains(&name),
-    };
-    let all = CATALOG["tools"]
-        .as_array()
-        .expect("catalog.json lists tools");
-
-    all.iter()
-        .filter(|tool| listed(tool["name"].as_str().unwrap_or_default()))
-        .map(|tool| describe(settings, tool.clone(), card))
+    let all = CATALOG["tools"].as_array();
+    all.expect("catalog.json lists tools")
+        .iter()
+        .zip(names())
+        .filter(|(_, name)| is_listed(settings, gateway, node_repl, name))
+        .map(|(tool, _)| describe(settings, tool.clone(), card))
         .collect()
 }
 
@@ -195,11 +213,21 @@ mod tests {
     #[test]
     fn every_public_name_maps_back() {
         for vars in [&[][..], &[("DEVSPACE_TOOL_NAMING", "legacy")]] {
-            let settings = settings(vars);
-            for tool in CATALOG["tools"].as_array().unwrap() {
-                let name = tool["name"].as_str().unwrap();
-                assert_eq!(executor_name(&settings, public_name(&settings, name)), name);
+            let mut settings = settings(vars);
+            settings.minimal_tools = false;
+            settings.widgets = Widgets::Workspace;
+            for name in super::names().filter(|name| !NODE_REPL_TOOLS.contains(name)) {
+                let public = public_name(&settings, name);
+                assert_eq!(find(&settings, true, public), Some(name));
             }
+            // The other naming's names are unknown, not aliases.
+            let unlisted = if settings.short_names {
+                "run_shell"
+            } else {
+                "bash"
+            };
+            assert_eq!(find(&settings, true, unlisted), None);
+            assert_eq!(find(&settings, true, "js"), None);
             for tool in tools(&settings, true, true, None) {
                 let text = tool.to_string();
                 assert!(

@@ -11,7 +11,10 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use url::Url;
 
-use crate::tailnet::is_tailnet_host;
+use crate::{
+    node_client::allows_plain_http,
+    settings::{dev_profile, process_env},
+};
 
 #[derive(Debug)]
 pub struct GatewayConfig {
@@ -144,7 +147,7 @@ impl MachineConfig {
                 let url = base_url(&raw["url"], &format!("{name}.url"))?;
                 let parsed = Url::parse(&url)?;
                 ensure!(
-                    parsed.scheme() == "https" || parsed.host_str().is_some_and(is_tailnet_host),
+                    parsed.scheme() == "https" || parsed.host_str().is_some_and(allows_plain_http),
                     "{name} http is only allowed for Tailnet targets (*.ts.net, 100.64.0.0/10, fd7a:115c:a1e0::/48)"
                 );
                 let token_env = non_empty(&raw["nodeTokenEnv"], "nodeTokenEnv")?.to_owned();
@@ -204,7 +207,9 @@ fn port(value: &Value) -> Result<u16> {
         Value::String(text) => text.trim().parse().ok(),
         value => value.as_u64().and_then(|port| u16::try_from(port).ok()),
     };
-    port.filter(|port| *port > 0).context("Invalid port")
+    let any_port = dev_profile(&process_env);
+    port.filter(|port| *port > 0 || any_port)
+        .context("Invalid port")
 }
 
 fn base_url(value: &Value, name: &str) -> Result<String> {
