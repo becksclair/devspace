@@ -14,14 +14,16 @@ use crate::{
 };
 
 fn read() -> Result<(PathBuf, Value)> {
-    let path = config_path(&process_env)?;
+    let mut path = config_path(&process_env)?;
     // A role can share the user's config by symlink. Publish at the target
     // so an atomic update does not replace the link itself.
-    let path = if path.is_symlink() {
-        path.canonicalize()?
-    } else {
-        path
-    };
+    // The target may not exist on first setup. Bound traversal for cycles.
+    for _ in 0..40 {
+        if !path.is_symlink() {
+            break;
+        }
+        path.set_file_name(fs::read_link(&path)?);
+    }
     if !check_destination(&path)? {
         return Ok((path, json!({})));
     }
@@ -31,7 +33,7 @@ fn read() -> Result<(PathBuf, Value)> {
     Ok((path, file))
 }
 
-fn origin(text: &str) -> Result<String> {
+pub(super) fn origin(text: &str) -> Result<String> {
     let url = Url::parse(text.trim()).context("Enter a valid public URL")?;
     ensure!(
         matches!(url.scheme(), "http" | "https")
@@ -102,6 +104,7 @@ pub fn init(args: &[String]) -> Result<()> {
     let (path, mut file) = read()?;
     // Match serve's first-run check. Empty lists name no folders, while
     // malformed policies must be repaired without losing their contents.
+    let mut removed_empty = false;
     for key in ["roots", "allowedRoots"] {
         if !file[key].is_null() {
             let roots = file[key]
@@ -109,10 +112,23 @@ pub fn init(args: &[String]) -> Result<()> {
                 .with_context(|| format!("Expected an array in {key}"))?;
             if roots.is_empty() {
                 file.as_object_mut().unwrap().remove(key);
+                removed_empty = true;
             }
         }
     }
-    if args.is_empty() && (!file["roots"].is_null() || !file["allowedRoots"].is_null()) {
+    let named = |name| process_env(name).is_some_and(|s| !s.is_empty());
+    let policies = named("DEVSPACE_ROOTS");
+    let allowed = named("DEVSPACE_ALLOWED_ROOTS");
+    let saved_policies = !file["roots"].is_null();
+    let saved_allowed = !file["allowedRoots"].is_null();
+    ensure!(
+        !((policies || saved_policies) && (allowed || saved_allowed)),
+        "Cannot mix roots and allowedRoots in the environment or config.json"
+    );
+    if args.is_empty() && (saved_policies || saved_allowed) {
+        if removed_empty {
+            write_json(&[(&path, &file)])?;
+        }
         println!(
             "DevSpace is already configured at {}. Run devspace init --force to update it.",
             path.display()
@@ -121,7 +137,11 @@ pub fn init(args: &[String]) -> Result<()> {
     }
 
     eprintln!("DevSpace setup");
-    if file["roots"].is_null() {
+    if policies || allowed {
+        eprintln!("Using project roots from the environment without saving them.");
+    } else if saved_policies {
+        eprintln!("Keeping the existing root policies from config.json.");
+    } else {
         let default = match file.get("allowedRoots") {
             None | Some(Value::Null) => env::current_dir()?.display().to_string(),
             Some(roots) => serde_json::from_value::<Vec<String>>(roots.clone())?.join(", "),
@@ -135,12 +155,6 @@ pub fn init(args: &[String]) -> Result<()> {
             .collect::<Result<Vec<_>>>()?;
         ensure!(!roots.is_empty(), "Enter at least one project root");
         file["allowedRoots"] = json!(roots);
-    } else {
-        ensure!(
-            file["allowedRoots"].is_null(),
-            "Cannot mix roots and allowedRoots"
-        );
-        eprintln!("Keeping the existing root policies from config.json.");
     }
     let port = prompt(
         "Local port",

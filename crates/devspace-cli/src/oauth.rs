@@ -80,7 +80,9 @@ pub async fn mint(args: &[String]) -> Result<()> {
         .context(
             "DevSpace URL is required via --url, DEVSPACE_PUBLIC_BASE_URL, or DevSpace config",
         )?;
-    trusted_url(&configured)?;
+    // The gateway uses only the origin of saved public URLs. Keep the
+    // stricter URL checks for --url and the issuer's endpoints.
+    trusted_url(&crate::config::origin(&configured)?)?;
     let client_name = options
         .get("--client-name")
         .copied()

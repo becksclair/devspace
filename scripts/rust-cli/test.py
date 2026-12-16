@@ -171,6 +171,40 @@ class Commands(unittest.TestCase):
                 self.cli("init", error="Expected an array")
                 self.assertEqual(self.config.read_text(), malformed)
 
+    def test_environment_roots(self):
+        policy = [{"path": str(self.home), "access": "read-only"}]
+        self.env["DEVSPACE_ROOTS"] = json.dumps(policy)
+        self.cli("init", stdin="9191\nhttps://devspace.example\n")
+        data = private(self.config)
+        self.assertNotIn("allowedRoots", data)
+        self.assertNotIn("roots", data)
+        self.assertEqual(data["port"], 9191)
+        self.assertIn("Root policy:", self.cli("doctor"))
+        self.env["DEVSPACE_ALLOWED_ROOTS"] = str(self.home)
+        self.cli("init", "--force", error="Cannot mix")
+        self.assertEqual(private(self.config), data)
+        del self.env["DEVSPACE_ROOTS"]
+        self.cli("init", "--force", stdin="\n\n")
+        self.assertEqual(private(self.config), data)
+
+    def test_empty_list_beside_configured_roots(self):
+        self.config.parent.mkdir()
+        policy = [{"path": str(self.home), "access": "read-only"}]
+        for key, roots, empty in [
+            ("roots", policy, "allowedRoots"),
+            ("allowedRoots", [str(self.home)], "roots"),
+        ]:
+            with self.subTest(key=key):
+                data = {key: roots, "custom": True}
+                self.config.write_text(json.dumps({**data, empty: []}))
+                self.cli("init")
+                self.assertEqual(private(self.config), data)
+                self.assertNotIn("cannot mix", self.cli("doctor"))
+        mixed = {"roots": policy, "allowedRoots": [str(self.home)]}
+        self.config.write_text(json.dumps(mixed))
+        self.cli("init", error="Cannot mix")
+        self.assertEqual(private(self.config), mixed)
+
     def test_invalid_host_does_not_replace_config(self):
         self.config.parent.mkdir()
         original = '{"host": 42}'
@@ -234,6 +268,23 @@ class Commands(unittest.TestCase):
         self.assertIn("already configured", self.cli("init"))
         self.assertTrue(self.config.is_symlink())
         self.assertEqual(private(target)["publicBaseUrl"], "https://devspace.example")
+
+    def test_missing_config_link_target(self):
+        self.config.parent.mkdir()
+        self.config.symlink_to("../shared.json")
+        target = self.home / "shared.json"
+        self.assertEqual(json.loads(self.cli("config", "get")), {})
+        self.assertFalse(target.exists())
+        self.cli("config", "set", "publicBaseUrl", "https://devspace.example")
+        self.assertEqual(private(target)["publicBaseUrl"], "https://devspace.example")
+        target.unlink()
+        self.cli("init", stdin="~\n\nhttps://devspace.example\n")
+        self.assertTrue(self.config.is_symlink())
+        self.assertEqual(private(target)["allowedRoots"], [str(self.home)])
+        target.unlink()
+        target.symlink_to(self.config)
+        self.cli("init", error="regular file")
+        self.assertTrue(target.is_symlink() and self.config.is_symlink())
 
     def test_repair_legacy_origin(self):
         self.config.parent.mkdir()
@@ -445,6 +496,19 @@ class Commands(unittest.TestCase):
                 .rstrip("=")
             )
             self.assertEqual(params["code_challenge"], [challenge])
+
+    def test_saved_origin_with_query(self):
+        server = self.issuer()
+        del self.env["DEVSPACE_PUBLIC_BASE_URL"]
+        self.config.parent.mkdir()
+        url = "https://devspace.example/?ignored=1#fragment"
+        self.config.write_text(json.dumps({"publicBaseUrl": url}))
+        self.approve(server, "--output", "bundle")
+        self.assertEqual(private(self.home / "bundle")["resource"], RESOURCE)
+        self.assertNotIn("ignored", str(server.posts))
+        self.assertEqual(json.loads(self.config.read_text())["publicBaseUrl"], url)
+        self.env["DEVSPACE_PUBLIC_BASE_URL"] = "https://user:pass@devspace.example/?ignored"
+        self.cli("auth", "mint", "--output", "bundle", error="credentials")
 
     def test_browser_consent(self):
         server = self.issuer()

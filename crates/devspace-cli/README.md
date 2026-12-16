@@ -8,11 +8,14 @@ Leave off `/mcp`. Press Enter to accept a default.
 
 In a terminal, `devspace` and `devspace serve` run setup if no folders are
 configured, then start the server. For unattended use, run setup first or
-set `DEVSPACE_ROOTS` or `DEVSPACE_ALLOWED_ROOTS`.
+set `DEVSPACE_ROOTS` or `DEVSPACE_ALLOWED_ROOTS`. Setup uses folders from
+the environment without copying them into the file. Keep the same variable
+set when starting the server.
 
 Setup writes `~/.devspace/config.json` with mode 0600. Set
-`DEVSPACE_CONFIG_DIR` to choose another directory. Once roots are set, setup leaves the file
-alone unless you pass `--force`. Existing root policies and unrelated
+`DEVSPACE_CONFIG_DIR` to choose another directory. Once roots are saved,
+setup only removes conflicting empty root lists unless you pass `--force`.
+Existing root policies and unrelated
 settings survive updates. Keep the old `auth.json` if you need to roll back.
 These commands leave it alone.
 
