@@ -107,7 +107,7 @@ Never load the app without that setting. Three stop limits have to stay in this 
 
 | Who waits | Limit | What happens then |
 | --- | --- | --- |
-| Gateway | 5 s | It stops waiting for running calls and kills their commands |
+| Gateway | 4 s | It stops waiting for running calls and ends their commands. It exits within 7 s |
 | App | 8 s | It kills the gateway |
 | launchd (`ExitTimeOut`) | 15 s | It kills the app |
 

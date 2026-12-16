@@ -23,6 +23,8 @@ pub mod tailnet;
 pub mod widget;
 pub mod workspace_store;
 
+use std::time::Duration;
+
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -58,6 +60,12 @@ pub trait ExecutionTarget: Send + Sync + 'static {
         request_id: &'a str,
         cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Value, TargetError>>;
+
+    /// Cancels the running calls and waits up to `limit` until they have
+    /// ended. A command must not outlive the gateway that started it.
+    fn stop(&self, _limit: Duration) -> BoxFuture<'_, ()> {
+        Box::pin(async {})
+    }
 }
 
 /// Opens the database this server shares with the TypeScript one.

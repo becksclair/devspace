@@ -28,6 +28,11 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 const LIMIT: usize = 1024 * 1024;
+/// How long a stopping node waits for its connections, which a stalled caller
+/// could keep open.
+const CONNECTION_LIMIT: Duration = Duration::from_secs(1);
+/// How long cancelled calls then get to end their commands.
+const STOP_LIMIT: Duration = Duration::from_secs(1);
 type Shared = Arc<Node>;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -92,11 +97,12 @@ pub async fn serve(path: &str) -> Result<()> {
     let socket = TcpListener::bind(address).await?;
     let shutdown = CancellationToken::new();
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let executor = Executor::new(config)?;
     let node = Arc::new(Node {
         machine: role.machine_id.trim().to_lowercase(),
         token,
         epoch: Uuid::new_v4().to_string(),
-        executor: Executor::new(config)?,
+        executor: executor.clone(),
         operations: Mutex::default(),
         shutdown: shutdown.clone(),
     });
@@ -107,7 +113,8 @@ pub async fn serve(path: &str) -> Result<()> {
         .layer(DefaultBodyLimit::max(LIMIT))
         .layer(middleware::from_fn_with_state(node.clone(), authenticate))
         .with_state(node);
-    axum::serve(socket, app)
+    let closing = shutdown.clone();
+    let server = axum::serve(socket, app)
         .with_graceful_shutdown(async move {
             tokio::select! {
                 _ = term.recv() => {},
@@ -115,7 +122,16 @@ pub async fn serve(path: &str) -> Result<()> {
             }
             shutdown.cancel();
         })
-        .await?;
+        .into_future();
+    tokio::select! {
+        served = server => served?,
+        () = async {
+            closing.cancelled().await;
+            tokio::time::sleep(CONNECTION_LIMIT).await;
+        } => {}
+    }
+    // A resumable call can outlive its connection.
+    executor.stop(STOP_LIMIT).await;
     Ok(())
 }
 

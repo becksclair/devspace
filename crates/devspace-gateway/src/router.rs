@@ -4,9 +4,10 @@
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
+use futures_util::future::join_all;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -123,6 +124,16 @@ impl Router {
     /// Fails when the bindings database cannot answer.
     pub fn ping(&self) -> rusqlite::Result<()> {
         self.store.ping()
+    }
+
+    /// Ends the running calls of every machine, within `limit`.
+    pub async fn stop(&self, limit: Duration) {
+        join_all(
+            self.machines
+                .values()
+                .map(|machine| machine.target.stop(limit)),
+        )
+        .await;
     }
 
     pub async fn execute(

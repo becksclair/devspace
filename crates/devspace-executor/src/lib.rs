@@ -24,7 +24,7 @@ use std::{
     sync::{Arc, Mutex, RwLock, Weak},
     time::{Duration, Instant},
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 #[derive(Clone)]
 pub struct Executor(Arc<Core>);
@@ -46,6 +46,9 @@ struct Core {
     terminal: Mutex<terminal::Backend>,
     edits: Mutex<()>,
     skills: Mutex<HashMap<String, discovery::Skills>>,
+    stopping: CancellationToken,
+    // Blocking work, which goes on when its caller is gone.
+    running: TaskTracker,
 }
 
 /// Call at service startup, including for remote-only gateways. Linux retains
@@ -89,6 +92,8 @@ impl Executor {
             terminal: Mutex::default(),
             edits: Mutex::new(()),
             skills: Mutex::default(),
+            stopping: CancellationToken::new(),
+            running: TaskTracker::new(),
         });
         let weak = Arc::downgrade(&core);
         tokio::spawn(async move {
@@ -104,7 +109,7 @@ impl Executor {
 
     pub async fn maintenance(&self, now: DateTime<Utc>) -> Result<()> {
         let core = self.0.clone();
-        tokio::task::spawn_blocking(move || {
+        let work = self.0.running.spawn_blocking(move || {
             core.workspaces
                 .lock()
                 .unwrap()
@@ -117,8 +122,20 @@ impl Executor {
             core.maintain_workspaces(&db, now)?;
             db.execute_batch("PRAGMA wal_checkpoint(PASSIVE)")?;
             Ok(())
-        })
-        .await?
+        });
+        work.await?
+    }
+
+    /// Cancels the running calls, refuses new ones, and waits up to `limit`
+    /// until their commands are gone.
+    ///
+    /// Call this before the runtime shuts down. A thread that waits for its
+    /// command needs the runtime to learn that the command ended, and the
+    /// runtime in turn waits for that thread.
+    pub async fn stop(&self, limit: Duration) {
+        self.0.stopping.cancel();
+        self.0.running.close();
+        let _ = tokio::time::timeout(limit, self.0.running.wait()).await;
     }
 
     pub async fn execute(
@@ -132,6 +149,7 @@ impl Executor {
             (1..=128).contains(&request_id.encode_utf16().count()),
             "requestId must be 1-128 characters"
         );
+        ensure!(!self.0.stopping.is_cancelled(), "DevSpace is stopping");
         let args = validate(tool, args)?;
         let core = self.0.clone();
         let name = tool.to_owned();
@@ -144,11 +162,21 @@ impl Executor {
         let command_length = args["command"].as_str().map(|s| s.encode_utf16().count());
         let signal = cancel.child_token();
         let _guard = signal.clone().drop_guard();
-        let result =
-            tokio::task::spawn_blocking(move || core.dispatch(&name, &args, &signal)).await?;
+        let stop = signal.clone();
+        let mut work = self
+            .0
+            .running
+            .spawn_blocking(move || core.dispatch(&name, &args, &signal));
+        let result = tokio::select! {
+            result = &mut work => result?,
+            () = self.0.stopping.cancelled() => {
+                stop.cancel();
+                work.await?
+            }
+        };
         let failure = match &result {
             Ok(r) if r["isError"] != true => None,
-            _ if cancel.is_cancelled() => Some("cancelled"),
+            _ if stop.is_cancelled() => Some("cancelled"),
             Ok(_) => Some("tool_error"),
             Err(_) => Some("execution_error"),
         };
