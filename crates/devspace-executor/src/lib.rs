@@ -3,6 +3,8 @@ mod contract;
 mod discovery;
 mod files;
 mod process;
+#[cfg(test)]
+mod reuse_tests;
 mod review;
 mod terminal;
 #[cfg(test)]
@@ -29,6 +31,10 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 #[derive(Clone)]
 pub struct Executor(Arc<Core>);
 
+/// Opening a connection parses the whole schema, and parallel opens contend
+/// for SQLite's shared memory lock. Extra calls still open their own.
+const MAX_IDLE_DATABASES: usize = 32;
+
 #[derive(Default)]
 struct WorkspaceLocks {
     lifecycle: RwLock<()>,
@@ -40,6 +46,8 @@ struct Core {
     // Keep the WAL open and queue only the short last-used writes here.
     // Tool execution and maintenance use their own connections.
     touch_db: Mutex<Connection>,
+    // Connections between tool calls. A running call owns the one it took.
+    idle_dbs: Mutex<Vec<Connection>>,
     pending_touches: Mutex<Option<Vec<workspace::PendingTouch>>>,
     workspaces: Mutex<HashMap<String, Weak<WorkspaceLocks>>>,
     checkout_registration: Mutex<()>,
@@ -86,6 +94,7 @@ impl Executor {
         let core = Arc::new(Core {
             config,
             touch_db: Mutex::new(db),
+            idle_dbs: Mutex::default(),
             pending_touches: Mutex::default(),
             workspaces: Mutex::default(),
             checkout_registration: Mutex::default(),
@@ -223,31 +232,60 @@ impl Core {
     }
 
     fn dispatch(&self, tool: &str, a: &Value, cancel: &CancellationToken) -> Result<Value> {
-        let db = self.config.database()?;
+        let idle = self.idle_dbs.lock().unwrap().pop();
+        let db = match idle {
+            Some(db) => db,
+            None => self.config.database()?,
+        };
+        let result = self.run(&db, tool, a, cancel);
+        // Only a clean success returns its connection. After a failure, a
+        // cancellation or a panic, dropping it closes it.
+        if !cancel.is_cancelled() && matches!(&result, Ok(r) if r["isError"] != true) {
+            self.keep(db);
+        }
+        result
+    }
+
+    // Statements borrow the connection, so none can still be open here. An
+    // open transaction can, and it would also stop WAL checkpoints.
+    fn keep(&self, db: Connection) {
+        let mut idle = self.idle_dbs.lock().unwrap();
+        if db.is_autocommit() && idle.len() < MAX_IDLE_DATABASES {
+            idle.push(db);
+        }
+    }
+
+    fn run(
+        &self,
+        db: &Connection,
+        tool: &str,
+        a: &Value,
+        cancel: &CancellationToken,
+    ) -> Result<Value> {
         ensure!(!cancel.is_cancelled(), "Request cancelled");
         if tool == "open_workspace" {
-            return self.open(&db, a);
+            return self.open(db, a);
         }
         let id = field(a, "workspaceId");
         let locks = self.locks(id);
         if tool == "close_workspace" {
             let exclusive = locks.lifecycle.try_write();
-            let w = self.session(&db, id)?;
-            return self.close(&db, &w, exclusive.is_err());
+            let w = self.session(db, id)?;
+            return self.close(db, &w, exclusive.is_err());
         }
         let _lease = locks
             .lifecycle
             .try_read()
             .map_err(|_| anyhow::anyhow!("Workspace is closing: {id}"))?;
         let w = if tool == "terminal_close" {
-            self.session(&db, id)?
+            self.session(db, id)?
         } else {
-            self.restore(&db, id)?
+            self.restore(db, id)?
         };
         self.touch_workspace(id)?;
         ensure!(!cancel.is_cancelled(), "Request cancelled");
         match tool {
-            "workspace_status" => self.status(&db, &w, &locks),
+            "workspace_status" => self.status(db, &w, &locks),
             "show_changes" => {
                 let _guard = locks.review.lock().unwrap();
                 review::changes(&self.config, &w, a)
@@ -263,7 +301,7 @@ impl Core {
                 self.terminal
                     .lock()
                     .unwrap()
-                    .execute(&self.config, &db, &w, tool, a)
+                    .execute(&self.config, db, &w, tool, a)
             }
             _ => self.file_tool(&w, tool, a, cancel),
         }
