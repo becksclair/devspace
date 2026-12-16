@@ -15,4 +15,5 @@ tokio-util.workspace = true
 uuid.workspace = true
 axum = "0.8"
 devspace-executor = { path = "../devspace-executor" }
+devspace-gateway = { path = "../devspace-gateway" }
 subtle = "2"
