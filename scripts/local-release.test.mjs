@@ -26,6 +26,7 @@ import {
   parseNodeMajor,
   linkedRelease,
   pointLink,
+  prepareRelease,
   releaseChildEnvironment,
   releaseEnvironment,
   removeStaleStages,
@@ -313,6 +314,7 @@ test("child environments drop DevSpace control-plane secrets", () => {
     HOME: "/home/op",
     GH_TOKEN: "development credential, kept",
     DEVSPACE_OAUTH_OWNER_TOKEN: "owner",
+    DEVSPACE_GRANT_STATUS_SECRET_FILE: "/private/path",
     SVARTAL_NODE_TOKEN: "node bearer",
     DEVSPACE_INFRA_SECRET_NAMES: "TUNNEL_TOKEN, EXTRA_SECRET",
     TUNNEL_TOKEN: "tunnel",
@@ -493,4 +495,165 @@ test("activate without a label or health URL exits with usage and does nothing",
   } finally {
     rmSync(appRoot, { recursive: true, force: true });
   }
+});
+
+const nativeCommit = "b".repeat(40);
+const nativeHash = `sha256:${"f".repeat(64)}`;
+
+function nativeFixture(t, roles = ["node", "gateway"]) {
+  const root = appRootWith("old", "older");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  pointLink(root, "current", "old");
+  pointLink(root, "previous", "older");
+  const stage = join(root, "releases", nativeCommit);
+  mkdirSync(stage);
+  writeFileSync(join(stage, "devspace"), "binary", { mode: 0o700 });
+  const manifest = {
+    schema_version: "devspace-native/v1",
+    source_commit: nativeCommit,
+    platform: `${process.platform}-${process.arch}`,
+    binary_sha256: "sha256:9a3a45d01531a20e89ac6ae10b0b0beb0492acd7216a368aa062d1a5fecaf9cd",
+    protocol_major: 1,
+    tool_contract_hash: nativeHash,
+    roles,
+  };
+  writeFileSync(join(stage, "artifact.json"), JSON.stringify(manifest));
+  writeFileSync(join(root, "current", "artifact.json"), JSON.stringify({ tool_contract_hash: nativeHash }));
+
+  return root;
+}
+
+test("native gateway activation retains the old binaries and rolls back through the same links", async (t) => {
+  const appRoot = nativeFixture(t);
+  const fake = recorder();
+  const activate = (commit, from) => activateRelease({ appRoot, commit, from, ...fake });
+  await activate(nativeCommit, "old");
+  assert.equal(linkedRelease(appRoot, "current"), nativeCommit);
+  assert.equal(currentRelease(appRoot, "previous"), "old");
+  assert.equal(resolveActivationCommit(appRoot, nativeCommit, "/nonexistent"), nativeCommit);
+
+  await activate("old", nativeCommit);
+  assert.equal(linkedRelease(appRoot, "current"), "old");
+  assert.equal(linkedRelease(appRoot, "previous"), nativeCommit);
+  assert.ok(existsSync(join(appRoot, "releases", "older")));
+});
+
+test("a failed native probe restores the original launch target and keeps both rollback links", async (t) => {
+  const appRoot = nativeFixture(t);
+  const fake = recorder((sha) => sha === "old");
+  await assert.rejects(activateRelease({ appRoot, commit: nativeCommit, from: "old", ...fake }), /restored old/);
+  assert.deepEqual(fake.calls.probes, [nativeCommit, "old"]);
+  assert.equal(currentRelease(appRoot), "old");
+  assert.equal(currentRelease(appRoot, "previous"), "older");
+});
+
+test("native switch rejects drift, node-only builds and damaged artifacts before restarting", async (t) => {
+  const appRoot = nativeFixture(t);
+  const fake = recorder();
+  const switchTo = (root, from) => activateRelease({ appRoot: root, commit: nativeCommit, from, ...fake });
+  await assert.rejects(switchTo(appRoot, "older"), /current release changed/);
+  await assert.rejects(switchTo(appRoot), /--from/);
+  await assert.rejects(switchTo(nativeFixture(t, ["node"]), "old"), /gateway/);
+
+  writeFileSync(join(appRoot, "current", "artifact.json"), JSON.stringify({ tool_contract_hash: "different" }));
+  await assert.rejects(switchTo(appRoot, "old"), /contract/);
+
+  writeFileSync(join(appRoot, "releases", nativeCommit, "devspace"), "damaged");
+  await assert.rejects(switchTo(appRoot, "old"), /digest/);
+  assert.equal(fake.calls.restart, 0);
+  assert.equal(currentRelease(appRoot), "old");
+});
+
+test("native node smoke uses isolated settings, checks baked identity and requires private hello", (t) => {
+  const root = appRootWith();
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const binary = join(root, "devspace");
+  const smoke = (denied, expected = nativeCommit) => {
+    writeFileSync(
+      binary,
+      `#!/usr/bin/env node
+const fs = require("node:fs");
+const config = JSON.parse(fs.readFileSync(process.argv[4],"utf8"));
+if (process.env.DEVSPACE_SOURCE_COMMIT || process.env.DEVSPACE_GRANT_STATUS_SECRET_FILE ||
+    !config.stateDir.startsWith(process.env.HOME + "/") || config.host !== "127.0.0.1") process.exit(1);
+require("node:http").createServer((req,res) => {
+  if(req.headers["x-devspace-node-token"] !== process.env[config.nodeTokenEnv]) {
+    res.writeHead(${denied}).end();
+  } else {
+    res.end(JSON.stringify({sourceCommit:"${nativeCommit}",machineId:config.machineId,protocolMajor:1,toolContractHash:"${nativeHash}"}));
+  }
+}).listen(config.port,config.host);
+`,
+      { mode: 0o700 },
+    );
+
+    return spawnSync(process.execPath, [join(repoRoot, "scripts/smoke-native-node.mjs"), binary, expected], {
+      env: {
+        PATH: process.env.PATH,
+        DEVSPACE_SOURCE_COMMIT: "overridden",
+        DEVSPACE_GRANT_STATUS_SECRET_FILE: "private",
+      },
+      encoding: "utf8",
+      timeout: 20000,
+    });
+  };
+  const passed = smoke(401);
+  assert.equal(passed.status, 0, passed.stderr);
+  assert.equal(passed.stdout, nativeHash);
+  assert.match(smoke(401, "other").stderr, /unexpected native node identity/);
+  assert.match(smoke(200).stderr, /reject unauthenticated/);
+});
+
+test("scheduled prepares fail closed if the active executable goes missing", (t) => {
+  const appRoot = nativeFixture(t);
+  pointLink(appRoot, "current", nativeCommit);
+  rmSync(join(appRoot, "current", "devspace"));
+  assert.throws(() => prepareRelease({ appRoot, nodePath: "/nonexistent/node" }), /active release is incomplete/);
+});
+
+test("rechecking the same native release cannot fall back to a legacy runtime", async (t) => {
+  const appRoot = nativeFixture(t);
+  pointLink(appRoot, "current", nativeCommit);
+  pointLink(appRoot, "previous", "old");
+  const fake = recorder(() => false);
+  await assert.rejects(activateRelease({ appRoot, commit: nativeCommit, ...fake }), /already current/);
+  assert.equal(currentRelease(appRoot), nativeCommit);
+  assert.equal(fake.calls.restart, 0);
+});
+
+test("coordinated native contract changes require the preflighted current commit", async (t) => {
+  const appRoot = nativeFixture(t);
+  const old = join(appRoot, "current");
+  const target = join(appRoot, "releases", nativeCommit);
+  rmSync(join(old, "dist", "cli.js"));
+  writeFileSync(join(old, "devspace"), "binary", { mode: 0o700 });
+  const prior = JSON.parse(readFileSync(join(target, "artifact.json"), "utf8"));
+  prior.source_commit = "old";
+  prior.tool_contract_hash = `sha256:${"a".repeat(64)}`;
+  writeFileSync(join(old, "artifact.json"), JSON.stringify(prior));
+  const options = { appRoot, commit: nativeCommit, ...recorder() };
+  await assert.rejects(activateRelease(options), /contract/);
+
+  await activateRelease({ ...options, from: "old" });
+  assert.equal(currentRelease(appRoot), nativeCommit);
+  assert.equal(currentRelease(appRoot, "previous"), "old");
+});
+
+test("restarting legacy after rollback never retries the rejected native release", async (t) => {
+  const appRoot = nativeFixture(t);
+  await activateRelease({ appRoot, commit: nativeCommit, from: "old", ...recorder() });
+  await activateRelease({ appRoot, commit: "old", from: nativeCommit, ...recorder() });
+  const fake = recorder(() => false);
+  await assert.rejects(activateRelease({ appRoot, commit: "old", ...fake }), /no previous release/);
+  assert.equal(currentRelease(appRoot), "old");
+  assert.deepEqual(fake.calls.probes, ["old"]);
+});
+
+test("explicit recovery can leave a damaged native executable behind", async (t) => {
+  const appRoot = nativeFixture(t);
+  pointLink(appRoot, "current", nativeCommit);
+  pointLink(appRoot, "previous", "old");
+  chmodSync(join(appRoot, "current", "devspace"), 0o600);
+  await activateRelease({ appRoot, commit: "old", from: nativeCommit, ...recorder() });
+  assert.equal(currentRelease(appRoot), "old");
 });

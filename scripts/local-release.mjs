@@ -2,17 +2,18 @@
 // Local release directories for a host that runs the DevSpace gateway from a
 // prepared build instead of a working checkout.
 //
-//   prepare [<rev>] [--app-root <dir>] [--node <path>]
+//   prepare [<rev>] [--native node|gateway] [--app-root <dir>] [--node <path>]
 //     Builds <app-root>/releases/<commit> from a clean temporary worktree with
 //     the given Node 24 binary, smoke-tests it, and never touches `current`,
 //     `previous`, or any running service.
 //
-//   activate <rev> --label <launchd-label> --health-url <url> [--app-root <dir>]
+//   activate <rev> [--from <current-commit>] [--bootstrap] --label <launchd-label> --health-url <url> [--app-root <dir>]
 //     Points `current` at a prepared release, restarts the LaunchAgent, waits
 //     for /healthz to report the release commit, and switches back on failure.
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -22,6 +23,7 @@ import {
   readlinkSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -37,8 +39,8 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const RELEASE_NODE_MAJOR = 24;
 
 const USAGE = `usage:
-  local-release.mjs prepare [<rev>] [--app-root <dir>] [--node <path-to-node-${RELEASE_NODE_MAJOR}>]
-  local-release.mjs activate <rev> --label <launchd-label> --health-url <url> [--app-root <dir>]`;
+  local-release.mjs prepare [<rev>] [--native node|gateway] [--app-root <dir>] [--node <path-to-node-${RELEASE_NODE_MAJOR}>]
+  local-release.mjs activate <rev> [--from <current-commit>] [--bootstrap] --label <launchd-label> --health-url <url> [--app-root <dir>]`;
 
 class UsageError extends Error {}
 
@@ -89,7 +91,13 @@ export function releaseChildEnvironment(env = process.env) {
   const filtered = {};
   for (const [name, value] of Object.entries(env)) {
     if (value === undefined) continue;
-    if (name === "DEVSPACE_OAUTH_OWNER_TOKEN" || name.endsWith("_NODE_TOKEN") || listed.has(name)) continue;
+    if (
+      name === "DEVSPACE_GRANT_STATUS_SECRET_FILE" ||
+      name === "DEVSPACE_OAUTH_OWNER_TOKEN" ||
+      name.endsWith("_NODE_TOKEN") ||
+      listed.has(name)
+    )
+      continue;
 
     filtered[name] = value;
   }
@@ -167,13 +175,96 @@ function readToolContractHash(cwd, nodePath) {
   return `sha256:${bare}`;
 }
 
+function digest(file) {
+  return `sha256:${createHash("sha256").update(readFileSync(file)).digest("hex")}`;
+}
+
+function manifestAt(directory) {
+  return JSON.parse(readFileSync(join(directory, "artifact.json"), "utf8"));
+}
+
+function verifyNative(directory, commit, role) {
+  const manifest = manifestAt(directory);
+  const binary = join(directory, "devspace");
+  if (
+    manifest.schema_version !== "devspace-native/v1" ||
+    manifest.source_commit !== commit ||
+    manifest.platform !== `${process.platform}-${process.arch}` ||
+    manifest.protocol_major !== 1 ||
+    !/^sha256:[0-9a-f]{64}$/.test(manifest.tool_contract_hash) ||
+    !Array.isArray(manifest.roles) ||
+    !manifest.roles.includes(role)
+  ) {
+    throw new Error(`invalid native ${role} release for ${commit}`);
+  }
+  if (!(statSync(binary).mode & 0o100) || digest(binary) !== manifest.binary_sha256) {
+    throw new Error("native executable or digest mismatch");
+  }
+
+  return manifest;
+}
+
+function buildNative({ checkout, stage, commit, node, env, role }) {
+  // Once linked, the gateway embeds its UI even in a binary destined for a private node.
+  if (role === "gateway" || existsSync(join(checkout, "crates/devspace-gateway"))) {
+    run("bun", ["install", "--frozen-lockfile"], { cwd: checkout, env });
+    run("bun", ["run", "build:app"], { cwd: checkout, env });
+  }
+  const target = join(checkout, "target");
+  run("cargo", ["build", "--release", "--locked", "--bin", "devspace", "--target-dir", target], {
+    cwd: checkout,
+    env: { ...env, DEVSPACE_SOURCE_COMMIT: commit },
+  });
+
+  mkdirSync(stage, { mode: 0o700 });
+  const binary = join(stage, "devspace");
+  cpSync(join(target, "release", "devspace"), binary);
+  chmodSync(binary, 0o700);
+  const hash = execFileSync(node, [join(REPO_ROOT, "scripts/smoke-native-node.mjs"), binary, commit], {
+    cwd: stage,
+    env,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  if (role === "gateway") {
+    run("bun", ["scripts/rust-gateway/smoke.ts", "--binary", binary, "--expect-commit", commit], {
+      cwd: checkout,
+      env,
+    });
+  }
+
+  const manifest = {
+    schema_version: "devspace-native/v1",
+    source_commit: commit,
+    platform: `${process.platform}-${process.arch}`,
+    binary_sha256: digest(binary),
+    cargo_lock_sha256: digest(join(checkout, "Cargo.lock")),
+    protocol_major: 1,
+    tool_contract_hash: hash,
+    roles: role === "gateway" ? ["node", "gateway"] : ["node"],
+  };
+  writeFileSync(join(stage, "artifact.json"), JSON.stringify(manifest) + "\n", { mode: 0o600 });
+  verifyNative(stage, commit, role);
+}
+
 export function prepareRelease({
   rev = "HEAD",
   appRoot = defaultAppRoot(),
   repoRoot = REPO_ROOT,
   nodePath = process.execPath,
+  native,
   log = console.log,
 } = {}) {
+  // Scheduled prepares follow the active runtime after the operator's first native switch.
+  if (native === undefined && currentRelease(appRoot)) {
+    const current = linkedRelease(appRoot, "current");
+    if (!current) throw new Error("active release is incomplete; repair the current link before preparing");
+
+    if (existsSync(join(appRoot, "current", "devspace"))) native = "gateway";
+  }
+  if (native !== undefined && !["node", "gateway"].includes(native))
+    throw new UsageError("--native requires node or gateway");
+
   const requested = resolve(nodePath);
   if (!existsSync(requested)) throw new Error(`Node binary ${requested} does not exist`);
 
@@ -187,6 +278,8 @@ export function prepareRelease({
   const releases = join(appRoot, "releases");
   const target = join(releases, commit);
   if (existsSync(target)) {
+    if (native) verifyNative(target, commit, native);
+    else if (existsSync(join(target, "devspace"))) throw new Error("native release requires explicit --native");
     log(`release ${commit} already prepared at ${target}`);
 
     return { commit, target, prepared: false };
@@ -216,6 +309,14 @@ export function prepareRelease({
 
     run("git", ["worktree", "add", "--detach", checkout, commit], { cwd: repoRoot });
     worktreeAdded = true;
+    if (native) {
+      buildNative({ checkout, stage, commit, node, env, role: native });
+      renameSync(stage, target);
+      log(target);
+
+      return { commit, target, prepared: true };
+    }
+
     run("bun", ["install", "--frozen-lockfile"], { cwd: checkout, env });
     run("bun", ["run", "build:check"], { cwd: checkout, env });
 
@@ -232,15 +333,12 @@ export function prepareRelease({
     );
     run("bun", ["install", "--production", "--frozen-lockfile"], { cwd: stage, env });
 
-    const lockHash = createHash("sha256")
-      .update(readFileSync(join(stage, "bun.lock")))
-      .digest("hex");
     const manifest = {
       schema_version: "saga-service-artifact/v1",
       service_id: "devspace",
       source_commit: commit,
       package_version: packageJson.version,
-      package_lock_sha256: `sha256:${lockHash}`,
+      package_lock_sha256: digest(join(stage, "bun.lock")),
       platform: `${nodeInfo.platform}-${nodeInfo.arch}`,
       node_major: RELEASE_NODE_MAJOR,
       node_version: nodeInfo.version,
@@ -305,14 +403,18 @@ export function pointLink(appRoot, name, commit) {
   renameSync(temporary, join(appRoot, name));
 }
 
-/** Removes every release directory except those in `keep` and names starting with `.`. */
+/** Prune legacy releases only. Retain native artifacts, hidden staging directories and the keep set. */
 export function pruneReleases(appRoot, keep) {
   const releases = join(appRoot, "releases");
   for (const entry of readdirSync(releases)) {
-    if (entry.startsWith(".") || keep.has(entry)) continue;
+    if (entry.startsWith(".") || keep.has(entry) || existsSync(join(releases, entry, "devspace"))) continue;
 
     rmSync(join(releases, entry), { recursive: true, force: true });
   }
+}
+
+function prepared(directory) {
+  return existsSync(join(directory, "dist", "cli.js")) || existsSync(join(directory, "devspace"));
 }
 
 /** The release `<appRoot>/<name>` points to, when the link targets a prepared release directory. */
@@ -330,7 +432,7 @@ export function linkedRelease(appRoot, name) {
   const release = basename(directory);
   const pointsIntoReleases = release !== "" && directory === resolve(appRoot, "releases", release);
 
-  return pointsIntoReleases && existsSync(join(directory, "dist", "cli.js")) ? release : undefined;
+  return pointsIntoReleases && prepared(directory) ? release : undefined;
 }
 
 function errorMessage(error) {
@@ -398,27 +500,54 @@ function acquireActivationLock(appRoot) {
   }
 }
 
-export async function activateRelease({ appRoot, commit, restart, probe }) {
-  const prepared = () => existsSync(join(appRoot, "releases", commit, "dist", "cli.js"));
-  if (!prepared()) throw new Error(`release ${commit} is not prepared under ${appRoot}`);
+export async function activateRelease({ appRoot, commit, from, restart, probe }) {
+  const target = join(appRoot, "releases", commit);
+  if (!prepared(target)) throw new Error(`release ${commit} is not prepared under ${appRoot}`);
 
   const releaseLock = acquireActivationLock(appRoot);
   try {
     // An activation that held the lock until now may have pruned this release.
-    if (!prepared()) throw new Error(`release ${commit} is no longer prepared under ${appRoot}`);
+    if (!prepared(target)) throw new Error(`release ${commit} is no longer prepared under ${appRoot}`);
 
-    return await switchRelease({ appRoot, commit, restart, probe });
+    const current = linkedRelease(appRoot, "current");
+    if (from !== undefined && current !== from) throw new Error("current release changed since preflight");
+
+    const active = join(appRoot, "current");
+    const nextNative = existsSync(join(target, "devspace"));
+    const wasNative = existsSync(join(active, "devspace"));
+    if (nextNative || wasNative) {
+      if (!current) throw new Error("missing prepared rollback target");
+      if (current === commit) throw new Error("native release is already current");
+      if (nextNative !== wasNative && !from) throw new Error("changing runtime requires --from <current-commit>");
+
+      const next = nextNative ? verifyNative(target, commit, "gateway") : manifestAt(target);
+      const prior = manifestAt(active);
+      if (next.tool_contract_hash !== prior.tool_contract_hash && !(nextNative && wasNative && from)) {
+        throw new Error(
+          "gateway tool contract changed; preflight every node before a coordinated native --from switch",
+        );
+      }
+    }
+
+    return await switchRelease({ appRoot, commit, restart, probe, retain: nextNative || wasNative });
   } finally {
     releaseLock();
   }
 }
 
-async function switchRelease({ appRoot, commit, restart, probe }) {
+async function switchRelease({ appRoot, commit, restart, probe, retain }) {
   // Only a link that targets a prepared release is a rollback target. A dangling or hand-made
   // link must neither be restored nor replace a good `previous`.
   const replaced = linkedRelease(appRoot, "current");
   const recorded = linkedRelease(appRoot, "previous");
-  const fallback = [replaced, recorded].find((release) => release && release !== commit);
+  // Only the explicitly replaced release can cross runtimes on failure. In
+  // particular, don't retry a rejected native build after a legacy rollback.
+  const fallback =
+    replaced && replaced !== commit
+      ? replaced
+      : recorded && recorded !== commit && !existsSync(join(appRoot, "previous", "devspace"))
+        ? recorded
+        : undefined;
 
   pointLink(appRoot, "current", commit);
   let failure;
@@ -436,6 +565,8 @@ async function switchRelease({ appRoot, commit, restart, probe }) {
       );
     }
 
+    const restore = join(appRoot, "releases", fallback);
+    if (existsSync(join(restore, "devspace"))) verifyNative(restore, fallback, "gateway");
     pointLink(appRoot, "current", fallback);
     // Probe even when the restart fails: if no restart went through in either direction (a
     // mistyped label, for example), the process that was running before is still serving.
@@ -459,6 +590,8 @@ async function switchRelease({ appRoot, commit, restart, probe }) {
   }
 
   if (replaced && replaced !== commit) pointLink(appRoot, "previous", replaced);
+  if (retain) return { commit, previous: replaced };
+
   // The switch is complete and healthy. A prune failure must not read as a failed activation.
   try {
     pruneReleases(appRoot, new Set([commit, linkedRelease(appRoot, "previous")].filter(Boolean)));
@@ -474,9 +607,9 @@ async function switchRelease({ appRoot, commit, restart, probe }) {
  * typically) needs no git lookup, so it works from a checkout that no longer has that commit.
  */
 export function resolveActivationCommit(appRoot, rev, repoRoot = REPO_ROOT) {
-  const prepared = /^[0-9a-f]{40}$/.test(rev) && existsSync(join(appRoot, "releases", rev, "dist", "cli.js"));
+  const installed = /^[0-9a-f]{40}$/.test(rev) && prepared(join(appRoot, "releases", rev));
 
-  return prepared ? rev : resolveCommit(repoRoot, rev);
+  return installed ? rev : resolveCommit(repoRoot, rev);
 }
 
 /** True when a /healthz body reports a healthy process built from `commit`. */
@@ -514,7 +647,11 @@ function parseCommandArgs(args, options) {
 }
 
 async function runPrepare(args) {
-  const { values, positionals } = parseCommandArgs(args, { "app-root": { type: "string" }, node: { type: "string" } });
+  const { values, positionals } = parseCommandArgs(args, {
+    "app-root": { type: "string" },
+    node: { type: "string" },
+    native: { type: "string" },
+  });
   if (positionals.length > 1) throw new UsageError("prepare takes at most one revision");
   if (values.node !== undefined && !isAbsolute(values.node)) throw new UsageError("--node must be an absolute path");
 
@@ -522,13 +659,20 @@ async function runPrepare(args) {
   // prepareRelease runs synchronously. With a handler installed, an interrupt ends the running
   // child and lets the cleanup in `finally` run, instead of killing this process before it can.
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => {});
-  prepareRelease({ rev: positionals[0] ?? "HEAD", appRoot, nodePath: values.node ?? process.execPath });
+  prepareRelease({
+    rev: positionals[0] ?? "HEAD",
+    appRoot,
+    native: values.native,
+    nodePath: values.node ?? process.execPath,
+  });
 }
 
 async function runActivate(args) {
   const { values, positionals } = parseCommandArgs(args, {
     "app-root": { type: "string" },
     label: { type: "string" },
+    from: { type: "string" },
+    bootstrap: { type: "boolean" },
     "health-url": { type: "string" },
   });
   if (positionals.length !== 1) throw new UsageError("activate takes exactly one revision");
@@ -552,11 +696,28 @@ async function runActivate(args) {
     throw new UsageError("activate restarts a launchd LaunchAgent and runs only on macOS");
 
   const commit = resolveActivationCommit(appRoot, positionals[0]);
-  const target = `gui/${process.getuid()}/${values.label}`;
+  const domain = `gui/${process.getuid()}`;
+  const target = `${domain}/${values.label}`;
+  // First handover only. The operator has stopped the job for a final consistent backup.
+  let bootstrap = values.bootstrap;
+  if (bootstrap && !values.from) throw new UsageError("--bootstrap requires --from");
+
   const result = await activateRelease({
     appRoot,
     commit,
-    restart: async () => run("launchctl", ["kickstart", "-k", target], {}),
+    from: values.from,
+    restart: async () => {
+      if (bootstrap) {
+        run(
+          "launchctl",
+          ["bootstrap", domain, join(homedir(), "Library", "LaunchAgents", `${values.label}.plist`)],
+          {},
+        );
+        bootstrap = false;
+      } else {
+        run("launchctl", ["kickstart", "-k", target], {});
+      }
+    },
     probe: (expected) => probeHealth(healthUrl.href, expected),
   });
   console.log(
