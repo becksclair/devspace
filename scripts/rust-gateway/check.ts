@@ -426,6 +426,33 @@ await check("sessions: batches", async (launch) => {
   assert.equal(notified.status, 202);
 });
 
+await check("sessions: a delivered reply is not kept, and running calls are", async (launch) => {
+  const gateway = await launch();
+  const client = gateway.as();
+  await client.initialize();
+  const { workspaceId } = await client.ok("open_workspace", { path: gateway.home.project });
+
+  // The only event of a reply is the reply, so whoever knows its ID has already read it.
+  const list = { jsonrpc: "2.0", id: "list", method: "tools/list" };
+  const reply = await (await client.fetch(list)).text();
+  const ids = [...reply.matchAll(/^id: ?(.+)$/gm)].map(([, id]) => id);
+  assert.equal(ids.length, 1, reply.slice(0, 200));
+  assert.equal(JSON.parse(String(/^data: ?(.+)$/m.exec(reply)?.[1])).id, "list");
+
+  const resumed = await client.fetch(undefined, { headers: { "last-event-id": ids[0] } }, "GET");
+  assert.equal(resumed.status, 200);
+  assert.deepEqual(await messages(resumed), []);
+
+  let finished = false;
+  const slow = client.ok("bash", { workspaceId, command: "sleep 2; echo finished" }).finally(() => (finished = true));
+  for (let round = 0; round < 5; round += 1) {
+    const reads = Array.from({ length: 32 }, () => client.ok("read", { workspaceId, path: "note.txt" }));
+    for (const read of await Promise.all(reads)) assert.match(JSON.stringify(read), /alpha/);
+  }
+  assert.ok(!finished, "the slow call outlasts the reads");
+  assert.match(JSON.stringify(await slow), /finished/);
+});
+
 await check("sessions: idle ones end, with their REPL, and busy ones stay", async (launch) => {
   const gateway = await launch({
     env: { DEVSPACE_SESSION_IDLE_TTL_SECONDS: "1", DEVSPACE_SESSION_SWEEP_INTERVAL_SECONDS: "1" },

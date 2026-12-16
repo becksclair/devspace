@@ -119,9 +119,13 @@ impl Sessions {
     /// Sessions and their streams end when `shutdown` is cancelled.
     pub fn new(gateway: Arc<Gateway>, log: Log, shutdown: CancellationToken) -> Arc<Self> {
         let mut manager = LocalSessionManager::default();
-        // This module ends idle sessions, and no client here resumes by event ID.
+        // This module ends idle sessions.
         manager.session_config.keep_alive = None;
+        // Nobody can resume a reply: it is a single event, so a client that
+        // knows its ID has it. Kept replies would fill the memory, and rmcp
+        // goes through all of them on every message.
         manager.session_config.sse_retry = None;
+        manager.session_config.completed_cache_ttl = Duration::ZERO;
         let manager = Arc::new(manager);
 
         let mut config = StreamableHttpServerConfig::default()
