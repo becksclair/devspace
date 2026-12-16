@@ -612,6 +612,51 @@ await check("tools: a cancelled call stops its command", async (launch) => {
   assert.ok((await client.tools()).length > 0);
 });
 
+await check("tools: a slow call outside a session starts its reply early", async (launch) => {
+  const fake = await FakeT3.start();
+  try {
+    const gateway = await launch({ t3: fake });
+    const client = gateway.as();
+    const { project } = gateway.home;
+    const call = (name: string, args: Json, accept: string, signal?: AbortSignal) =>
+      client.fetch(
+        { jsonrpc: "2.0", id: 7, method: "tools/call", params: { name, arguments: args } },
+        { signal, headers: { accept, "mcp-protocol-version": "2026-07-28" } },
+      );
+    const JSON_ONLY = "application/json";
+    const BOTH = "application/json, text/event-stream";
+    const [opened] = await messages(await call("open_workspace", { path: project }, JSON_ONLY));
+    const { workspaceId } = opened.result.structuredContent;
+
+    const run = async (command: string, accept: string) => {
+      const started = Date.now();
+      const response = await call("bash", { workspaceId, command }, accept);
+      const waited = Date.now() - started;
+      const [reply] = await messages(response);
+      assert.equal(reply.id, 7);
+      assert.match(text(reply.result), /done/);
+
+      return { waited, type: response.headers.get("content-type") };
+    };
+    // A proxy drops a request whose reply takes too long to start.
+    const slow = await run("sleep 4; echo done", BOTH);
+    assert.equal(slow.type, "text/event-stream");
+    assert.ok(slow.waited < 3_500, `the reply started after ${slow.waited} ms`);
+
+    assert.equal((await run("echo done", BOTH)).type, "application/json");
+    assert.equal((await run("sleep 3; echo done", JSON_ONLY)).type, "application/json");
+
+    // Leaving a reply that has started still stops the command.
+    const leave = new AbortController();
+    await call("bash", { workspaceId, command: "echo $$ > left; sleep 30" }, BOTH, leave.signal);
+    const left = Number(readFileSync(join(project, "left"), "utf8"));
+    leave.abort();
+    await until("the abandoned command's end", () => !isRunning(left));
+  } finally {
+    await fake.stop();
+  }
+});
+
 await check("tools: the SDK's own client", async (launch) => {
   const gateway = await launch();
   const client = new SdkClient({ name: "sdk", version: "1" });

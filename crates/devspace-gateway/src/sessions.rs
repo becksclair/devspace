@@ -17,7 +17,10 @@ use axum::{
     body::{Body, Bytes, HttpBody, to_bytes},
     extract::Request,
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header, request::Parts},
-    response::{IntoResponse, Response},
+    response::{
+        IntoResponse, Response,
+        sse::{Event, KeepAlive, Sse},
+    },
 };
 use devspace_events::Principal;
 use futures_util::stream;
@@ -49,6 +52,10 @@ const VERSION: HeaderName = HeaderName::from_static("mcp-protocol-version");
 
 const META_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
 const META_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabilities";
+
+/// How long a call outside a session may take before its reply starts anyway.
+/// Proxies give up on a request that stays silent for long.
+const START_REPLY_AFTER: Duration = Duration::from_secs(2);
 
 pub struct Sessions {
     gateway: Arc<Gateway>,
@@ -306,8 +313,31 @@ impl Sessions {
         }
         let disabled = Disabled(Arc::new(self.disabled(&parts)));
         parts.extensions.insert(disabled);
-        let body = complete(&mut parts.headers, message);
-        self.forward(parts, body.to_string().into()).await
+        let takes_stream = parts
+            .headers
+            .get(header::ACCEPT)
+            .and_then(|accept| accept.to_str().ok())
+            .is_some_and(|accept| accept.contains("text/event-stream"));
+        let body = complete(&mut parts.headers, message).to_string();
+
+        let mut answer = Box::pin(self.forward(parts, body.into()));
+        if !takes_stream {
+            return answer.await;
+        }
+        tokio::select! {
+            response = &mut answer => return response,
+            () = tokio::time::sleep(START_REPLY_AFTER) => {}
+        }
+
+        // Dropping this stream drops the call with it, which cancels the tool.
+        let reply = stream::once(async move {
+            let body = to_bytes(answer.await.into_body(), usize::MAX).await?;
+            let message = String::from_utf8_lossy(&body);
+            Ok::<_, axum::Error>(Event::default().event("message").data(message))
+        });
+        Sse::new(reply)
+            .keep_alive(KeepAlive::default())
+            .into_response()
     }
 
     /// Answers each message of a batch, then joins the replies into one stream.
@@ -341,9 +371,10 @@ impl Sessions {
         Response::from_parts(head, Body::from_stream(joined))
     }
 
-    async fn forward(&self, parts: Parts, body: Bytes) -> Response {
+    fn forward(&self, parts: Parts, body: Bytes) -> impl Future<Output = Response> + use<> {
+        let service = self.service.clone();
         let request = Request::from_parts(parts, Body::from(body));
-        self.service.handle(request).await.map(Body::new)
+        async move { service.handle(request).await.map(Body::new) }
     }
 
     fn caller(&self, parts: &Parts) -> String {
@@ -357,11 +388,15 @@ impl Sessions {
         disabled(&self.gateway.settings.disabled, parts)
     }
 
-    /// Returns whether the session still existed.
-    async fn end(&self, id: &str) -> bool {
-        if self.live.lock().unwrap().remove(id).is_none() {
-            return false;
+    async fn end(&self, id: &str) {
+        let removed = self.live.lock().unwrap().remove(id);
+        if removed.is_some() {
+            self.close(id).await;
         }
+    }
+
+    /// Closes a session that is no longer listed.
+    async fn close(&self, id: &str) {
         if let Err(error) = self.manager.close_session(&id.to_owned().into()).await {
             self.log.error(
                 "mcp_transport_cleanup_error",
@@ -370,30 +405,26 @@ impl Sessions {
         }
         self.log
             .info("mcp_session_closed", json!({"sessionIdPrefix": prefix(id)}));
-        true
     }
 
     /// Ends every session idle for `ttl`. Clients rarely end theirs, and start
     /// a new one when told the old one is unknown.
     pub async fn sweep(&self, ttl: Duration) {
-        let idle: Vec<_> = {
-            let live = self.live.lock().unwrap();
-            let idle = live
-                .iter()
-                .filter_map(|(id, live)| Some((id.clone(), live.use_.idle()?)));
-            idle.filter(|(_, idle)| *idle >= ttl).collect()
-        };
-        let mut evicted = 0;
-        for (id, idle) in idle {
+        // Taken out in one step, so no request can start using one in between.
+        let expired =
+            |_: &String, live: &mut Live| live.use_.idle().is_some_and(|idle| idle >= ttl);
+        let idle: Vec<_> = self.live.lock().unwrap().extract_if(expired).collect();
+        let evicted = idle.len();
+        for (id, live) in idle {
             self.log.info(
                 "mcp_session_evicted",
                 json!({
                     "sessionIdPrefix": prefix(&id),
-                    "idleSeconds": idle.as_secs(),
+                    "idleSeconds": live.use_.idle().unwrap_or_default().as_secs(),
                     "ttlSeconds": ttl.as_secs(),
                 }),
             );
-            evicted += usize::from(self.end(&id).await);
+            self.close(&id).await;
         }
 
         let remaining = self.live.lock().unwrap().len();
