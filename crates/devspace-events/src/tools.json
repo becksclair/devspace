@@ -1,0 +1,313 @@
+[
+  {
+    "name": "t3_subscribe_webhook",
+    "title": "Subscribe a T3 webhook",
+    "description": "Push T3 Code activity to your webhook instead of polling. It is active at once, with no handshake. Without thread_ids it subscribes to t3.inbox_activity: one signed, coalesced notice when threads finish, need input, get a guest request, or a PR watch wakes (project_ids narrows it). With thread_ids it subscribes to t3.thread_activity for those threads. Calling again with the same url replaces the secret, filters, and expiry and keeps the id. On t3.inbox_activity call t3_inbox({ reader: \"webhook\" }). If the subscription uses project_ids, pass the same IDs as projectIds to t3_inbox. On t3.thread_activity call t3_thread_read. For Grok Bot, first create the webhook routine. In a separate step, set its signature header to \"Stripe-Signature\" and set a locally generated 64-character hex secret. Then call this tool with the routine callback URL and that same secret. A whsec_ secret signs Standard Webhooks (Webhook-Signature) instead.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048,
+          "description": "HTTPS callback URL. Private, loopback, and DevSpace's own addresses are refused."
+        },
+        "secret": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "Signing secret: 32 to 128 characters for Stripe-Signature (64 hex characters recommended), or whsec_ plus base64 of 24 to 64 bytes for Webhook-Signature."
+        },
+        "project_ids": {
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": "Only these projects' T3 ids, as t3_thread_list and t3_project_list report them."
+        },
+        "thread_ids": {
+          "minItems": 1,
+          "maxItems": 100,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "description": "Watch only these threads (t3.thread_activity): T3 ids, as t3_thread_list and t3_project_list report them."
+        },
+        "ttl_ms": {
+          "description": "Lifetime in ms. Omitted, the subscription lasts as long as your authorization.",
+          "type": "integer",
+          "minimum": 60000,
+          "maximum": 31536000000
+        }
+      },
+      "required": ["url", "secret"],
+      "$schema": "https://json-schema.org/draft/2020-12/schema"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "subscription": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "event_name": {
+              "type": "string",
+              "enum": ["t3.inbox_activity", "t3.thread_activity"]
+            },
+            "origin": {
+              "type": "string",
+              "enum": ["tool", "mcp"],
+              "description": "tool: t3_subscribe_webhook. mcp: a native events/subscribe."
+            },
+            "url": {
+              "type": "string",
+              "description": "The callback's scheme and host only; the path is never shown."
+            },
+            "project_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "thread_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "created_at": {
+              "type": "string",
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+              "description": "ISO time the subscription was created."
+            },
+            "expires_at": {
+              "description": "ISO time, or null while your authorization lasts.",
+              "type": ["string", "null"]
+            },
+            "last_delivery_outcome": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": ["accepted", "failed"]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "last_delivery_event_id": {
+              "type": ["string", "null"]
+            },
+            "last_delivery_at": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO time of the last recorded delivery, or null."
+            }
+          },
+          "required": [
+            "id",
+            "event_name",
+            "origin",
+            "url",
+            "created_at",
+            "expires_at",
+            "last_delivery_outcome",
+            "last_delivery_event_id",
+            "last_delivery_at"
+          ],
+          "additionalProperties": false
+        },
+        "created": {
+          "type": "boolean"
+        }
+      },
+      "required": ["subscription", "created"],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    },
+    "_meta": {}
+  },
+  {
+    "name": "t3_unsubscribe_webhook",
+    "title": "Unsubscribe a T3 webhook",
+    "description": "Stop a T3 webhook subscription, made by t3_subscribe_webhook or a native events/subscribe. Pass its id, or its url to remove every one of your subscriptions to that URL. Only your own subscriptions are touched.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "description": "Subscription id from t3_list_webhooks.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "url": {
+          "description": "Callback URL the subscription posts to.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "removed": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": ["removed", "ids"],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "_meta": {}
+  },
+  {
+    "name": "t3_list_webhooks",
+    "title": "List T3 webhooks",
+    "description": "List your active T3 webhook subscriptions with their event, filters, creation time, expiry, and last recorded delivery. Secrets and callback paths are never shown.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "$schema": "https://json-schema.org/draft/2020-12/schema"
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "webhooks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "event_name": {
+                "type": "string",
+                "enum": ["t3.inbox_activity", "t3.thread_activity"]
+              },
+              "origin": {
+                "type": "string",
+                "enum": ["tool", "mcp"],
+                "description": "tool: t3_subscribe_webhook. mcp: a native events/subscribe."
+              },
+              "url": {
+                "type": "string",
+                "description": "The callback's scheme and host only; the path is never shown."
+              },
+              "project_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "thread_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "created_at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$",
+                "description": "ISO time the subscription was created."
+              },
+              "expires_at": {
+                "description": "ISO time, or null while your authorization lasts.",
+                "type": ["string", "null"]
+              },
+              "last_delivery_outcome": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": ["accepted", "failed"]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "last_delivery_event_id": {
+                "type": ["string", "null"]
+              },
+              "last_delivery_at": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "ISO time of the last recorded delivery, or null."
+              }
+            },
+            "required": [
+              "id",
+              "event_name",
+              "origin",
+              "url",
+              "created_at",
+              "expires_at",
+              "last_delivery_outcome",
+              "last_delivery_event_id",
+              "last_delivery_at"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["webhooks"],
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "_meta": {}
+  }
+]
