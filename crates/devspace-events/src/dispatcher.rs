@@ -9,7 +9,7 @@ use std::{
 use anyhow::Result;
 use chrono::{DateTime, SecondsFormat};
 use devspace_t3::{EventStore as _, inbox_project_scope};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::time::{Instant, sleep, sleep_until};
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -53,14 +53,14 @@ pub(crate) struct Timing {
     pub recheck_delays: [Duration; 2],
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Entry {
     kind: String,
     /// Set on a thread subscription's `thread.input_resolved`, to drop the owner's own answer.
     request_id: Option<String>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Batch {
     entries: Vec<Entry>,
     overflow: usize,
@@ -74,12 +74,30 @@ impl Batch {
     }
 }
 
+/// A batch that has fired, under the one event id all its attempts share.
+#[derive(Clone, Serialize, Deserialize)]
+struct Fired {
+    event_id: String,
+    batch: Batch,
+}
+
+/// What an outage keeps of a slot across a restart.
+#[derive(Serialize, Deserialize)]
+struct Held {
+    fired: Option<Fired>,
+    next: Batch,
+}
+
 /// One subscription's pending delivery. Its task fires it once it has been quiet long enough, or
 /// `max_coalesce` after the first milestone. Milestones that arrive during a delivery open a new
 /// window when it completes.
 struct Slot {
     owner_key: String,
     batch: Batch,
+    /// The batch being delivered.
+    fired: Option<Fired>,
+    /// Whether the store mirrors this slot, from the first unanswered check until it is empty.
+    held: bool,
     first_at: Instant,
     last_at: Instant,
     cancel: CancellationToken,
@@ -189,6 +207,9 @@ impl Dispatcher {
                     if was_empty {
                         slot.first_at = now;
                     }
+                    if slot.held {
+                        inner.mirror(&webhook.id, slot);
+                    }
                 }
                 continue;
             }
@@ -204,6 +225,8 @@ impl Dispatcher {
                 Slot {
                     owner_key: webhook.target.owner.key(),
                     batch,
+                    fired: None,
+                    held: false,
                     first_at: now,
                     last_at: now,
                     cancel: cancel.clone(),
@@ -211,6 +234,42 @@ impl Dispatcher {
             );
             inner.tasks.spawn(Arc::clone(inner).run(webhook.id, cancel));
         }
+    }
+
+    /// Resumes the wakes that an outage held before a restart.
+    pub fn restore(&self) -> Result<()> {
+        let inner = &self.0;
+        let now = Instant::now();
+        for (id, held) in inner.store.held()? {
+            let Some(webhook) = inner.current(&id)? else {
+                continue;
+            };
+            let Held { fired, next } = match serde_json::from_str(&held) {
+                Ok(held) => held,
+                Err(error) => {
+                    tracing::error!(subscription_id = %id, %error, "t3_webhook_held_unreadable");
+                    inner.store.hold(&id, None)?;
+                    continue;
+                }
+            };
+
+            let cancel = inner.shutdown.child_token();
+            inner.slots().insert(
+                id.clone(),
+                Slot {
+                    owner_key: webhook.target.owner.key(),
+                    batch: next,
+                    fired,
+                    held: true,
+                    first_at: now,
+                    last_at: now,
+                    cancel: cancel.clone(),
+                },
+            );
+            inner.tasks.spawn(Arc::clone(inner).run(id, cancel));
+        }
+
+        Ok(())
     }
 
     /// Drops the subscription's pending batch. A POST already in flight finishes but is not retried.
@@ -226,12 +285,13 @@ impl Dispatcher {
 
     pub async fn close(&self) {
         {
-            let mut slots = self.0.slots();
+            // No wake can add a task once this lock is released.
+            let _slots = self.0.slots();
             self.0.shutdown.cancel();
-            slots.clear();
         }
         self.0.tasks.close();
         self.0.tasks.wait().await;
+        self.0.slots().clear();
     }
 }
 
@@ -242,20 +302,29 @@ impl Inner {
 
     async fn run(self: Arc<Self>, id: String, cancel: CancellationToken) {
         loop {
-            let Some((owner_key, batch)) = self.next_batch(&id, &cancel).await else {
+            let Some((owner_key, fired)) = self.next_fired(&id, &cancel).await else {
                 return;
             };
-            if let Err(error) = self.deliver(&id, &cancel, &owner_key, batch).await {
-                tracing::warn!(subscription_id = %id, %error, "t3_webhook_delivery_error");
-            }
+            let settled = match self.deliver(&id, &cancel, &owner_key, fired).await {
+                Ok(settled) => settled,
+                Err(error) => {
+                    tracing::warn!(subscription_id = %id, %error, "t3_webhook_delivery_error");
+                    true
+                }
+            };
 
             let mut slots = self.slots();
-            if cancel.is_cancelled() {
+            if !settled || self.removed(&cancel) {
                 return;
             }
             let Some(slot) = slots.get_mut(&id) else {
                 return;
             };
+            slot.fired = None;
+            if slot.held {
+                self.mirror(&id, slot);
+                slot.held = !slot.batch.is_empty();
+            }
             if slot.batch.is_empty() {
                 slots.remove(&id);
                 return;
@@ -264,8 +333,56 @@ impl Inner {
         }
     }
 
-    /// Waits out the coalescing window. `None` once the subscription is cancelled.
-    async fn next_batch(&self, id: &str, cancel: &CancellationToken) -> Option<(String, Batch)> {
+    /// Whether the subscription was cancelled, rather than everything shut down.
+    fn removed(&self, cancel: &CancellationToken) -> bool {
+        cancel.is_cancelled() && !self.shutdown.is_cancelled()
+    }
+
+    /// Keeps the slot's wakes in the store until they are settled, when their owner is a grant.
+    fn hold(&self, id: &str, cancel: &CancellationToken) {
+        let mut slots = self.slots();
+        if !self.removed(cancel)
+            && let Some(slot) = slots.get_mut(id)
+        {
+            slot.held = true;
+            self.mirror(id, slot);
+        }
+    }
+
+    /// Writes what the slot still has to deliver. The owner's own answers are left out here, because
+    /// a restart forgets them.
+    fn mirror(&self, id: &str, slot: &Slot) {
+        let mut held = Held {
+            fired: slot.fired.clone(),
+            next: slot.batch.clone(),
+        };
+        self.drop_self_actions(&mut held.next, &slot.owner_key);
+        if let Some(fired) = &mut held.fired {
+            self.drop_self_actions(&mut fired.batch, &slot.owner_key);
+        }
+        held.fired = held.fired.filter(|fired| !fired.batch.is_empty());
+
+        let empty = held.fired.is_none() && held.next.is_empty();
+        let stored = serde_json::to_string(&held)
+            .map_err(anyhow::Error::from)
+            .and_then(|wake| self.store.hold(id, (!empty).then_some(&wake)));
+        if let Err(error) = stored {
+            tracing::error!(subscription_id = %id, %error, "t3_webhook_hold_error");
+        }
+    }
+
+    fn drop_self_actions(&self, batch: &mut Batch, owner_key: &str) {
+        batch.entries.retain(|entry| {
+            entry
+                .request_id
+                .as_ref()
+                .is_none_or(|request_id| !(self.is_self_action)(request_id, owner_key))
+        });
+    }
+
+    /// The batch a restart interrupted, or the next one once its coalescing window ends. `None` once
+    /// the subscription is cancelled.
+    async fn next_fired(&self, id: &str, cancel: &CancellationToken) -> Option<(String, Fired)> {
         loop {
             let due = {
                 let mut slots = self.slots();
@@ -273,10 +390,22 @@ impl Inner {
                     return None;
                 }
                 let slot = slots.get_mut(id)?;
+                if let Some(fired) = &slot.fired {
+                    return Some((slot.owner_key.clone(), fired.clone()));
+                }
                 let due = (slot.last_at.max(slot.first_at) + self.timing.quiet_window)
                     .min(slot.first_at + self.timing.max_coalesce);
                 if due <= Instant::now() {
-                    return Some((slot.owner_key.clone(), std::mem::take(&mut slot.batch)));
+                    let fired = Fired {
+                        event_id: format!("evt_{}", Uuid::new_v4()),
+                        batch: std::mem::take(&mut slot.batch),
+                    };
+                    slot.fired = Some(fired.clone());
+                    if slot.held {
+                        self.mirror(id, slot);
+                    }
+
+                    return Some((slot.owner_key.clone(), fired));
                 }
 
                 due
@@ -289,35 +418,33 @@ impl Inner {
         }
     }
 
+    /// Returns false if it was cancelled before the batch was delivered or given up.
     async fn deliver(
         &self,
         id: &str,
         cancel: &CancellationToken,
         owner_key: &str,
-        mut batch: Batch,
-    ) -> Result<()> {
+        Fired {
+            event_id,
+            mut batch,
+        }: Fired,
+    ) -> Result<bool> {
         // Decided when the batch fires: the answer may be recorded after its milestone arrives.
-        batch.entries.retain(|entry| {
-            entry
-                .request_id
-                .as_ref()
-                .is_none_or(|request_id| !(self.is_self_action)(request_id, owner_key))
-        });
+        self.drop_self_actions(&mut batch, owner_key);
         if batch.is_empty() {
-            return Ok(());
+            return Ok(true);
         }
 
-        let event_id = format!("evt_{}", Uuid::new_v4());
         let mut body = None;
         let mut retries = self.timing.retry_delays.iter();
 
         loop {
             let Some(webhook) = self.authorize(id, cancel).await? else {
-                return Ok(());
+                return Ok(!cancel.is_cancelled());
             };
             let now_ms = (self.clock)();
             if body.is_none() && self.already_read(&webhook, batch.last_at_ms)? {
-                return Ok(());
+                return Ok(true);
             }
 
             let body = match &mut body {
@@ -325,7 +452,7 @@ impl Inner {
                 none => none.insert(payload(&webhook, &event_id, &batch, now_ms)?),
             };
             let attempt = tokio::select! {
-                () = self.shutdown.cancelled() => return Ok(()),
+                () = self.shutdown.cancelled() => return Ok(false),
                 attempt = self.attempt(&webhook, &event_id, body, now_ms) => attempt,
             };
             let record = |outcome| {
@@ -340,12 +467,14 @@ impl Inner {
                         event_id: event_id.clone(),
                         at_ms: now_ms,
                     },
-                )
+                )?;
+
+                Ok(true)
             };
             match attempt {
                 Attempt::Accepted => return record(Outcome::Accepted),
                 Attempt::Drop => return record(Outcome::Failed),
-                Attempt::Gone => return self.remove(&webhook, "gone"),
+                Attempt::Gone => return self.remove(&webhook, "gone").map(|()| true),
                 Attempt::Retry => {}
             }
 
@@ -353,7 +482,7 @@ impl Inner {
                 return record(Outcome::Failed);
             };
             tokio::select! {
-                () = cancel.cancelled() => return Ok(()),
+                () = cancel.cancelled() => return Ok(false),
                 () = sleep(*delay) => {}
             }
         }
@@ -370,7 +499,12 @@ impl Inner {
                 return Ok(None);
             };
             let liveness = tokio::select! {
-                () = cancel.cancelled() => return Ok(None),
+                () = cancel.cancelled() => {
+                    // A shutdown during the check leaves it unanswered too.
+                    self.hold(id, cancel);
+
+                    return Ok(None);
+                }
                 liveness = self.authority.check(&webhook.target.owner) => liveness,
             };
             match liveness {
@@ -385,6 +519,7 @@ impl Inner {
                 Liveness::Unknown => {}
             }
 
+            self.hold(id, cancel);
             tracing::warn!(
                 subscription_id = %id, retry_in_ms = wait.as_millis(), "t3_webhook_deferred"
             );

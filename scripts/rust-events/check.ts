@@ -276,6 +276,11 @@ async function startRust() {
 
       return result.structuredContent as Json;
     },
+    /** As a crash or power loss would end it. */
+    async kill() {
+      child.kill("SIGKILL");
+      await exit;
+    },
     async close() {
       child.stdin.end();
       const [code] = await exit;
@@ -460,6 +465,54 @@ async function run(): Promise<void> {
   resumedWithoutGap(mark);
   await delivers(settleThread, { ...pick("/live/a", "/live/b", "/key"), "/sky": skyHook });
   await renewInRust("/live/b", live, { projectIds: [projectId] });
+
+  // --- An outage, a crash, a rollback and an upgrade, all before the issuer answers. --------------
+  const held: Record<string, { id: string; secret: string }> = {};
+  for (const grant of ["kept", "ended", "left", "expired"]) {
+    const signing = secret();
+    grants.set(grant, true);
+    const url = hookUrl(`/${grant}`);
+    const { result } = await rust.send("subscribe", { owner: { grant }, name: INBOX, url, secret: signing });
+    held[grant] = { id: String(result?.id), secret: signing };
+    grants.delete(grant);
+  }
+  const wake = (grant: string) => row(held[grant].id, "t3_grant_webhooks")?.held_wake;
+  await delivers(settleThread, { ...pick("/live/a", "/live/b", "/key"), "/sky": skyHook });
+  await waitFor("four held wakes", () => Object.keys(held).every((grant) => wake(grant)));
+  const left = { owner: { grant: "left" }, name: INBOX, url: hookUrl("/left") };
+  assert.deepEqual((await rust.send("unsubscribe", left)).result, {});
+
+  await rust.kill();
+  db.prepare("update t3_grant_webhooks set expires_at_ms = 1 where id = ?").run(held.expired.id);
+  const crashed = rows("t3_grant_webhooks");
+  await delivers(async () => {
+    typescript = await startTypeScript();
+  }, {});
+  await typescript.close();
+  assert.deepEqual(rows("t3_grant_webhooks"), crashed, "TypeScript leaves held wakes alone");
+
+  grants.set("ended", false);
+  await delivers(async () => {
+    rust = await startRust();
+  }, {});
+  assert.ok(wake("kept"), "still held while the issuer does not answer");
+
+  for (const grant of ["ended", "left", "expired"]) {
+    assert.equal(row(held[grant].id, "t3_grant_webhooks"), undefined, grant);
+
+    grants.set(grant, true);
+  }
+  await delivers(() => grants.set("kept", true), { "/kept": held.kept });
+  assert.equal(wake("kept"), null);
+
+  await rust.close();
+  await delivers(async () => {
+    rust = await startRust();
+  }, {});
+  progress("a wake held by an outage survives a crash and a rollback, arrives once, and ends with its access");
+
+  const kept = { owner: { grant: "kept" }, name: INBOX, url: hookUrl("/kept") };
+  assert.deepEqual((await rust.send("unsubscribe", kept)).result, {});
 
   grants.set("sky", false);
   assert.equal((await rust.send("cancelChain", { chain: "live" })).result as unknown, 3);

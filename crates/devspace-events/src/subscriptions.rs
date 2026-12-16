@@ -77,6 +77,14 @@ impl Subscriptions {
         }
 
         let now_ms = (self.clock)();
+        let existing = self
+            .store
+            .webhook_for(&target)
+            .map_err(SubscribeError::Store)?;
+        if let Some(expired) = existing.filter(|webhook| webhook.expired(now_ms)) {
+            self.dispatcher.cancel(&expired.id);
+        }
+
         self.store
             .upsert(
                 &NewWebhook {

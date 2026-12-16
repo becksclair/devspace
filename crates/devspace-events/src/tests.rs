@@ -49,6 +49,7 @@ impl Upstream for Offline {
 struct Received {
     path: String,
     subscription_id: String,
+    webhook_id: String,
     body: Value,
 }
 
@@ -99,6 +100,7 @@ async fn callback(
     callbacks.received.lock().unwrap().push(Received {
         path: path.clone(),
         subscription_id: headers["x-mcp-subscription-id"].to_str().unwrap().into(),
+        webhook_id: headers["webhook-id"].to_str().unwrap().into(),
         body: body.clone(),
     });
     let held = callbacks.held.lock().unwrap().get(&path).cloned();
@@ -681,6 +683,244 @@ async fn subscriptions_survive_a_restart() {
     })
     .await;
     runtime.close().await;
+}
+
+/// One grant with a subscription whose wake is held because the issuer does not answer.
+struct Outage {
+    f: Fixture,
+    owner: Principal,
+    id: String,
+}
+
+impl Outage {
+    async fn new() -> Self {
+        let f = Fixture::new().await;
+        let owner = Principal::Grant {
+            issuer: f.issuer.clone(),
+            grant_id: "g".into(),
+        };
+        let outage = Self {
+            id: String::new(),
+            f,
+            owner,
+        };
+        outage.answer(Some(true));
+        let saved = outage
+            .f
+            .subscribe(&outage.owner, "hook", TtlRequest::Default)
+            .await
+            .unwrap();
+        outage.answer(None);
+        outage.f.settle();
+        until("the held wake", || outage.held().is_some()).await;
+
+        Self {
+            id: saved.id,
+            ..outage
+        }
+    }
+
+    fn answer(&self, active: Option<bool>) {
+        let mut grants = self.f.grants.lock().unwrap();
+        match active {
+            Some(active) => _ = grants.insert("g".into(), active),
+            None => _ = grants.remove("g"),
+        }
+    }
+
+    fn database(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(self.f.directory.path().join("devspace.sqlite")).unwrap()
+    }
+
+    fn held(&self) -> Option<String> {
+        self.database()
+            .query_row("select held_wake from t3_grant_webhooks", [], |row| {
+                row.get(0)
+            })
+            .unwrap_or_default()
+    }
+
+    /// Starts again on the same files, or on the copy a crash would have left in `directory`.
+    fn restart(&mut self, directory: &std::path::Path) {
+        self.f.store = Arc::new(EventStore::open(directory).unwrap());
+        self.f.runtime = start(
+            Arc::clone(&self.f.store),
+            &self.f.credentials,
+            &self.f.issuer,
+        );
+    }
+
+    async fn close_and_restart(&mut self) {
+        self.f.runtime.close().await;
+        let directory = self.f.directory.path().to_owned();
+        self.restart(&directory);
+    }
+
+    fn deliveries(&self) -> Vec<Received> {
+        self.f.callbacks.deliveries("hook")
+    }
+
+    async fn delivers(&self, count: usize) -> Vec<Received> {
+        until("the held deliveries", || self.deliveries().len() >= count).await;
+        self.settled().await;
+        assert_eq!(self.deliveries().len(), count);
+
+        self.deliveries()
+    }
+
+    /// Longer than the windows, rechecks and retries of these tests.
+    async fn settled(&self) {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+#[tokio::test]
+async fn wakes_held_by_an_outage_survive_restarts_and_arrive_once() {
+    let mut o = Outage::new().await;
+    o.f.settle();
+    o.f.settle();
+    o.close_and_restart().await;
+    o.f.settle();
+    o.settled().await;
+    o.close_and_restart().await;
+    o.settled().await;
+    assert!(o.deliveries().is_empty());
+
+    o.answer(Some(true));
+    let posts = o.delivers(2).await;
+    let counts: Vec<_> = posts
+        .iter()
+        .map(|post| &post.body["data"]["count"])
+        .collect();
+    assert_eq!(counts, [1, 3]);
+    assert!(posts.iter().all(|post| post.subscription_id == o.id));
+    assert_eq!(o.held(), None);
+
+    o.close_and_restart().await;
+    o.delivers(2).await;
+}
+
+#[tokio::test]
+async fn a_crash_keeps_the_held_wake() {
+    let mut o = Outage::new().await;
+    let copy = TempDir::new().unwrap();
+    let file = copy.path().join("devspace.sqlite");
+    o.database()
+        .execute("vacuum into ?1", [file.to_str().unwrap()])
+        .unwrap();
+    o.f.runtime.0.subscriptions.dispatcher.cancel(&o.id);
+    o.restart(copy.path());
+    o.answer(Some(true));
+    o.delivers(1).await;
+}
+
+#[tokio::test]
+async fn a_held_wake_is_dropped_with_its_authorization() {
+    let mut o = Outage::new().await;
+    o.close_and_restart().await;
+    o.answer(Some(false));
+    until("the removal", || o.f.active() == 0).await;
+    o.close_and_restart().await;
+    o.answer(Some(true));
+    o.settled().await;
+    assert!(o.deliveries().is_empty());
+}
+
+#[tokio::test]
+async fn a_held_wake_is_dropped_with_its_subscription() {
+    // Unsubscribing does not need the issuer.
+    for restart_first in [true, false] {
+        let mut o = Outage::new().await;
+        if restart_first {
+            o.close_and_restart().await;
+        }
+        let args = json!({ "id": o.id });
+        o.f.tool(&o.owner, "t3_unsubscribe_webhook", args).await;
+        o.close_and_restart().await;
+        o.answer(Some(true));
+        let again =
+            o.f.subscribe(&o.owner, "hook", TtlRequest::Default)
+                .await
+                .unwrap();
+        assert_ne!(again.id, o.id);
+        o.settled().await;
+        assert!(o.deliveries().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_held_wake_does_not_outlive_the_subscriptions_expiry() {
+    for renew in [false, true] {
+        let mut o = Outage::new().await;
+        o.f.runtime.close().await;
+        o.database()
+            .execute("update t3_grant_webhooks set expires_at_ms = 1", [])
+            .unwrap();
+        if renew {
+            // Subscribing again after the expiry keeps the id but starts over.
+            let mut new = inbox(o.owner.clone(), &o.f.url("hook"));
+            new.expires_at_ms = Some(i64::MAX);
+            assert_eq!(save(&o.f.store, &new, 2).id, o.id);
+        }
+        let directory = o.f.directory.path().to_owned();
+        o.restart(&directory);
+        o.answer(Some(true));
+        o.settled().await;
+        assert!(o.deliveries().is_empty());
+        assert_eq!(o.f.active(), u64::from(renew));
+    }
+}
+
+#[tokio::test]
+async fn a_renewal_keeps_the_held_wake() {
+    let mut o = Outage::new().await;
+    let mut renewed = inbox(o.owner.clone(), &o.f.url("hook"));
+    renewed.expires_at_ms = Some(i64::MAX);
+    assert_eq!(save(&o.f.store, &renewed, 0).id, o.id);
+    o.close_and_restart().await;
+    o.answer(Some(true));
+    o.delivers(1).await;
+}
+
+#[tokio::test]
+async fn a_held_wake_the_owner_already_read_is_not_sent() {
+    use devspace_t3::EventStore as _;
+
+    let mut o = Outage::new().await;
+    o.f.runtime.close().await;
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let cursor = devspace_t3::InboxCursor {
+        cursor_ms: now_ms,
+        reported_keys: Vec::new(),
+    };
+    let key = o.owner.key();
+    o.f.store
+        .save_inbox_cursor(&key, "webhook", cursor, now_ms, false)
+        .unwrap();
+    let directory = o.f.directory.path().to_owned();
+    o.restart(&directory);
+    o.answer(Some(true));
+    until("the settled wake", || o.held().is_none()).await;
+    o.settled().await;
+    assert!(o.deliveries().is_empty());
+}
+
+/// Whether the callback processed an interrupted POST is unknowable, so it is sent again under the
+/// same `webhook-id`, which lets the callback drop the repeat.
+#[tokio::test]
+async fn a_post_interrupted_by_a_restart_repeats_its_webhook_id() {
+    let mut o = Outage::new().await;
+    o.f.callbacks.hold("hook");
+    o.answer(Some(true));
+    until("the first attempt", || o.deliveries().len() == 1).await;
+    o.f.runtime.close().await;
+    o.f.callbacks.held.lock().unwrap().clear();
+    let directory = o.f.directory.path().to_owned();
+    o.restart(&directory);
+
+    let posts = o.delivers(2).await;
+    assert_eq!(posts[0].webhook_id, posts[1].webhook_id);
+    assert_eq!(posts[0].body["data"], posts[1].body["data"]);
 }
 
 struct Handler;

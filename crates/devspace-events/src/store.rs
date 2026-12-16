@@ -2,7 +2,8 @@
 //!
 //! Subscriptions of the former embedded issuer and of static keys stay in `t3_webhooks`. Those of
 //! external issuer grants live in `t3_grant_webhooks`, because the TypeScript dispatcher deletes any
-//! `t3_webhooks` row whose owner it cannot verify, so a rollback would destroy them there.
+//! `t3_webhooks` row whose owner it cannot verify, so a rollback would destroy them there. Their
+//! `held_wake` is what an issuer outage keeps from being delivered. It goes with the row.
 
 use std::{
     fmt,
@@ -200,7 +201,8 @@ const SCHEMA: &str = "
         updated_at_ms integer not null,
         last_delivery_outcome text,
         last_delivery_event_id text,
-        last_delivery_at_ms integer
+        last_delivery_at_ms integer,
+        held_wake text
     );
 
     create unique index if not exists t3_grant_webhooks_tuple_idx
@@ -363,6 +365,14 @@ impl EventStore {
                 return Ok(None);
             }
 
+            if let Some(expired) = existing.as_ref().filter(|_| !renews_active) {
+                // Subscribing again starts over, though it keeps the id.
+                tx.execute(
+                    "update t3_grant_webhooks set held_wake = null where id = ?1",
+                    [&expired.id],
+                )?;
+            }
+
             let filter = serde_json::to_string(&new.filter)?;
             let origin = match new.origin {
                 Origin::Mcp => "mcp",
@@ -492,6 +502,26 @@ impl EventStore {
 
             Ok(())
         })
+    }
+
+    /// Replaces what a grant's subscription holds. Does nothing for other owners' subscriptions.
+    pub(crate) fn hold(&self, id: &str, wake: Option<&str>) -> Result<()> {
+        self.lock().execute(
+            "update t3_grant_webhooks set held_wake = ?2 where id = ?1",
+            params![id, wake],
+        )?;
+
+        Ok(())
+    }
+
+    /// The held wakes by subscription id.
+    pub(crate) fn held(&self) -> Result<Vec<(String, String)>> {
+        let connection = self.lock();
+        let mut statement = connection
+            .prepare("select id, held_wake from t3_grant_webhooks where held_wake is not null")?;
+        let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// Deletes recent events and inbox cursors past retention, and expired subscriptions.

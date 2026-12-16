@@ -4,6 +4,16 @@
 //! Open an [`EventStore`], build the T3 [`Bridge`](devspace_t3::Bridge) around it, then start an
 //! [`EventsRuntime`]. Every delivery attempt first checks that the subscription's owner is still
 //! authorized. An unanswered check keeps the subscription and sends nothing.
+//!
+//! While an issuer does not answer about a grant, that subscription's wake is also held in the
+//! database, so it outlives a restart. It is sent once the grant is confirmed, and dropped when the
+//! subscription is. A restart can still lose or repeat a wake:
+//!
+//! - Wakes of the last few seconds that no check has found unanswered yet are lost in a crash, and
+//!   on a restart if they are still coalescing. So are the retries of a callback that fails while
+//!   the issuer answers. The TypeScript server loses the same ones.
+//! - A restart during the POST of a held wake sends it again with the same `webhook-id`.
+//! - While the TypeScript server runs after a rollback, nothing wakes a grant's subscriptions.
 
 mod config;
 mod dispatcher;
@@ -158,6 +168,7 @@ impl EventsRuntime {
         );
 
         store.prune(clock())?;
+        dispatcher.restore()?;
         let wake = dispatcher.clone();
         let follower = Follower::start(
             parts.upstream,
@@ -245,7 +256,8 @@ impl EventsRuntime {
         })
     }
 
-    /// Stops following and delivering, and waits for both. Pending batches are dropped.
+    /// Stops following and delivering, and waits for both. Pending batches are dropped, except
+    /// those held by an issuer outage.
     pub async fn close(&self) {
         self.0.shutdown.cancel();
         self.0.tasks.close();

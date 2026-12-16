@@ -472,3 +472,40 @@ async fn a_gap_wakes_every_subscription_and_cancel_or_close_stops_it() {
     advance(secs(10)).await;
     assert_eq!((f.receiver.count(), f.dispatcher.pending_count()), (0, 0));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_held_wake_leaves_out_the_owners_answers() {
+    let f = Fixture::new();
+    let url = "https://hooks.example/thread";
+    save(&f.store, &thread(grant("a"), url, &["thread:a"]), T0);
+    let resolve = |request_id: &str| {
+        let mut resolved = milestone("thread.input_resolved", "thread:a");
+        resolved["requestId"] = json!(request_id);
+        f.dispatcher.on_milestone(&resolved);
+    };
+    f.settle("thread:a");
+    advance(secs(2)).await;
+    resolve("ask:own");
+    resolve("ask:other");
+    // Recorded after the milestone arrived, so the next recheck drops it.
+    f.self_actions
+        .lock()
+        .unwrap()
+        .insert(("ask:own".into(), grant("a").key()));
+    advance(secs(60)).await;
+
+    let (_, held) = f.store.held().unwrap().remove(0);
+    assert!(held.contains("run_settled") && held.contains("ask:other"));
+    assert!(!held.contains("ask:own"), "{held}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_unreadable_held_wake_is_dropped() {
+    let f = Fixture::new();
+    let webhook = f.inbox(grant("a"), "https://hooks.example/a");
+    f.store.hold(&webhook.id, Some("{}")).unwrap();
+    f.dispatcher.restore().unwrap();
+
+    assert!(f.store.held().unwrap().is_empty());
+    assert_eq!(f.dispatcher.pending_count(), 0);
+}
