@@ -4,3 +4,4 @@ releases/
 .artifacts/
 .env
 *.log
+/target/
