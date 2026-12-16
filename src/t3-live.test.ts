@@ -7,18 +7,19 @@
 // settle and archive them, revoke every T3 session they create, and fail if anything remains.
 // They fail loudly when T3 Code is not reachable.
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, chmod, mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { access, mkdtemp, readdir, rm } from "node:fs/promises";
 import type { Server as HttpServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { CallToolResult, Tool } from "@modelcontextprotocol/client";
 import { parseT3BridgeConfig, type ServerConfig, type T3BridgeConfig } from "./config.js";
-import { mintHeadlessOAuth, writeOAuthBundle, type HeadlessOAuthBundle } from "./headless-auth.js";
 import { SqliteOAuthStateStore } from "./oauth-store.js";
 import { normalizeRootPolicies } from "./roots.js";
 import { createServer } from "./server.js";
@@ -43,6 +44,7 @@ import {
   checkDescriptionRewrites,
   checkEnvironmentRejected,
   checkThreadModelOptions,
+  fails,
   FULL_ACCESS_SCOPES,
   NEVER_EXPOSED_T3_TOOLS,
   ok,
@@ -85,9 +87,8 @@ async function removeThreadFolder(path: string): Promise<void> {
 }
 // Row keys real T3 includes only for some threads.
 const OPTIONAL_ROW_KEYS = new Set(["branch"]);
-/** The deployed suite's DevSpace OAuth client and refresh token (directory 0700, file 0600; never printed). */
-const DEPLOYED_OAUTH_CACHE = join(homedir(), ".local", "state", "devspace", "t3-deployed-check.json");
-const DEPLOYED_OAUTH_TIMEOUT_MS = 15_000;
+const DEPLOYED_KEY_ID = "t3-deployed-check";
+const execFileAsync = promisify(execFile);
 /** How long the deployed suite waits for a freshly restarted gateway to serve T3's live tool schemas. */
 const LIVE_CATALOG_WAIT_MS = 90_000;
 
@@ -1828,187 +1829,37 @@ async function runLocal(stamp: string): Promise<void> {
 // Deployed target
 // -------------------------------------------------------------------------------------------
 
-interface DeployedOAuthCache extends HeadlessOAuthBundle {
-  /** When the refresh token expires, when DevSpace reports it (`refresh_token_expires_in`). */
-  refresh_expires_at?: string;
+/** Runs the installed gateway's key command, which reads and writes only the gateway's own database. */
+async function gatewayKeys(...args: string[]): Promise<string> {
+  const cli = join(homedir(), ".local", "opt", "devspace", "current", "devspace");
+  const stateDir = join(homedir(), ".local", "state", "devspace-gateway");
+  const { stdout } = await execFileAsync(cli, ["auth", ...args, "--key-id", DEPLOYED_KEY_ID, "--state-dir", stateDir]);
+
+  return stdout;
 }
 
-interface DeployedCredential {
-  accessToken: string;
-  reused: boolean;
-  refreshExpiresAt?: string;
-  /** Revokes the access token at the advertised revocation endpoint; false when none is advertised. */
-  revoke(): Promise<boolean>;
-}
+/** A short static key: central sign-in needs a browser. One key ID keeps one inbox position for all runs. */
+async function mintDeployedKey(): Promise<string> {
+  await gatewayKeys("revoke-key").catch(() => undefined);
+  const minted = JSON.parse(await gatewayKeys("mint-key", "--ttl", "7200", "--json")) as Json;
+  assert.ok(typeof minted.raw_key === "string", "devspace auth mint-key printed a key");
 
-function sameOrigin(url: unknown, origin: string): url is string {
-  if (typeof url !== "string") return false;
-
-  try {
-    return new URL(url).origin === origin;
-  } catch {
-    return false;
-  }
-}
-
-function refreshExpiry(tokens: unknown): string | undefined {
-  const seconds = isRecord(tokens) ? tokens.refresh_token_expires_in : undefined;
-
-  return typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0
-    ? new Date(Date.now() + seconds * 1000).toISOString()
-    : undefined;
-}
-
-/** The cached bundle when it belongs to this DevSpace and carries a refresh token. Never printed. */
-async function readDeployedCache(expectedResource: string, origin: string): Promise<DeployedOAuthCache | undefined> {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(await readFile(DEPLOYED_OAUTH_CACHE, "utf8"));
-  } catch {
-    return undefined;
-  }
-  if (!isRecord(parsed) || parsed.resource !== expectedResource) return undefined;
-
-  const { metadata, client, tokens } = parsed;
-  if (!isRecord(metadata) || !isRecord(client) || !isRecord(tokens)) return undefined;
-  if (typeof client.client_id !== "string" || typeof tokens.refresh_token !== "string" || tokens.refresh_token === "")
-    return undefined;
-  if (!sameOrigin(metadata.token_endpoint, origin)) return undefined;
-
-  return parsed as unknown as DeployedOAuthCache;
-}
-
-async function writeDeployedCache(cache: DeployedOAuthCache): Promise<void> {
-  const directory = dirname(DEPLOYED_OAUTH_CACHE);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  await chmod(directory, 0o700);
-  // Atomic replace with mode 0600.
-  await writeOAuthBundle(DEPLOYED_OAUTH_CACHE, cache);
-}
-
-/** Refresh-token grant against the cached token endpoint; undefined when DevSpace refuses it. */
-async function refreshDeployed(cache: DeployedOAuthCache): Promise<DeployedOAuthCache | undefined> {
-  let response: Response;
-  try {
-    response = await fetch(cache.metadata.token_endpoint, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "refresh_token",
-        refresh_token: cache.tokens.refresh_token,
-        client_id: cache.client.client_id,
-        resource: cache.resource,
-      }),
-      signal: AbortSignal.timeout(DEPLOYED_OAUTH_TIMEOUT_MS),
-    });
-  } catch {
-    return undefined;
-  }
-  if (!response.ok) {
-    await response.body?.cancel().catch(() => undefined);
-
-    return undefined;
-  }
-
-  let body: unknown;
-  try {
-    body = await response.json();
-  } catch {
-    return undefined;
-  }
-  if (!isRecord(body) || typeof body.access_token !== "string" || body.access_token === "") return undefined;
-
-  // DevSpace rotates refresh tokens: the one just used is gone, so store the new one.
-  const rotated = typeof body.refresh_token === "string" && body.refresh_token !== "" ? body.refresh_token : undefined;
-
-  return {
-    ...cache,
-    tokens: {
-      ...cache.tokens,
-      access_token: body.access_token,
-      token_type: typeof body.token_type === "string" ? body.token_type : cache.tokens.token_type,
-      expires_in: typeof body.expires_in === "number" ? body.expires_in : cache.tokens.expires_in,
-      refresh_token: rotated ?? cache.tokens.refresh_token,
-      ...(typeof body.scope === "string" ? { scope: body.scope } : {}),
-    },
-    refresh_expires_at: rotated ? refreshExpiry(body) : cache.refresh_expires_at,
-  };
-}
-
-/**
- * DevSpace credential for the deployed suite. DevSpace retains at most 500 registered OAuth clients
- * and refuses registration beyond that, so the suite keeps one headless client and its refresh
- * token in DEPLOYED_OAUTH_CACHE and refreshes it on each run; it mints (and caches) a new client
- * only when the cache is missing, belongs to another DevSpace, or its refresh fails.
- */
-async function deployedCredential(
-  publicBaseUrl: string,
-  ownerToken: string | undefined,
-  ownerTokenSource: string,
-): Promise<DeployedCredential> {
-  const origin = new URL(publicBaseUrl).origin;
-  const cached = await readDeployedCache(new URL("/mcp", publicBaseUrl).href, origin);
-  let bundle: DeployedOAuthCache | undefined = cached ? await refreshDeployed(cached) : undefined;
-  const reused = bundle !== undefined;
-  if (!bundle) {
-    if (!ownerToken)
-      fail(
-        `No owner token in ${ownerTokenSource} (or DEVSPACE_OAUTH_OWNER_TOKEN), and no reusable DevSpace OAuth client is cached.`,
-      );
-    let minted: HeadlessOAuthBundle;
-    try {
-      minted = await mintHeadlessOAuth({
-        baseUrl: publicBaseUrl,
-        ownerToken,
-        clientName: "DevSpace T3 deployed check",
-      });
-    } catch (error) {
-      fail(`Could not authenticate to DevSpace at ${publicBaseUrl}: ${describe(error)}`);
-    }
-    bundle = { ...minted, refresh_expires_at: refreshExpiry(minted.tokens) };
-  }
-  // Store before use: a rotated refresh token is the only one that still works. The access token
-  // is not persisted; it is revoked at the end of the run.
-  await writeDeployedCache({ ...bundle, tokens: { ...bundle.tokens, access_token: "" } });
-  const accessToken = bundle.tokens.access_token;
-  const clientId = bundle.client.client_id;
-  const revocationEndpoint = bundle.metadata.revocation_endpoint;
-
-  return {
-    accessToken,
-    reused,
-    refreshExpiresAt: bundle.refresh_expires_at,
-    async revoke() {
-      if (!sameOrigin(revocationEndpoint, origin)) return false;
-
-      const response = await fetch(revocationEndpoint, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ token: accessToken, token_type_hint: "access_token", client_id: clientId }),
-        signal: AbortSignal.timeout(DEPLOYED_OAUTH_TIMEOUT_MS),
-      });
-      await response.body?.cancel().catch(() => undefined);
-      if (!response.ok) throw new Error(`DevSpace token revocation failed with HTTP ${response.status}.`);
-
-      return true;
-    },
-  };
+  return minted.raw_key;
 }
 
 async function runDeployed(stamp: string): Promise<void> {
   const files = loadDevspaceFiles(process.env);
   const publicBaseUrl = process.env.DEVSPACE_PUBLIC_BASE_URL ?? files.config.publicBaseUrl ?? undefined;
   if (!publicBaseUrl) fail(`No publicBaseUrl in ${files.configPath} (or DEVSPACE_PUBLIC_BASE_URL).`);
-  const ownerToken = process.env.DEVSPACE_OAUTH_OWNER_TOKEN ?? files.auth.ownerToken ?? undefined;
 
-  // Check T3 first: a failed check then leaves no DevSpace access token to revoke.
+  // Check T3 first: a failed check then leaves no DevSpace key to revoke.
   const settings = parseT3BridgeConfig({ enabled: true });
   const origin = await preflight(settings);
-  const credential = await deployedCredential(publicBaseUrl, ownerToken, files.authPath);
-  progress(
-    `DevSpace OAuth client ${credential.reused ? "reused" : "newly minted"}${credential.refreshExpiresAt ? `; refresh token expires ${credential.refreshExpiresAt}` : ""}`,
-  );
-  const accessToken = credential.accessToken;
+  // The TypeScript settings do not know the linked machines, which only the Rust gateway has.
+  const { environments = {}, ...t3 } = (files.config.t3 ?? {}) as Json;
+  const fleet = isRecord(environments) && Object.keys(environments).length > 0;
+  const webhooks = parseT3BridgeConfig(t3).events?.enabled === true;
+  const accessToken = await mintDeployedKey();
   const endpoint = new URL("/mcp", publicBaseUrl).href;
   // The gateway runs on this machine: a direct T3 client removes the projects S9 and S10 create
   // (DevSpace never exposes deletion), and the scenarios clone into a local folder.
@@ -2023,8 +1874,7 @@ async function runDeployed(stamp: string): Promise<void> {
   let harness: Client | undefined;
   try {
     harness = await connectMcp(`${origin}/mcp`, await harnessProvider.getToken());
-    const webhooks = parseT3BridgeConfig(files.config.t3).events?.enabled === true;
-    await runDeployedChecks(endpoint, accessToken, stamp, workDir, webhooks);
+    await runDeployedChecks(endpoint, accessToken, stamp, workDir, { webhooks, fleet });
   } finally {
     await check("cleanup: no project, folder, worktree, or scheduled task carrying the stamp remains", async () => {
       if (harness) await cleanupStampedProjects(directCaller(harness), stamp, workDir);
@@ -2035,10 +1885,9 @@ async function runDeployed(stamp: string): Promise<void> {
       await harnessProvider.revokeOwnSessions();
       assert.equal((await cliSessions(runner, harnessLabel)).length, 0, "harness label");
     });
-    // Also runs when the MCP connection itself failed, so no run leaves its access token valid.
-    await check("cleanup: revoke the DevSpace access token (the cached refresh token is kept)", async () => {
-      if (!(await credential.revoke()))
-        notes.push("DevSpace advertises no revocation endpoint; the access token expires on its own");
+    // Also runs when the MCP connection itself failed, so no run leaves its key valid.
+    await check("cleanup: revoke the DevSpace key", async () => {
+      await gatewayKeys("revoke-key");
     });
   }
 }
@@ -2070,7 +1919,7 @@ async function runDeployedChecks(
   accessToken: string,
   stamp: string,
   workDir: string,
-  webhooks: boolean,
+  options: { webhooks: boolean; fleet: boolean },
 ): Promise<void> {
   await waitForLiveCatalog(endpoint, accessToken);
   const client = await connectMcp(endpoint, accessToken);
@@ -2091,24 +1940,25 @@ async function runDeployedChecks(
 
     await check("B2/B3/B12/B17/B26: the deployed gateway exposes exactly the DevSpace T3 tools", async () => {
       const baseline = await toolNames(endpoint, accessToken, { "x-disabled-capabilities": "t3" });
-      checkCatalog((await listAllTools(client)) as CatalogTool[], { baseline: new Set(baseline), webhooks });
+      checkCatalog((await listAllTools(client)) as CatalogTool[], { baseline: new Set(baseline), ...options });
     });
 
-    await check("B38: every tool refuses a call that names another machine, and no thread is started", async () => {
-      await checkEnvironmentRejected(call);
+    await check("B38: a call that names a machine DevSpace may not use is refused", async () => {
+      if (options.fleet)
+        assert.match(
+          await fails(call, "t3_thread_list", { environmentId: randomUUID() }),
+          /is not a machine in t3\.environments, so nothing was sent/,
+        );
+      else await checkEnvironmentRejected(call);
     });
 
     await check("B16: compact list and project rows", async () => {
+      const machine = options.fleet ? ["environmentId", "machine"] : [];
       for (const row of records((await ok(call, "t3_thread_list")).threads)) {
-        assert.deepEqual(Object.keys(row).sort(), [
-          "link",
-          "project",
-          "settled",
-          "status",
-          "threadId",
-          "title",
-          "updatedAt",
-        ]);
+        assert.deepEqual(
+          Object.keys(row).sort(),
+          ["link", "project", "settled", "status", "threadId", "title", "updatedAt", ...machine].sort(),
+        );
       }
       const projects = records(resultData(await call("t3_project_list")).projects);
       assert.ok(
@@ -2117,7 +1967,12 @@ async function runDeployedChecks(
       );
 
       for (const project of projects)
-        assert.deepEqual(Object.keys(project).sort(), ["projectId", "title", "workspaceRoot"]);
+        assert.deepEqual(
+          Object.keys(project)
+            .filter((key) => !options.fleet || key !== "repository")
+            .sort(),
+          ["projectId", "title", "workspaceRoot", ...machine].sort(),
+        );
     });
 
     scenarioReport(await runScenarios(ctx, DEPLOYED_SCENARIOS));
