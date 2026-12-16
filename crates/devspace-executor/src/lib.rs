@@ -35,6 +35,8 @@ struct WorkspaceLocks {
 
 struct Core {
     config: Config,
+    // Keep the WAL open between calls. Only maintenance takes this lock.
+    maintenance_db: Mutex<Connection>,
     workspaces: Mutex<HashMap<String, Weak<WorkspaceLocks>>>,
     checkout_registration: Mutex<()>,
     terminal: Mutex<terminal::Backend>,
@@ -68,20 +70,21 @@ impl Executor {
             "Invalid maintenance policy"
         );
         fs::create_dir_all(&config.state)?;
-        let interval = Duration::from_secs(config.maintenance_interval_seconds);
-        let core = Arc::new(Core {
-            config,
-            workspaces: Mutex::default(),
-            checkout_registration: Mutex::default(),
-            terminal: Mutex::default(),
-
-            edits: Mutex::new(()),
-            skills: Mutex::default(),
-        });
-        let db = core.database()?;
+        let db = config.database()?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         workspace::migrate(&db)?;
         db.execute_batch(include_str!("terminal.sql"))?;
+
+        let interval = Duration::from_secs(config.maintenance_interval_seconds);
+        let core = Arc::new(Core {
+            config,
+            maintenance_db: Mutex::new(db),
+            workspaces: Mutex::default(),
+            checkout_registration: Mutex::default(),
+            terminal: Mutex::default(),
+            edits: Mutex::new(()),
+            skills: Mutex::default(),
+        });
         let weak = Arc::downgrade(&core);
         tokio::spawn(async move {
             while let Some(core) = weak.upgrade() {
@@ -101,7 +104,7 @@ impl Executor {
                 .lock()
                 .unwrap()
                 .retain(|_, lease| lease.strong_count() > 0);
-            let db = core.database()?;
+            let db = core.maintenance_db.lock().unwrap();
             core.terminal
                 .lock()
                 .unwrap()
@@ -166,13 +169,15 @@ impl Executor {
     }
 }
 
-impl Core {
+impl Config {
     fn database(&self) -> Result<Connection> {
-        let db = Connection::open(self.config.state.join("devspace.sqlite"))?;
+        let db = Connection::open(self.state.join("devspace.sqlite"))?;
         db.pragma_update(None, "foreign_keys", true)?;
         Ok(db)
     }
+}
 
+impl Core {
     // Never hold the map lock across filesystem work or SQLite operations.
     fn locks(&self, id: &str) -> Arc<WorkspaceLocks> {
         let mut map = self.workspaces.lock().unwrap();
@@ -185,7 +190,7 @@ impl Core {
     }
 
     fn dispatch(&self, tool: &str, a: &Value, cancel: &CancellationToken) -> Result<Value> {
-        let db = self.database()?;
+        let db = self.config.database()?;
         ensure!(!cancel.is_cancelled(), "Request cancelled");
         if tool == "open_workspace" {
             return self.open(&db, a);

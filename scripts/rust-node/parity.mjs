@@ -564,6 +564,15 @@ async function main() {
     "loopback read p50 ms",
     latencies.sort((a, b) => a - b)[10].toFixed(2),
   );
+  // Sequential requests should share the WAL until the last connection closes.
+  const wal = join(stateDir, "devspace.sqlite-wal");
+  assert.ok(existsSync(wal), "WAL disappeared between calls");
+
+  const node = child;
+  await stop();
+  assert.equal(node.exitCode, 0);
+  assert.ok(!existsSync(wal), "WAL still present after graceful shutdown");
+
   await start(true);
   assert.equal((await direct("workspace_status", { workspaceId: rust.workspaceId })).root, rust.root);
   assert.equal((await direct("close_workspace", { workspaceId: rust.workspaceId })).workspace.removed, true);
