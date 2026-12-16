@@ -88,7 +88,7 @@ Use the same compatible database so rotations, revocations, unsubscribes and cur
 
 macOS checks Full Disk Access and Accessibility against the process launchd started, and its children inherit the answer. If launchd starts a release directly, each release is a new program without any grants. File tools then fail in protected folders and Sky CUA loses Accessibility, while `/healthz` stays green.
 
-A small signed app stays in place as that process. It runs only the launcher fixed when it was built, forwards stop signals and exits with the launcher's status. A gateway that is still busy four seconds after a stop signal is killed, because launchd kills the app itself after five and would leave that gateway running beside its replacement. Keep `ExitTimeOut` at five seconds or more. Releases need no signature, and the Node release keeps the same access when you roll back.
+A small signed app stays in place as that process. It runs only the launcher fixed when it was built, forwards stop signals and exits with the launcher's status. Releases need no signature, and the Node release keeps the same access when you roll back.
 
 Install it once, from a clean checkout, at a path outside the release root. The identity is the SHA-1 fingerprint of a code-signing certificate. Ad-hoc signatures are refused because they change with every build.
 
@@ -97,7 +97,23 @@ DEVSPACE_MACOS_SIGNING_IDENTITY="$fingerprint" bun run host:install \
   --launcher "$HOME/.local/bin/devspace-gateway" --app "$HOME/Applications/DevSpace Host.app"
 ```
 
-The command prints the executable to use as the LaunchAgent's only `ProgramArguments` entry. Keep the rest of the plist, the launcher and the commands above as they are. In System Settings, under Privacy & Security, the user must add the app to Full Disk Access and to Device Control and Data Access (called Accessibility before macOS 27). Do this before the handover.
+The command prints the executable to use as the LaunchAgent's only `ProgramArguments` entry. Also set `ExitTimeOut` to 15:
+
+```xml
+<key>ExitTimeOut</key><integer>15</integer>
+```
+
+Never load the app without that setting. Three stop limits have to stay in this order:
+
+| Who waits | Limit | What happens then |
+| --- | --- | --- |
+| Gateway | 5 s | It stops waiting for running calls and kills their commands |
+| App | 8 s | It kills the gateway |
+| launchd (`ExitTimeOut`) | 15 s | It kills the app |
+
+If the app acts first, it cuts off the gateway's own cleanup and leaves commands running. If launchd acts first, and its default is 5 s, a busy gateway survives the app and runs beside its replacement on the same state. After loading the job, check that `launchctl print gui/$(id -u)/com.rclair.devspace-gateway` reports `exit timeout = 15`. A LaunchAgent that starts a release directly does not need the setting.
+
+Keep the rest of the plist, the launcher and the commands above as they are. In System Settings, under Privacy & Security, the user must add the app to Full Disk Access and to Device Control and Data Access (called Accessibility before macOS 27). Do this before the handover.
 
 Prove the grants with a disposable LaunchAgent before relying on them. Read a protected folder that never raises a dialog, and run Sky CUA's `doctor`, through the host with two different release paths and with the Node release. A process started from a terminal proves nothing, because it uses the terminal's grants. Use release paths that have no entry of their own in System Settings, and check that launchd starting one directly is denied.
 

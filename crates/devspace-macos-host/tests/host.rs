@@ -52,7 +52,7 @@ fn launcher_pid(child: &mut Child) -> i32 {
 }
 
 fn exit_code(mut child: Child) -> Option<i32> {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline {
         if let Some(status) = child.try_wait().unwrap() {
             return status.code();
@@ -78,7 +78,7 @@ fn passes_on_stop_signals_and_leaves_no_child() {
 }
 
 #[test]
-fn kills_a_launcher_that_will_not_stop_before_launchd_kills_the_host() {
+fn kills_a_launcher_that_will_not_stop() {
     let mut child = Command::new(host())
         .env("MODE", "stuck")
         .stdout(Stdio::piped())
@@ -92,7 +92,8 @@ fn kills_a_launcher_that_will_not_stop_before_launchd_kills_the_host() {
     sleep(Duration::from_secs(2));
     unsafe { libc::kill(child.id() as i32, libc::SIGTERM) };
     assert_eq!(exit_code(child), Some(137));
-    assert!(asked.elapsed() < Duration::from_secs(5));
+    // The second signal must not have moved the deadline to ten seconds.
+    assert!((7.5..9.5).contains(&asked.elapsed().as_secs_f64()));
     assert_eq!(unsafe { libc::kill(launcher, 0) }, -1);
 }
 

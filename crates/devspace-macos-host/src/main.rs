@@ -13,9 +13,11 @@ use std::{
 
 const LAUNCHER: Option<&str> = option_env!("DEVSPACE_HOST_LAUNCHER");
 
-/// launchd kills this process five seconds after asking it to stop, unless the
-/// plist allows longer. The child has to be gone before that.
-const STOP_SECONDS: libc::c_uint = 4;
+/// How long the child may take to stop before it is killed. A busy gateway
+/// waits five seconds for running calls and only then kills their commands.
+/// The plist must set `ExitTimeOut` above this: if launchd kills this process
+/// first, the child outlives it and runs beside its replacement.
+const STOP_SECONDS: libc::c_uint = 8;
 
 fn main() -> ExitCode {
     let Some(launcher) = LAUNCHER else {
