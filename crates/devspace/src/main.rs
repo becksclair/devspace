@@ -4,6 +4,7 @@ use std::{
     io::{IsTerminal, stdin, stdout},
     path::Path,
     process::ExitCode,
+    time::Duration,
 };
 
 use anyhow::{Result, bail};
@@ -29,13 +30,19 @@ Usage:
 For temporary tunnels:
   DEVSPACE_PUBLIC_BASE_URL=https://example.trycloudflare.com devspace serve";
 
-#[tokio::main]
-async fn main() -> ExitCode {
+/// How long work that nobody waits for may keep a finished process alive.
+const RUNTIME_DRAIN: Duration = Duration::from_millis(500);
+
+fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    run(&args).await.unwrap_or_else(|error| {
+    let runtime = tokio::runtime::Runtime::new().expect("a Tokio runtime");
+    let code = runtime.block_on(run(&args)).unwrap_or_else(|error| {
         eprintln!("{error:#}");
         ExitCode::FAILURE
-    })
+    });
+    // Dropping the runtime would wait for blocking work without a limit.
+    runtime.shutdown_timeout(RUNTIME_DRAIN);
+    code
 }
 
 async fn run(args: &[String]) -> Result<ExitCode> {

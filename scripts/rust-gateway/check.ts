@@ -443,13 +443,17 @@ await check("sessions: a delivered reply is not kept, and running calls are", as
   assert.equal(resumed.status, 200);
   assert.deepEqual(await messages(resumed), []);
 
+  // The call ends only after the reads, however slow the disk is.
   let finished = false;
-  const slow = client.ok("bash", { workspaceId, command: "sleep 2; echo finished" }).finally(() => (finished = true));
+  const command = "until [ -e go ]; do sleep 0.05; done; echo finished";
+  const slow = client.ok("bash", { workspaceId, command }).finally(() => (finished = true));
   for (let round = 0; round < 5; round += 1) {
     const reads = Array.from({ length: 32 }, () => client.ok("read", { workspaceId, path: "note.txt" }));
     for (const read of await Promise.all(reads)) assert.match(JSON.stringify(read), /alpha/);
   }
   assert.ok(!finished, "the slow call outlasts the reads");
+
+  gateway.home.write("project/go", "");
   assert.match(JSON.stringify(await slow), /finished/);
 });
 
@@ -1291,6 +1295,112 @@ await check("stopping: running calls finish and streams end", async (launch) => 
   const socket = connect(Number(new URL(gateway.origin).port), "127.0.0.1");
   await assert.rejects(once(socket, "connect"));
 });
+
+await check("stopping: a call that takes too long is cancelled", async (launch) => {
+  const fake = await FakeT3.start();
+  try {
+    const gateway = await launch({ t3: fake });
+    const { home, server } = gateway;
+    const client = gateway.as();
+    await client.initialize();
+    const { workspaceId } = await client.ok("open_workspace", { path: home.project });
+    const stream = await client.fetch(undefined, {}, "GET");
+    const inSession = client.tool("bash", { workspaceId, command: longCommand("one"), timeout: 90 });
+    const withoutSession = gateway
+      .as()
+      .request(
+        "tools/call",
+        { name: "bash", arguments: { workspaceId, command: longCommand("two"), timeout: 90 } },
+        { headers: { "mcp-protocol-version": "2026-07-28" } },
+      );
+    const commands = [await commandIn(home, "one"), await commandIn(home, "two")];
+
+    const began = Date.now();
+    const stopped = server.stop();
+    const replies = await Promise.all([inSession, withoutSession]);
+    for (const reply of replies) assert.match(text(reply), /Command aborted/);
+
+    await stream.text().catch(() => undefined);
+    assert.equal(await stopped, 0);
+    assert.ok(Date.now() - began < 7_000);
+
+    for (const pid of commands) assert.ok(!isRunning(pid));
+
+    // SQLite removes these when the last connection closes.
+    for (const folder of ["gateway", "executor"])
+      assert.ok(!existsSync(join(home.path, folder, "devspace.sqlite-wal")), folder);
+  } finally {
+    await fake.stop();
+  }
+});
+
+await check("stopping: a node ends a call whose caller has gone", async () => {
+  const home = new Home();
+  const port = await freePort();
+  const token = "synthetic-box-token";
+  const config = home.write("node.json", {
+    ...home.localMachine({ displayName: undefined, aliases: undefined, kind: undefined, canonical: undefined }),
+    role: "node",
+    host: "127.0.0.1",
+    port,
+    machineId: "box",
+    nodeTokenEnv: "BOX_TOKEN",
+  });
+  const child = spawn(BINARY, ["node", "--config", config], {
+    cwd: home.path,
+    env: home.env({ BOX_TOKEN: token }),
+    stdio: ["ignore", "ignore", "inherit"],
+  });
+  const exited = once(child, "exit");
+  const ask = (path: string, body?: Json, signal?: AbortSignal) =>
+    fetch(`http://127.0.0.1:${port}/internal/v1/${path}`, {
+      method: body ? "POST" : "GET",
+      signal,
+      headers: { "x-devspace-node-token": token, "content-type": "application/json" },
+      body: body && JSON.stringify(body),
+    });
+  try {
+    const hello = await until("the node", () =>
+      ask("hello")
+        .then((response) => response.json() as Promise<Json>)
+        .catch(() => undefined),
+    );
+    const call = (requestId: string, tool: string, args: Json, signal?: AbortSignal) => {
+      const { protocolMajor, toolContractHash, nodeInstanceId } = hello;
+      const envelope = { protocolMajor, toolContractHash, nodeInstanceId, machineId: "box", resumable: true };
+
+      return ask("call", { ...envelope, requestId, tool, arguments: args }, signal);
+    };
+    const opened = (await (await call("open", "open_workspace", { path: home.project })).json()) as Json;
+    const { workspaceId } = opened.result.structuredContent;
+    const caller = new AbortController();
+    const args = { workspaceId, command: longCommand("one"), timeout: 90 };
+    const abandoned = call("slow", "run_shell", args, caller.signal).catch(() => undefined);
+    const pid = await commandIn(home, "one");
+    caller.abort();
+    await abandoned;
+
+    child.kill("SIGTERM");
+    const code = await Promise.race([exited.then(([code]) => code), delay(5_000, "late", { ref: false })]);
+    assert.equal(code, 0);
+    assert.ok(!isRunning(pid));
+  } finally {
+    child.kill("SIGKILL");
+    await exited;
+    home.remove();
+  }
+});
+
+/** A command that would run for a minute, and writes its process ID to `name`. */
+function longCommand(name: string): string {
+  return `echo $$ > ${name}.tmp; mv ${name}.tmp ${name}; sleep 60`;
+}
+
+function commandIn(home: Home, name: string): Promise<number> {
+  const file = join(home.project, name);
+
+  return until("the command", () => existsSync(file) && Number(readFileSync(file, "utf8")));
+}
 
 console.log(failures ? `${failures} failed` : "every check passed");
 process.exit(failures ? 1 : 0);

@@ -351,3 +351,57 @@ async fn linux_executor_protects_process_environment() {
     assert_eq!(dumpable, 0);
     devspace_executor::protect_process().unwrap();
 }
+
+#[tokio::test]
+async fn stopping_ends_every_command_first() {
+    let (dir, config) = fixture();
+    let root = dir.path().join("project");
+    let executor = Executor::new(config).unwrap();
+    let opened = call(&executor, "open_workspace", json!({"path": root})).await;
+    let id = opened["workspaceId"].clone();
+
+    let start = |name: &str| {
+        let executor = executor.clone();
+        let args = json!({
+            "workspaceId": id,
+            "command": format!("echo $$ > {name}.tmp; mv {name}.tmp {name}; sleep 60"),
+            "timeout": 90,
+        });
+        tokio::spawn(async move {
+            executor
+                .execute("run_shell", args, "test", CancellationToken::new())
+                .await
+        })
+    };
+    let waiting = start("waiting");
+    let abandoned = start("abandoned");
+    let mut commands = Vec::new();
+    for name in ["waiting", "abandoned"] {
+        while !root.join(name).exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let pid = fs::read_to_string(root.join(name)).unwrap();
+        commands.push(pid.trim().parse::<i32>().unwrap());
+    }
+
+    // Nobody waits for this call any more, but its thread still runs.
+    abandoned.abort();
+    executor.stop(Duration::from_secs(10)).await;
+
+    for pid in commands {
+        // SAFETY: signal 0 only asks whether the process exists.
+        let gone = unsafe { libc::kill(pid, 0) } == -1;
+        assert!(gone, "{pid} has ended and was reaped");
+    }
+    let result = waiting.await.unwrap().unwrap();
+    assert!(result.to_string().contains("Command aborted"), "{result}");
+    let refused = executor
+        .execute(
+            "read_file",
+            json!({"workspaceId": id, "path": "waiting"}),
+            "test",
+            CancellationToken::new(),
+        )
+        .await;
+    assert_eq!(refused.unwrap_err().to_string(), "DevSpace is stopping");
+}

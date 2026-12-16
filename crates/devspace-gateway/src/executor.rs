@@ -1,6 +1,6 @@
 //! The executor that runs workspace tools on this machine.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use anyhow::Result;
 use devspace_executor::{Config, Executor};
@@ -101,6 +101,10 @@ impl ExecutionTarget for Executor {
                 }
             })
         })
+    }
+
+    fn stop(&self, limit: Duration) -> BoxFuture<'_, ()> {
+        Box::pin(Executor::stop(self, limit))
     }
 }
 

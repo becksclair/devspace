@@ -50,10 +50,19 @@ use crate::{
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// Open event streams count too, and each connected client keeps one.
 const MAX_CONCURRENT_REQUESTS: usize = 1024;
-/// How long a stopping server waits for running calls. `launchd` and
-/// `systemd` kill it later than this.
-const CALL_DRAIN: Duration = Duration::from_secs(5);
+/// How long a stopping server lets running calls finish before it cancels
+/// them. A server killed while it stops can leave its commands running, so
+/// these limits add up to seven seconds at most, with the runtime's own. The
+/// macOS host allows eight.
+const CALL_DRAIN: Duration = Duration::from_secs(4);
+/// How long cancelled calls get to end their commands.
+const CANCEL_DRAIN: Duration = Duration::from_secs(1);
+/// How long their replies get to leave.
+const REPLY_DRAIN: Duration = Duration::from_millis(250);
 const CONNECTION_DRAIN: Duration = Duration::from_millis(750);
+/// How long the bridges and push events get to close. Only a T3 sign-in that
+/// is still in progress takes longer.
+const CLOSE_DRAIN: Duration = Duration::from_millis(500);
 
 /// Runs `devspace serve` until a signal stops it.
 pub async fn serve_standalone() -> Result<()> {
@@ -353,19 +362,29 @@ async fn serve(listener: TcpListener, server: Server, shutdown: Shutdown) -> Res
     if let Machines::Routed(router) = &gateway.machines {
         router.activity.close();
     }
-    let deadline = Instant::now() + CALL_DRAIN;
-    while sessions.calls_in_progress() > 0 && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(50)).await;
+    drain(&sessions, CALL_DRAIN).await;
+    match &gateway.machines {
+        Machines::Standalone(executor) => executor.stop(CANCEL_DRAIN).await,
+        Machines::Routed(router) => router.stop(CANCEL_DRAIN).await,
     }
+    drain(&sessions, REPLY_DRAIN).await;
 
     sweeper.abort();
     shutdown.streams.cancel();
     let served = tokio::time::timeout(CONNECTION_DRAIN, http).await;
-    gateway.close().await;
+    let _ = tokio::time::timeout(CLOSE_DRAIN, gateway.close()).await;
     if let Ok(served) = served {
         served??;
     }
     Ok(())
+}
+
+/// Waits up to `limit` for the running calls to end.
+async fn drain(sessions: &Sessions, limit: Duration) {
+    let deadline = Instant::now() + limit;
+    while sessions.calls_in_progress() > 0 && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
 }
 
 #[cfg(unix)]
