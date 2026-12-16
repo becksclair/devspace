@@ -11,6 +11,7 @@ use std::{
     env, fs,
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
+    sync::mpsc,
 };
 use uuid::Uuid;
 
@@ -396,12 +397,57 @@ fn mount_read_only(path: &Path) -> bool {
         .is_some_and(|(_, ro)| ro)
 }
 
+pub(super) struct PendingTouch {
+    id: String,
+    done: mpsc::Sender<Result<(), String>>,
+}
+
+fn commit_touches(db: &mut Connection, first: &str, waiting: &[PendingTouch]) -> Result<()> {
+    const UPDATE: &str = "UPDATE workspace_sessions SET last_used_at=? WHERE id=?";
+    if waiting.is_empty() {
+        db.prepare_cached(UPDATE)?.execute((now(), first))?;
+        return Ok(());
+    }
+
+    let tx = db.transaction()?;
+    {
+        let mut update = tx.prepare_cached(UPDATE)?;
+        update.execute((now(), first))?;
+        for touch in waiting {
+            update.execute((now(), &touch.id))?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
 impl Core {
     pub(super) fn touch_workspace(&self, id: &str) -> Result<()> {
-        let db = self.touch_db.lock().unwrap();
-        db.prepare_cached("UPDATE workspace_sessions SET last_used_at=? WHERE id=?")?
-            .execute((now(), id))?;
-        Ok(())
+        // The first caller takes the writer immediately. Only callers arriving
+        // while it waits for the writer join its transaction, in arrival order.
+        let mut pending = self.pending_touches.lock().unwrap();
+        if let Some(waiting) = pending.as_mut() {
+            let (done, reply) = mpsc::channel();
+            waiting.push(PendingTouch {
+                id: id.into(),
+                done,
+            });
+            drop(pending);
+            return reply.recv()?.map_err(anyhow::Error::msg);
+        }
+        *pending = Some(Vec::new());
+        drop(pending);
+
+        let mut db = self.touch_db.lock().unwrap();
+        let waiting = self.pending_touches.lock().unwrap().take().unwrap();
+        let result = commit_touches(&mut db, id, &waiting);
+        drop(db);
+        for touch in waiting {
+            let _ = touch
+                .done
+                .send(result.as_ref().map(|_| ()).map_err(ToString::to_string));
+        }
+        result
     }
 
     pub(super) fn session(&self, db: &Connection, id: &str) -> Result<Workspace> {
