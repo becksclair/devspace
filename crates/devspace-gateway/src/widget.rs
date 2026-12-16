@@ -204,8 +204,12 @@ impl Widget {
     fn assets(&self) -> Router {
         let files = self.files.clone();
         WidgetAssets::new(
-            // The manifest describes the build and is nobody's business.
-            move |path: &str| (!path.starts_with('.')).then(|| files.get(path))?,
+            // Dot files, such as the manifest, are not for the card. This also
+            // refuses `..`, which could lead back to them.
+            move |path: &str| {
+                let hidden = path.split('/').any(|part| part.starts_with('.'));
+                (!hidden).then(|| files.get(path))?
+            },
             self.newest().files(),
         )
         .router(ASSETS_PATH)
@@ -349,9 +353,25 @@ mod tests {
         assert_eq!((status, body.as_str()), (StatusCode::OK, script));
         assert!(cache.contains("immutable"), "{cache}");
 
-        for missing in ["assets/other-ABCD1234.js", ".vite/manifest.json"] {
-            let (status, ..) = asset(&routes, missing).await;
-            assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+        let (status, ..) = asset(&routes, "assets/other-ABCD1234.js").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn dot_files_are_never_served() {
+        let dir = tempfile::tempdir().unwrap();
+        let routes = widget(&dir).routes();
+        std::fs::write(dir.path().join("assets/.env"), "x").unwrap();
+
+        for path in [
+            ".vite/manifest.json",
+            "assets/.env",
+            "assets/../.vite/manifest.json",
+            "assets/%2e%2e/.vite/manifest.json",
+            "assets%2F..%2F.vite%2Fmanifest.json",
+        ] {
+            let (status, ..) = asset(&routes, path).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
         }
     }
 
