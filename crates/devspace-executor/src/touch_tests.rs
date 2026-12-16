@@ -1,7 +1,7 @@
 use super::*;
 use std::{sync::mpsc, thread};
 
-fn fixture() -> (tempfile::TempDir, Executor, Connection) {
+pub(super) fn fixture() -> (tempfile::TempDir, Executor, Connection) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let cfg = Config::from_machine(&json!({
@@ -13,8 +13,8 @@ fn fixture() -> (tempfile::TempDir, Executor, Connection) {
     for id in ["a", "b", "c", "idle"] {
         db.execute(
             "INSERT INTO workspace_sessions (id,root,created_at,last_used_at)
-             VALUES(?1,?2,'2000-01-01T00:00:00Z','2000-01-01T00:00:00Z')",
-            (id, root.to_str().unwrap()),
+             VALUES(?1,?2,?3,?3)",
+            (id, root.to_str().unwrap(), now()),
         )
         .unwrap();
     }
@@ -38,7 +38,7 @@ fn updates(db: &Connection) -> String {
 
 // The writer stays locked until all three callers have joined. Only use
 // timeouts as a watchdog for lost notifications, never to form the batch.
-const WATCHDOG: Duration = Duration::from_secs(30);
+pub(super) const WATCHDOG: Duration = Duration::from_secs(30);
 
 fn queue(executor: &Executor, middle: CancellationToken) -> [mpsc::Receiver<Result<Value>>; 3] {
     let start = Instant::now();
@@ -100,7 +100,8 @@ async fn queued_calls_keep_leases_and_observe_cancellation() {
     let cancel = CancellationToken::new();
     let jobs = queue(&executor, cancel.clone());
     cancel.cancel();
-    core.maintain_workspaces(&db, Utc::now()).unwrap();
+    let expired = Utc::now() + chrono::TimeDelta::days(60);
+    core.maintain_workspaces(&db, expired).unwrap();
     assert!(core.session(&db, "idle").is_err());
     assert_eq!(updates(&db), "");
     for job in &jobs {
