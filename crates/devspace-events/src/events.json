@@ -1,0 +1,103 @@
+[
+  {
+    "name": "t3.inbox_activity",
+    "description": "T3 Code threads finished, need input, got a guest request, or a PR watch woke. The event combines activity into one notification. Read what changed with t3_inbox({ reader: \"webhook\" }). If you subscribed with projectIds, pass the same projectIds to t3_inbox.",
+    "delivery": ["webhook"],
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "projectIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "description": "Only activity in these T3 projects."
+        }
+      }
+    },
+    "payloadSchema": {
+      "type": "object",
+      "required": ["kinds", "count", "truncated", "next"],
+      "properties": {
+        "kinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Milestone kinds in this batch, such as run_settled, needs_input, guest_request, pr_watch_wake."
+        },
+        "count": {
+          "type": "integer",
+          "description": "Milestones coalesced into this delivery."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "True when an upstream gap may have hidden activity."
+        },
+        "next": {
+          "type": "string",
+          "description": "The tool to call to read what changed."
+        }
+      }
+    }
+  },
+  {
+    "name": "t3.thread_activity",
+    "description": "Any activity on the listed T3 Code threads. Call t3_thread_read to read it.",
+    "delivery": ["webhook"],
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["threadIds"],
+      "properties": {
+        "threadIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "minItems": 1,
+          "maxItems": 100,
+          "description": "The T3 threads to watch."
+        }
+      }
+    },
+    "payloadSchema": {
+      "type": "object",
+      "required": ["kinds", "count", "truncated", "next", "threadIds"],
+      "properties": {
+        "kinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Milestone kinds in this batch, such as run_settled, needs_input, guest_request, pr_watch_wake."
+        },
+        "count": {
+          "type": "integer",
+          "description": "Milestones coalesced into this delivery."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "True when an upstream gap may have hidden activity."
+        },
+        "next": {
+          "type": "string",
+          "description": "The tool to call to read what changed."
+        },
+        "threadIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+]

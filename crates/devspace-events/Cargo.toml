@@ -1,0 +1,40 @@
+[package]
+name = "devspace-events"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+base64 = "0.23"
+chrono = "0.4"
+devspace-t3 = { path = "../devspace-t3" }
+getrandom = "0.4"
+hmac = "0.13"
+http = "1"
+mcp-kit = { git = "https://github.com/becksclair/mcp-kit-rs", rev = "01c9e3714c341858192253be76fdab8a4b9ae1b7", features = [
+  "events",
+] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util = { workspace = true, features = ["rt"] }
+tracing = "0.1"
+url = "2"
+uuid.workspace = true
+
+[dev-dependencies]
+axum = "0.8"
+futures-util = "0.3"
+rmcp = { version = "=3.12.1", default-features = false }
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "json"] }
+
+[[example]]
+name = "events-harness"
+path = "../../scripts/rust-events/harness.rs"
