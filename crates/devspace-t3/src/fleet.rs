@@ -22,8 +22,9 @@ const ESCAPED: &percent_encoding::AsciiSet =
 const ANSWER: Duration = Duration::from_secs(8);
 /// How long placement waits for a machine's load, as T3's client does.
 const LOAD: Duration = Duration::from_secs(5);
-/// Placements kept for retries. T3 forgets its request IDs with DevSpace's session.
-const MAX_PLACEMENTS: usize = 1000;
+/// Names of placements kept for retries, up to three for each launch. T3 forgets its request IDs with
+/// DevSpace's session.
+const MAX_PLACEMENTS: usize = 3000;
 
 /// One entry of `t3.environments`.
 #[derive(Clone, Debug, PartialEq, Eq)]
