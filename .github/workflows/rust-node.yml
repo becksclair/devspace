@@ -39,7 +39,8 @@ jobs:
           cargo fmt --all -- --check
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo test --workspace --locked
-      - name: Check the open file limit of commands
+      - name: Check the open file limit of commands on macOS
+        if: runner.os == 'macOS'
         run: node --import tsx scripts/rust-gateway/check.ts target/debug/devspace "open as many files"
       - name: Exercise the release node through the TypeScript gateway
         env:

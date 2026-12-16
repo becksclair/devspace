@@ -1359,7 +1359,11 @@ await check("tools: commands may open as many files as under Node.js", async (la
 
   const node = await NodeProcess.start();
   try {
-    const gateway = await launch({ env: node.env, machines: (home) => [home.localMachine(), node.machine] });
+    const gateway = await launch({
+      // Lets this case run on a build without the workspace card.
+      env: { ...node.env, DEVSPACE_WIDGETS: "off" },
+      machines: (home) => [home.localMachine(), node.machine],
+    });
     const client = gateway.as();
     await client.initialize();
     const limitOn = async (machine: string, path: string) => {
