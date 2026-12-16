@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+
+const UI_KIT_NOTICES = ["LICENSE.liquid-glass", "THIRD-PARTY-NOTICES.txt"] as const;
 
 const JAVASCRIPT_CHUNK_BUDGET_BYTES = 500 * 1024;
 const INITIAL_JAVASCRIPT_BUDGET_BYTES = 500 * 1024;
@@ -128,9 +131,39 @@ function workspaceAppVendorChunk(id: string): string | undefined {
   return undefined;
 }
 
+function disableZodEvalProbe(): Plugin {
+  return {
+    name: "devspace-disable-zod-eval-probe",
+    enforce: "pre",
+    transform(code, id) {
+      if (!/[/\\]node_modules[/\\]zod[/\\]v4[/\\]core[/\\]core\.js$/.test(id)) return undefined;
+
+      const updated = code.replace("__zod_globalConfig = {}", "__zod_globalConfig = { jitless: true }");
+      if (updated === code) {
+        this.error("Failed to enable zod jitless mode for strict MCP widget CSP.");
+      }
+
+      return updated;
+    },
+  };
+}
+
+function emitUiKitNotices(): Plugin {
+  return {
+    name: "devspace-emit-ui-kit-notices",
+    apply: "build",
+    generateBundle() {
+      for (const fileName of UI_KIT_NOTICES) {
+        const source = readFileSync(resolve(__dirname, "node_modules/@heliasar/mcp-ui-kit", fileName), "utf8");
+        this.emitFile({ type: "asset", fileName, source });
+      }
+    },
+  };
+}
+
 export default defineConfig({
   root: resolve(__dirname, "src/ui"),
-  plugins: [excludeWasmHighlighters(), react(), enforceJavaScriptBudgets()],
+  plugins: [excludeWasmHighlighters(), disableZodEvalProbe(), react(), emitUiKitNotices(), enforceJavaScriptBudgets()],
   base: "./",
   build: {
     // Vite cannot exempt specific chunks from warnings. The 800 kB ceiling

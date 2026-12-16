@@ -9,7 +9,7 @@ export type HostContext = NonNullable<ReturnType<App["getHostContext"]>>;
 
 export interface ToolResultCard {
   tool: ToolName;
-  /** The tool result's `isError`; set by the widget from the result, not sent in the card. */
+  /** True when the tool call failed; set from the MCP result and mirrored in `_meta.card`. */
   isError?: boolean;
   machine?: {
     id?: string;

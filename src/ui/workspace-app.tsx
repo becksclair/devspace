@@ -1,4 +1,4 @@
-// Entry point of the DevSpace workspace card widget (MCP Apps resource).
+// Entry point of the DevSpace workspace card widget (MCP Apps & window.openai resource).
 
 import { createRoot } from "react-dom/client";
 import { WorkspaceApp } from "./workspace-root.js";

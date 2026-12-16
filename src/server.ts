@@ -35,6 +35,7 @@ import { logEvent, requestIp, requestPath, sessionIdPrefix } from "./logger.js";
 import { SingleUserOAuthProvider } from "./oauth-provider.js";
 import { createOAuthStateStore, type OAuthStateStore } from "./oauth-store.js";
 import { StaticKeyStore, StaticKeyVerifier, staticKeyFirstVerifier } from "./static-key-provider.js";
+import type { OAuthTokenVerifier } from "@modelcontextprotocol/server";
 import { DEVSPACE_VERSION } from "./version.js";
 import { GatewayExecutionRouter, type ExecutionTarget, type RoutedExecution } from "./gateway-router.js";
 import { TOOL_SCHEMAS, type ToolName as CanonicalToolName } from "./tool-contract.js";
@@ -1159,6 +1160,7 @@ function publicExecutorResult(
             : {}),
         };
   const card = {
+    ...(result.isError ? { isError: true } : {}),
     workspaceId: routed.publicWorkspaceId,
     machine: routed.machine,
     path: typeof args.path === "string" ? args.path : undefined,
@@ -1247,16 +1249,23 @@ async function createMcpServer(
       // contents, until a ChatGPT render check without it has been done.
       "openai/widgetCSP": openAiWidgetCsp(config),
     };
-    // The current bundle, answered under the address the caller asked for.
+    // The current bundle, answered under the address the caller asked for. Re-read the manifest
+    // when available so live widget rebuilds in development immediately serve the new asset URLs.
     const readWorkspaceApp = async (uri: string) => {
-      await assertWorkspaceAppAssets(workspaceAppManifestEntry, uiDirectory);
+      let currentEntry = workspaceAppManifestEntry;
+      try {
+        currentEntry = getWorkspaceAppManifestEntry(uiDirectory);
+      } catch {
+        // Keep the initial entry if the manifest is momentarily unavailable mid-rebuild.
+      }
+      await assertWorkspaceAppAssets(currentEntry, uiDirectory);
 
       return {
         contents: [
           {
             uri,
             mimeType: RESOURCE_MIME_TYPE,
-            text: workspaceAppHtml(config, workspaceAppManifestEntry),
+            text: workspaceAppHtml(config, currentEntry),
             _meta: cardMeta,
           },
         ],
@@ -2238,6 +2247,8 @@ interface CreateServerOptions {
   t3Events?: T3EventsTestOptions;
   /** Directory containing the built UI bundle (`.vite/manifest.json` and `assets/`). Defaults to `dist/ui`. */
   uiDir?: string;
+  /** Optional custom bearer verifier (used by local dev-host harnesses to verify dev-profile JWTs). */
+  tokenVerifier?: OAuthTokenVerifier;
 }
 
 /**
@@ -2284,7 +2295,7 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
   staticKeyStore.cleanupExpired();
   const staticKeyVerifier = new StaticKeyVerifier(staticKeyStore, resourceServerUrl.href);
   const bearerAuth = requireBearerAuth({
-    verifier: staticKeyFirstVerifier(staticKeyVerifier, oauthProvider),
+    verifier: options.tokenVerifier ?? staticKeyFirstVerifier(staticKeyVerifier, oauthProvider),
     requiredScopes: [config.oauth.scopes[0] ?? "devspace"],
     resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(resourceServerUrl),
   });
@@ -2770,7 +2781,7 @@ export function createServer(config = loadConfig(), options: CreateServerOptions
 
 export function createGatewayServer(
   roleConfig: GatewayRoleConfig,
-  options: Pick<CreateServerOptions, "t3Bridge" | "createT3Bridge" | "t3Events"> = {},
+  options: Pick<CreateServerOptions, "t3Bridge" | "createT3Bridge" | "t3Events" | "uiDir" | "tokenVerifier"> = {},
 ): RunningServer {
   const localMachine = roleConfig.machines.find((machine) => machine.kind === "local");
   const publicRootEnvironment = localMachine?.roots

@@ -1,56 +1,56 @@
 # Widget host (developer harness)
 
-`src/testing/widget-host/` is a local MCP Apps host for checking the DevSpace workspace card in a
-real browser without ChatGPT, Claude, or the production server. It starts a real DevSpace server
-in-process with a throwaway seeded Git workspace, loads the widget resource with `resources/read`,
-frames it through a sandbox proxy, and delivers real `tools/call` results to it with `AppBridge`
-from `@modelcontextprotocol/ext-apps/app-bridge`.
+`just dev` (`scripts/dev.ts`) runs the shared `@heliasar/mcp-kit/dev-host` loopback MCP host against
+a real DevSpace connector with a throwaway seeded Git workspace. Every request is signed with an
+ephemeral Ed25519 JWT whose JWKS is served on loopback (`MCP_DEV_JWKS_URL`), so the connector runs
+its real bearer verifier instead of an auth bypass.
 
-It is not a security boundary: the proxy runs real tools, including shell commands, against the
+It is not a security boundary: the connector runs real tools, including shell commands, against the
 temporary workspace with your account's authority. It is not a substitute for testing in ChatGPT
-and Claude, whose sandboxes, CSP, fonts, sizing, and lifecycle differ from this harness.
+and Claude, whose sandboxes, CSP, fonts, sizing, and lifecycle differ from the local dev host.
 
 ## Running it
 
 ```sh
-bun run build:check                 # once, and after widget changes: builds dist/ui
-bun run widget:host                 # --widgets full (default)
-bun run widget:host --widgets changes
-bun run widget:host --widgets workspace
+just dev                                      # builds dist/ui, starts dev-host (--widgets full), opens browser
+just dev --widgets changes                    # show_changes review cards
+just dev --widgets workspace                  # gateway mode with live workspace_activity polling
+just dev --no-open                            # headless QA (prints the URL on stdout)
+bun run widget:host --widgets changes         # alias for `bun scripts/dev.ts --no-open`
 ```
 
-The launcher prints one line with the host page URL, for example
-`http://127.0.0.1:53817/?scenario=index`; open it as `127.0.0.1`, since requests with a
-`localhost` Host header are refused. Ctrl-C, SIGTERM, or SIGHUP stops the servers and removes the
-temporary directories; a second signal during that cleanup does not interrupt it, and an uncaught
-exception or unhandled rejection runs the same cleanup and exits non-zero. Everything binds `127.0.0.1` on ephemeral ports unless `--port`, `--devspace-port`,
-or `--sandbox-port` is given; ports 3000 and 7676-7680 are refused. `--tool-naming legacy` switches
-DevSpace to the long tool names; scenarios discover names from `tools/list`.
+When `target/debug/devspace` is built (or `--binary <path>` / `--connector rust` is passed),
+`just dev` spawns the Rust binary with `devspace gateway --config <tmp>` and `MCP_DEV_JWKS_URL`.
+Otherwise it runs the TypeScript dev connector (`scripts/dev-connector.ts`) with the exact same
+signed-JWT dev-profile contract (`iss: https://auth.heliasar.com`, `sub: devspace-dev`,
+`scope: devspace`).
 
-The widget mode decides which scenarios can render, as in production:
+Edits under `src/ui/` trigger `bun run build:app` and call `host.reload()`, which re-reads the
+widget resource and replays the latest result without re-running tools. In Rust connector mode,
+rebuilding the binary restarts the connector and reconnects open pages via `host.connect()`.
+
+Ctrl-C, SIGTERM, or SIGHUP stops the connector, closes the dev host, and removes all temporary
+directories. Everything binds `127.0.0.1` on ephemeral ports unless `--port` is given; ports 3000
+and 7676–7680 are refused. `--tool-naming legacy` switches DevSpace to long tool names.
+
+## Widget modes
 
 | Mode | Renders |
 |---|---|
-| `full` | every card except the review card (`show_changes` is not registered in standalone `full`) |
+| `full` | every card except `show_changes` (not registered in standalone `full`) |
 | `changes` | `open_workspace`, `workspace_status`, `close_workspace`, `show_changes*` |
-| `workspace` | DevSpace runs as a gateway with one local machine; only `open_workspace`, which becomes the live activity feed (`activity_feed`) |
-
-`?scenario=index` lists every scenario and whether the current mode can render it.
+| `workspace` | gateway mode with one local machine; `open_workspace` becomes the live activity feed (`activity_feed`) |
 
 ## Deep links and automation
 
-`?scenario=<id>&theme=light|dark&width=360|480|768[&csp=wasm]` runs a scenario without clicks.
-The page sets `document.documentElement.dataset.harnessState` to `loading`, then `ready` or
-`error` (the error text is in `#harness-error`); wait for `ready` before taking a screenshot. The
-widget is inside `#stage`. Read, write, and edit cards are collapsed until their header is clicked;
-an automated browser reaches it through the two nested frames.
+`@heliasar/mcp-kit/dev-host` supports deep links:
 
-A widget failure turns the state to `error` even after `ready`, so check it again after clicking:
-an uncaught error, an unhandled rejection, or any CSP violation other than the one known benign
-report (zod's `new Function` probe, `script-src` blocking `eval` in the `mcp-app-vendor` chunk).
-A blocked WebAssembly compilation reports `blocked wasm-eval`. The page also sets
-`data-harness-failures` and `data-harness-csp-violations` on `<html>`.
+```text
+?scenario=<id>&dialect=apps|openai&theme=light|dark&width=360|480|768&mode=inline|fullscreen|pip
+```
 
-The toolbar can switch theme and width live (sent as `ui/notifications/host-context-changed`),
-re-send the last tool result, and send `ui/resource-teardown`. The bridge log panel shows every
-message in both directions; the CSP panel shows the policy applied to the widget document.
+- `dialect=apps` exercises the MCP Apps (`ui/*`) `AppBridge` protocol.
+- `dialect=openai` injects `window.openai` (`toolOutput`, `toolResponseMetadata`, `openai:set_globals`, `callTool`).
+- Wait for `document.documentElement.dataset.harnessState !== "loading"` (`ready` or `error`, error text in `#harness-error`).
+- The widget renders inside `#stage`, two frames deep (`#stage iframe` → `iframe`).
+- Any uncaught widget error, unhandled rejection, or CSP violation turns `data-harness-state` to `error` even after `ready`.

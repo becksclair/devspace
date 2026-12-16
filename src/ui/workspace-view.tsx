@@ -3,6 +3,7 @@
 
 import { Component, useRef, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { Button } from "@heliasar/mcp-ui-kit";
 import { isExpandableCard, isReviewTool, machineDisplayName, type ToolResultCard } from "./card-types.js";
 import {
   ACTIVITY_COLLAPSED_ROWS,
@@ -200,9 +201,9 @@ function ReviewCard({ card, state, themeType, onShowAllReviewFiles }: CardProps)
 
         {hidden > 0 ? (
           <div className="review-actions">
-            <button className="review-action" type="button" onClick={showAllFiles}>
+            <Button className="review-action" onClick={showAllFiles}>
               {`Show ${hidden} more ${hidden === 1 ? "file" : "files"}`}
-            </button>
+            </Button>
           </div>
         ) : null}
       </section>
@@ -256,9 +257,9 @@ function ActivityCard({ card, state, feed, themeType, onToggleExpanded, onToggle
         </div>
         {hiddenCount > 0 || (state.activityExpanded && operations.length > ACTIVITY_COLLAPSED_ROWS) ? (
           <div className="activity-footer">
-            <button className="review-action" type="button" onClick={onToggleActivityExpanded}>
+            <Button className="review-action" onClick={onToggleActivityExpanded}>
               {state.activityExpanded ? "Show latest" : `Show ${hiddenCount} earlier`}
-            </button>
+            </Button>
           </div>
         ) : null}
         {feed.error ? <div className="activity-error">{feed.error}</div> : null}

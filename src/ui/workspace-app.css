@@ -20,6 +20,38 @@
   );
 }
 
+:root[data-theme="light"] {
+  color-scheme: light;
+  --color-background-primary: #ffffff;
+  --color-background-secondary: #f5f5f3;
+  --color-background-tertiary: #ebebe7;
+  --color-text-primary: #1d1d1b;
+  --color-text-secondary: #55554f;
+  --color-text-tertiary: #6e6e67;
+  --color-text-success: #067647;
+  --color-text-danger: #b42318;
+  --color-text-info: #1d4ed8;
+  --color-border-primary: #d6d6d0;
+  --color-border-focus: #005fcc;
+  --color-ring-primary: #005fcc;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --color-background-primary: #18191d;
+  --color-background-secondary: #28282d;
+  --color-background-tertiary: #333338;
+  --color-text-primary: #f5f5f6;
+  --color-text-secondary: #d6d6dc;
+  --color-text-tertiary: #a3a3aa;
+  --color-text-success: #47cd89;
+  --color-text-danger: #f97066;
+  --color-text-info: #60a5fa;
+  --color-border-primary: #3a3a40;
+  --color-border-focus: #93c5fd;
+  --color-ring-primary: #93c5fd;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -280,21 +312,12 @@ body {
   border-top: 1px solid color-mix(in srgb, var(--color-border-primary, #3a3a40) 72%, transparent);
 }
 
-.review-action {
-  min-height: 26px;
-  padding: 0 9px;
-  border: 1px solid color-mix(in srgb, var(--color-border-primary, #3a3a40) 80%, transparent);
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--color-background-primary, #17181c) 36%, transparent);
-  color: var(--color-text-secondary, #d6d6dc);
-  cursor: pointer;
-  font: inherit;
+button.review-action {
+  --mcp-button-bg: color-mix(in srgb, var(--color-background-tertiary, #333338) 88%, transparent);
+  --mcp-button-fg: var(--color-text-primary, #f5f5f6);
+  min-height: 2rem;
+  padding: 0 0.9rem;
   font-size: var(--font-text-sm-size, 12px);
-}
-
-.review-action:hover {
-  background: color-mix(in srgb, var(--color-background-tertiary, #333338) 80%, transparent);
-  color: var(--color-text-primary, #f5f5f6);
 }
 
 .review-diff {
@@ -338,6 +361,11 @@ body {
 
 .review-diff-file-header:disabled {
   cursor: default;
+}
+
+.review-diff-file-header:focus-visible {
+  outline: 2px solid var(--color-border-focus, var(--color-ring-primary, var(--color-text-primary, #f5f5f6)));
+  outline-offset: -2px;
 }
 
 .review-diff-file-kind {
@@ -604,8 +632,18 @@ body {
 .activity-footer {
   display: flex;
   justify-content: flex-end;
-  padding: 8px 12px;
+  padding: 10px 14px;
   border-top: 1px solid color-mix(in srgb, var(--color-border-primary, #3a3a40) 55%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron {
+    transition: none;
+  }
+
+  .activity-row.running .activity-status {
+    animation: none;
+  }
 }
 
 @media (max-width: 520px) {
