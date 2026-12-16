@@ -32,6 +32,15 @@ pub struct Environment {
     pub id: String,
     pub label: Option<String>,
     pub weight: u32,
+    /// Set when threads may be moved away from the machine.
+    pub session: Option<Access>,
+}
+
+/// Where a linked machine's T3 answers its own app, and the session issued there for DevSpace.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Access {
+    pub url: String,
+    pub token_file: std::path::PathBuf,
 }
 
 pub(super) fn environments(raw: &Value) -> anyhow::Result<Vec<Environment>> {
@@ -53,9 +62,12 @@ pub(super) fn environments(raw: &Value) -> anyhow::Result<Vec<Environment>> {
                 .ok_or_else(|| invalid(&at, "a T3 environment ID with an object"))?;
             if let Some(key) = fields
                 .keys()
-                .find(|key| !matches!(key.as_str(), "label" | "weight"))
+                .find(|key| !matches!(key.as_str(), "label" | "weight" | "session"))
             {
-                return Err(invalid(&format!("{at}.{key}"), "only label and weight"));
+                return Err(invalid(
+                    &format!("{at}.{key}"),
+                    "only label, weight and session",
+                ));
             }
             let label = match fields.get("label") {
                 None => None,
@@ -74,14 +86,33 @@ pub(super) fn environments(raw: &Value) -> anyhow::Result<Vec<Environment>> {
                     .ok_or_else(|| invalid(&format!("{at}.weight"), "an integer from 0 to 100"))?
                     as u32,
             };
+            let session = match fields.get("session") {
+                None => None,
+                Some(session) => Some(access(session).ok_or_else(|| {
+                    invalid(
+                        &format!("{at}.session"),
+                        "only an http(s) url and an absolute tokenFile",
+                    )
+                })?),
+            };
 
             Ok(Environment {
                 id: id.to_lowercase(),
                 label,
                 weight,
+                session,
             })
         })
         .collect()
+}
+
+fn access(raw: &Value) -> Option<Access> {
+    let token_file = auth::expand_home(string(&raw["tokenFile"])?.trim());
+
+    (raw.as_object()?.len() == 2 && token_file.is_absolute()).then_some(Access {
+        url: auth::origin(&raw["url"])?,
+        token_file,
+    })
 }
 
 /// The environment and thread that a T3 thread link names, bare or as a Markdown link.
@@ -122,7 +153,7 @@ pub fn thread_link(text: &str) -> Option<(String, String)> {
 }
 
 /// The link T3's "Copy thread" gives, which opens from anywhere.
-fn hosted_link(environment: &str, thread: &str) -> String {
+pub(super) fn hosted_link(environment: &str, thread: &str) -> String {
     let escape = |id: &str| percent_encoding::utf8_percent_encode(id, ESCAPED).to_string();
 
     format!(
@@ -182,13 +213,18 @@ impl Host {
         self.entry.as_ref().map(|entry| entry.id.as_str())
     }
 
-    fn id(&self) -> Option<String> {
+    /// `None` for this machine. Inside, what `t3.environments` gives for moving threads away.
+    pub fn access(&self) -> Option<Option<&Access>> {
+        self.entry.as_ref().map(|entry| entry.session.as_ref())
+    }
+
+    pub fn id(&self) -> Option<String> {
         self.target()
             .map(str::to_owned)
             .or_else(|| self.seen.lock().unwrap().as_ref().map(|(id, _)| id.clone()))
     }
 
-    fn name(&self) -> String {
+    pub fn name(&self) -> String {
         let seen = self.seen.lock().unwrap();
         if let Some((_, label)) = &*seen {
             return label.clone();
@@ -351,7 +387,7 @@ impl<'a> Directory<'a> {
     }
 
     /// The project's copy on `target`, whichever machine's ID the caller used.
-    fn on(&self, project: &str, target: &'a Host) -> Result<(&'a Host, String)> {
+    pub fn on(&self, project: &str, target: &'a Host) -> Result<(&'a Host, String)> {
         if let Some((_, failure)) = self
             .failed
             .iter()
@@ -773,6 +809,16 @@ impl<'a> Call<'a> {
         }
     }
 
+    /// [`Call::pick`], also by a name that a machine has not given yet.
+    pub(super) async fn named(&self, machines: &[&'a Host], name: &str) -> Result<&'a Host> {
+        if !machines.iter().any(|host| host.answers_to(name.trim())) {
+            let calls: Vec<_> = machines.iter().map(|host| self.at(host)).collect();
+            join_all(calls.iter().map(Call::introduce)).await;
+        }
+
+        self.pick(machines, name)
+    }
+
     /// Replaces thread links by their IDs. Returns the machine they and `environmentId` name.
     async fn destination(
         &self,
@@ -783,12 +829,8 @@ impl<'a> Call<'a> {
             Value::Null => None,
             value => {
                 let name = string(value).ok_or("environmentId must be a non-empty string.")?;
-                if !machines.iter().any(|host| host.answers_to(name.trim())) {
-                    // It may be a name that a machine has not given yet.
-                    let calls: Vec<_> = machines.iter().map(|host| self.at(host)).collect();
-                    join_all(calls.iter().map(Call::introduce)).await;
-                }
-                Some(self.pick(machines, name)?)
+
+                Some(self.named(machines, name).await?)
             }
         };
         remove(args, &["environmentId"]);
@@ -828,6 +870,7 @@ impl<'a> Call<'a> {
             INBOX => return self.read_inbox(args, principal).await,
             "t3_environment_links" => return self.machine_status(&machines).await,
             "t3_thread_launch" => return self.launch(args, principal, &machines, target).await,
+            MOVE => return self.move_thread(args, &machines, target).await,
             "t3_project_list" | "t3_thread_list" | "t3_thread_search" | "list_scheduled_tasks" => {
                 return self.combined(args, principal, &machines, target).await;
             }
@@ -875,7 +918,12 @@ impl<'a> Call<'a> {
     }
 
     /// The one linked machine that has the thread or task a bare ID names.
-    async fn locate(&self, args: &Value, hosts: &[&'a Host], answer: Value) -> Result<&'a Host> {
+    pub(super) async fn locate(
+        &self,
+        args: &Value,
+        hosts: &[&'a Host],
+        answer: Value,
+    ) -> Result<&'a Host> {
         let task = string(&args["scheduledTaskId"]).or_else(|| string(&args["taskId"]));
         let (tool, query, id) = if let Some(id) = string(&args["threadId"]) {
             let query = json!({"threadId":id,"limit":1,"maxCharsPerItem":1});
@@ -1391,7 +1439,7 @@ pub(super) fn reason(failure: &Failure) -> String {
 
 /// Whether the machine does not have the thread, project or task. A missing item, run or request
 /// means that it has the thread.
-fn not_found(answer: &Value) -> bool {
+pub(super) fn not_found(answer: &Value) -> bool {
     static GONE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r"(?i)\b(?:thread|task)_not_found\b|\b(?:thread|project|scheduled task)(?: \S+)? was not found\b",
@@ -1440,11 +1488,22 @@ mod tests {
         assert_eq!(parsed[0].weight, 0);
         assert_eq!(environments(&json!({ID: {}})).unwrap()[0].weight, 50);
         assert!(environments(&Value::Null).unwrap().is_empty());
+
+        let session = json!({"url":"http://127.0.0.1:3775/app", "tokenFile":"~/token"});
+        let parsed = environments(&json!({ID: {"session":session}})).unwrap();
+        let access = parsed[0].session.as_ref().unwrap();
+        assert_eq!(access.url, "http://127.0.0.1:3775");
+        assert!(access.token_file.is_absolute() && access.token_file.ends_with("token"));
+
         for invalid in [
             json!([ID]),
             json!({"asgard": {}}),
             json!({ID: true}),
             json!({ID: {"weight":101}}),
+            json!({ID: {"session":{"url":"http://127.0.0.1:3775"}}}),
+            json!({ID: {"session":{"url":"ftp://host", "tokenFile":"/token"}}}),
+            json!({ID: {"session":{"url":"http://host", "tokenFile":"token"}}}),
+            json!({ID: {"session":{"url":"http://host", "tokenFile":"/token", "token":"x"}}}),
             json!({ID: {"weight":1.5}}),
             json!({ID: {"label":" "}}),
             json!({ID: {"url":"https://example.invalid"}}),

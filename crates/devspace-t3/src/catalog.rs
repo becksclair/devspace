@@ -91,6 +91,7 @@ impl Bridge {
 fn definitions(live: &HashMap<String, Value>, events: bool, fleet: bool) -> Vec<Value> {
     SPECS
         .iter()
+        .chain(fleet.then_some(&MOVE_SPEC))
         .map(|spec| definition(spec, live.get(spec.name), events, fleet))
         .collect()
 }
@@ -109,6 +110,8 @@ fn definition(spec: &Spec, tool: Option<&Value>, events: bool, fleet: bool) -> V
             });
         }
         schema
+    } else if spec.name == MOVE {
+        move_schema()
     } else if let Some(tool) = tool
         && tool["inputSchema"].is_object()
     {
@@ -175,10 +178,10 @@ fn add_machines(name: &str, schema: &mut Value) {
     let fields = &mut schema["properties"];
     fields["environmentId"] = json!({
         "type":"string", "minLength":1,
-        "description":if name == "t3_thread_launch" {
-            "Start on exactly this machine: its environmentId or name. Omit it to let DevSpace place a shared project."
-        } else {
-            "The machine to use: its environmentId or name from t3_environment_links."
+        "description":match name {
+            "t3_thread_launch" => "Start on exactly this machine: its environmentId or name. Omit it to let DevSpace place a shared project.",
+            MOVE => "The machine the thread is on now: its environmentId or name. Omit it to let DevSpace find the thread.",
+            _ => "The machine to use: its environmentId or name from t3_environment_links.",
         }
     });
     for field in ["threadId", "targetThreadId"] {

@@ -214,9 +214,9 @@ The `t3` block in `config.json` controls the [T3 Code orchestration bridge](t3-c
 | `cliPath` | `~/.t3/bin/t3` | T3 CLI used to mint the bridge's credential. Must be a non-empty string; `~` is expanded and the path made absolute. |
 | `runtimeFile` | `~/.t3/userdata/server-runtime.json` | T3 runtime file whose `origin` locates the server, re-read on every reconnect. Same rules as `cliPath`. |
 | `url` | none | Fixed T3 origin, such as `http://127.0.0.1:3773`. Must be an `http` or `https` URL; only its origin is kept, and `null` counts as unset. When set, `runtimeFile` is ignored. |
-| `environments` | none | [Linked machines](t3-code.md#linked-machines) the T3 tools may use: an object keyed by T3 environment ID. Each value is an object with an optional `label` (a non-empty string) and `weight` (an integer from 0 to 100, default 50). Machines that are not listed are never contacted. |
+| `environments` | none | [Linked machines](t3-code.md#linked-machines) the T3 tools may use: an object keyed by T3 environment ID. Each value is an object with an optional `label` (a non-empty string), `weight` (an integer from 0 to 100, default 50), and `session`, which lets threads [move away](t3-code.md#linked-machines) from the machine. `session` has exactly a `url` (`http` or `https`; only its origin is kept) and a `tokenFile` (an absolute path or one starting with `~/`, readable only by its owner). Machines that are not listed are never contacted. |
 
-`environments` needs the Rust gateway. The TypeScript server and Rust releases without this setting reject it and do not start, so remove it before rolling back to one.
+`environments` needs the Rust gateway. The TypeScript server and Rust releases without this setting reject it and do not start, so remove it before rolling back to one. Remove `session` before rolling back to a release that knows only `label` and `weight`.
 
 A `t3` value that is not an object, an unknown key, or a wrong type fails configuration loading with an `Invalid t3…` error, so DevSpace does not start. Settings are read at startup; restart DevSpace after changing them.
 

@@ -1,6 +1,7 @@
 // Two linked machines behind one bridge, and a third that is linked but not in `t3.environments`.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { chmodSync, writeFileSync } from "node:fs";
 import type { FakeT3 } from "../../src/testing/fake-t3.js";
 import * as checks from "../../src/testing/t3-checks.js";
 
@@ -373,6 +374,13 @@ export async function checkFleet({ local, remote, excluded, call, catalog }: Fle
   await checks.ok(call, "delete_scheduled_task", { scheduledTaskId: task.scheduledTaskId });
   assert.deepEqual((await checks.ok(call, "list_scheduled_tasks")).tasks, []);
 
+  // --- Without a session of the other machine, its threads stay there ---
+  const kept = remote.addThread({ title: "Kept there", projectId: copy });
+  assert.match(
+    await checks.fails(call, "t3_thread_move", { threadId: kept.threadId, toEnvironmentId: "desk" }),
+    /may not move threads away from server, so nothing was sent/,
+  );
+
   // --- Catalog ---
   for (const tool of await catalog()) {
     const machine = (tool.inputSchema.properties as Json).environmentId;
@@ -382,6 +390,145 @@ export async function checkFleet({ local, remote, excluded, call, catalog }: Fle
   assert.equal(excluded.calls.length, 0, "a linked machine outside the setting is never contacted");
 
   console.log("ok - project and task ownership, fleet catalog, and an untouched excluded machine");
+}
+
+export interface FleetMoves extends Fleet {
+  /** Holds DevSpace's session of the linked machine's app API. */
+  tokenFile: string;
+}
+
+/** Moves threads between the machines, as T3's app does. */
+export async function checkFleetMoves({ local, remote, excluded, call, catalog, tokenFile }: FleetMoves) {
+  const remoteUrl = "https://github.com/example/moving.git";
+  const here = local.addProject({ title: "Moving", remoteUrl }).projectId;
+  const there = remote.addProject({ title: "Moving copy", remoteUrl }).projectId;
+  const move = (args: Json) => checks.ok(call, "t3_thread_move", args);
+  const refused = (args: Json) => checks.fails(call, "t3_thread_move", args);
+  const add = (fake: FakeT3, title: string, status = "completed") =>
+    fake.addThread({ title, status, projectId: fake === local ? here : there }).threadId;
+  const starts = (fake: FakeT3) => fake.appCalls.filter((entry) => entry.method === "threadHandoff.start");
+  const store = (token: string) => writeFileSync(tokenFile, `${token}\n`, { mode: 0o600 });
+
+  const tool = (await catalog()).find((entry) => entry.name === "t3_thread_move")!;
+  assert.deepEqual(tool.inputSchema.required, ["threadId", "toEnvironmentId"]);
+  assert.equal((tool.annotations as Json).readOnlyHint, false);
+
+  // --- Away from this machine, with a session issued for the one move ---
+  const threadId = add(local, "Goes there");
+  const gone = await move({ threadId, toEnvironmentId: "SERVER" });
+  const [from, to] = [gone.from, gone.to] as Json[];
+  assert.equal(gone.state, "moved");
+  assert.deepEqual([from.machine, from.threadId], ["desk", threadId]);
+  assert.deepEqual([to.machine, to.environmentId], ["server", remote.environmentId]);
+  assert.deepEqual(starts(local).at(-1)!.payload, { threadId, environmentId: remote.environmentId });
+  assert.equal((await checks.ok(call, "t3_thread_read", { threadId: to.link })).machine, "server");
+
+  const issued = local.cliInvocations.findLast((entry) => entry.args[2] === "issue")!.args;
+  assert.deepEqual(
+    issued.filter((_, index) => issued[index - 1] === "--scope"),
+    ["orchestration:read", "orchestration:operate"],
+  );
+
+  const label = issued[issued.indexOf("--label") + 1];
+  await checks.waitFor("the session to end", () => local.liveSessions(label) === 0);
+
+  // --- And back, with the linked machine's stored session ---
+  remote.completeTurn(String(to.threadId), "Continued there");
+  const session = { label: "devspace" };
+  assert.match(await refused({ threadId: to.threadId, toEnvironmentId: "desk" }), /cannot be read\. Nothing was moved/);
+
+  store(remote.issueAppSession(session).token);
+  const back = await move({ threadId: to.threadId, toEnvironmentId: "desk" });
+  assert.deepEqual([(back.from as Json).machine, (back.to as Json).machine], ["server", "desk"]);
+  assert.equal(starts(remote).at(-1)!.label, session.label);
+  assert.equal(local.cliInvocations.findLast((entry) => entry.args[2] === "issue")!.args, issued);
+
+  const link = `https://app.t3.codes/threads/${remote.environmentId}/${add(remote, "By link")}`;
+  assert.equal((await move({ threadId: link, toEnvironmentId: local.environmentId, projectId: there })).state, "moved");
+  assert.equal(starts(remote).at(-1)!.payload.projectId, here, "any copy names the project");
+
+  // --- What has already happened is the answer, so a repeated call moves nothing twice ---
+  const repeated = await move({ threadId, toEnvironmentId: "server" });
+  assert.deepEqual([repeated.state, (repeated.to as Json).threadId], ["moved", to.threadId]);
+
+  const lost = add(local, "Lost reply");
+  local.disturbNextMove("lose_reply");
+  const kept = await move({ threadId: lost, toEnvironmentId: "server" });
+  assert.equal(kept.state, "moved");
+  assert.equal(
+    ((await move({ threadId: lost, toEnvironmentId: "server" })).to as Json).threadId,
+    (kept.to as Json).threadId,
+  );
+
+  // T3 shuts down during the move, and carries it out at its next start.
+  const cut = add(local, "Cut off");
+  local.disturbNextMove("interrupt");
+  assert.equal((await move({ threadId: cut, toEnvironmentId: "server" })).state, "moving");
+
+  const count = starts(local).length;
+  assert.equal((await move({ threadId: cut, toEnvironmentId: "server" })).state, "moving");
+  assert.equal(starts(local).length, count, "following a move starts nothing");
+
+  for (const [state, reported] of [
+    ["departing", "moving"],
+    ["pending", "waiting"],
+  ] as const) {
+    const slow = add(local, state);
+    local.setMove(slow, state, remote.environmentId);
+    const answer = await move({ threadId: slow, toEnvironmentId: "server" });
+    assert.deepEqual([answer.state, (answer.to as Json).threadId], [reported, undefined]);
+  }
+  const elsewhere = add(local, "Elsewhere");
+  local.setMove(elsewhere, "departing", excluded.environmentId);
+  assert.match(await refused({ threadId: elsewhere, toEnvironmentId: "server" }), /already has a move to excluded/);
+
+  // --- Refusals ---
+  const busy = add(local, "Busy", "running");
+  assert.match(await refused({ threadId: busy, toEnvironmentId: "server" }), /running a turn\. Stop it, then move it/);
+
+  const failing = add(local, "Failing");
+  local.disturbNextMove("fail");
+  assert.match(
+    await refused({ threadId: failing, toEnvironmentId: "server" }),
+    /stays on desk: The branch could not be sent/,
+  );
+
+  const second = await move({ threadId: failing, toEnvironmentId: "server" });
+  assert.deepEqual([second.state, second.earlierFailure], ["moved", "The branch could not be sent."]);
+
+  remote.addProject({ title: "Second copy", remoteUrl });
+  const several = add(local, "Several");
+  assert.match(
+    await refused({ threadId: several, toEnvironmentId: "server" }),
+    /pick one: Moving copy, Second copy\. Pass projectId: a project on server/,
+  );
+  assert.equal((await move({ threadId: several, toEnvironmentId: "server", projectId: there })).state, "moved");
+
+  const stays = add(remote, "Stays");
+  const sent = () => local.appCalls.length + remote.appCalls.length;
+  const before = sent();
+  for (const [args, reason] of [
+    [{ threadId: stays, toEnvironmentId: "server" }, /is on server already/],
+    [{ threadId: stays, toEnvironmentId: "excluded" }, /not a machine in t3\.environments, so nothing was sent/],
+    [{ threadId: stays }, /toEnvironmentId is required/],
+    [{ toEnvironmentId: "server" }, /threadId is required/],
+    [{ threadId: randomUUID(), toEnvironmentId: "server" }, /no longer available|not found/],
+  ] as const)
+    assert.match(await refused(args), reason);
+
+  // --- The stored session must be private and live ---
+  chmodSync(tokenFile, 0o644);
+  assert.match(await refused({ threadId: stays, toEnvironmentId: "desk" }), /readable only by its owner/);
+  assert.equal(sent(), before);
+
+  chmodSync(tokenFile, 0o600);
+  remote.revokeAllSessions();
+  assert.match(await refused({ threadId: stays, toEnvironmentId: "desk" }), /refused DevSpace's session/);
+  assert.equal(sent(), before);
+  assert.equal(excluded.calls.length + excluded.appCalls.length, 0);
+
+  await checks.waitFor("the sessions to end", () => local.liveSessions(label) === 0);
+  console.log("ok - moves both ways, repeated and lost calls, refusals and the stored session");
 }
 
 /** A bridge that starts while the linked machine is away, so it does not know that machine's projects. */

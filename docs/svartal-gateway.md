@@ -205,7 +205,7 @@ To enable it:
 
 5. Refresh the DevSpace connector in ChatGPT so it lists the `t3_` tools.
 
-To let the tools use T3 Code on another machine, link that machine in T3 Code on Svartal, add it to `t3.environments` as described in [Linked machines](t3-code.md#linked-machines), and repeat steps 3 and 5. Remove `t3.environments` before activating a release that does not know it, because that release would not start.
+To let the tools use T3 Code on another machine, link that machine in T3 Code on Svartal, add it to `t3.environments` as described in [Linked machines](t3-code.md#linked-machines), and repeat steps 3 and 5. Remove `t3.environments` before activating a release that does not know it, because that release would not start. The same holds for an entry's `session`, which lets threads move away from that machine.
 
 To roll back, set `t3.enabled` to `false` in `~/.devspace/config.json`, restart the gateway with the same `launchctl kickstart` command, and refresh the connector. To remove the code as well, activate the previous release as described in [Routine deploy and rollback](#routine-deploy-and-rollback); before the cutover, restore the saved `dist` before restarting.
 

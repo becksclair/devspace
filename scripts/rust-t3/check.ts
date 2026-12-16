@@ -11,7 +11,7 @@ import { registerT3Tools, T3Bridge, t3SessionLabel, T3_UNREACHABLE_MESSAGE } fro
 import { FakeT3 } from "../../src/testing/fake-t3.js";
 import * as checks from "../../src/testing/t3-checks.js";
 import { runScenarios } from "../../src/testing/t3-scenarios.js";
-import { checkFleet, checkFleetRestart } from "./fleet.js";
+import { checkFleet, checkFleetMoves, checkFleetRestart } from "./fleet.js";
 
 type Json = Record<string, unknown>;
 
@@ -94,7 +94,8 @@ function driver(fake: FakeT3, events: boolean, settings: Json = {}) {
       assert.equal(code, 0);
       assert.equal(fake.liveSessions(t3SessionLabel(fake.home)), 0);
     },
-    verify() {
+    verify(...secrets: string[]) {
+      for (const secret of secrets) assert.ok(!outputs.some((line) => line.includes(secret)));
       checks.checkCliEnvironment(fake, "TEST_SECRET");
       checks.checkNoSecrets(fake, outputs);
       for (const row of fake.cliInvocations)
@@ -363,6 +364,17 @@ try {
     await checkFleetRestart({ local, remote, call: restarted.call, seed });
   } finally {
     await restarted.close();
+  }
+
+  remote.addEnvironmentLink({ label: "desk", peer: local });
+  const tokenFile = join(local.home, "server-session");
+  const session = { url: remote.origin, tokenFile };
+  const moving = driver(local, false, { environments: { [remote.environmentId]: { session } } });
+  try {
+    await checkFleetMoves({ local, remote, excluded, call: moving.call, catalog: moving.catalog, tokenFile });
+    moving.verify(...remote.issuedSecrets());
+  } finally {
+    await moving.close();
   }
 } finally {
   await Promise.all(machines.map((machine) => machine.stop()));
