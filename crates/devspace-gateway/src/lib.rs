@@ -61,8 +61,8 @@ pub trait ExecutionTarget: Send + Sync + 'static {
         cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Value, TargetError>>;
 
-    /// Ends the calls that run in this process, within `limit`. A remote
-    /// machine looks after its own.
+    /// Cancels the running calls and waits up to `limit` until they have
+    /// ended. A command must not outlive the gateway that started it.
     fn stop(&self, _limit: Duration) -> BoxFuture<'_, ()> {
         Box::pin(async {})
     }

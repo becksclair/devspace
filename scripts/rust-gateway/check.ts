@@ -5,7 +5,7 @@
 //   cargo build -p devspace && bun run tsx scripts/rust-gateway/check.ts [binary] [name filter]
 import assert from "node:assert/strict";
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
@@ -242,6 +242,80 @@ class Fixture {
   }
 }
 
+/** A native node with one project, spoken to as a gateway does. */
+class NodeProcess {
+  readonly home = new Home();
+  readonly env = { BOX_TOKEN: "synthetic-box-token" };
+  port = 0;
+  private child!: ChildProcess;
+  private exited!: Promise<unknown[]>;
+  private hello: Json = {};
+
+  static async start(): Promise<NodeProcess> {
+    const node = new NodeProcess();
+    const { home, env } = node;
+    node.port = await freePort();
+    const config = home.write("node.json", {
+      ...home.localMachine({ displayName: undefined, aliases: undefined, kind: undefined, canonical: undefined }),
+      role: "node",
+      host: "127.0.0.1",
+      port: node.port,
+      machineId: "box",
+      nodeTokenEnv: "BOX_TOKEN",
+    });
+    node.child = spawn(BINARY, ["node", "--config", config], {
+      cwd: home.path,
+      env: home.env(env),
+      stdio: ["ignore", "ignore", "inherit"],
+    });
+    node.exited = once(node.child, "exit");
+    node.hello = await until("the node", () =>
+      node
+        .fetch("hello")
+        .then((response) => response.json() as Promise<Json>)
+        .catch(() => undefined),
+    );
+
+    return node;
+  }
+
+  /** This node in a gateway's configuration. */
+  get machine(): Json {
+    const url = `http://127.0.0.1:${this.port}`;
+
+    return { id: "box", displayName: "Box", aliases: [], kind: "remote", url, nodeTokenEnv: "BOX_TOKEN" };
+  }
+
+  call(requestId: string, tool: string, args: Json, signal?: AbortSignal): Promise<Response> {
+    const { protocolMajor, toolContractHash, nodeInstanceId } = this.hello;
+    const envelope = { protocolMajor, toolContractHash, nodeInstanceId, machineId: "box", resumable: true };
+
+    return this.fetch("call", { ...envelope, requestId, tool, arguments: args }, signal);
+  }
+
+  /** Its exit code, or `late` when it takes five seconds. */
+  stop(): Promise<unknown> {
+    this.child.kill("SIGTERM");
+
+    return Promise.race([this.exited.then(([code]) => code), delay(5_000, "late", { ref: false })]);
+  }
+
+  async remove(): Promise<void> {
+    this.child.kill("SIGKILL");
+    await this.exited;
+    this.home.remove();
+  }
+
+  private fetch(path: string, body?: Json, signal?: AbortSignal): Promise<Response> {
+    return fetch(`http://127.0.0.1:${this.port}/internal/v1/${path}`, {
+      method: body ? "POST" : "GET",
+      signal,
+      headers: { "x-devspace-node-token": this.env.BOX_TOKEN, "content-type": "application/json" },
+      body: body && JSON.stringify(body),
+    });
+  }
+}
+
 let failures = 0;
 async function check(name: string, run: (launch: (setup?: Setup) => Promise<Fixture>) => Promise<void>): Promise<void> {
   if (!name.includes(FILTER)) return;
@@ -446,7 +520,9 @@ await check("sessions: a delivered reply is not kept, and running calls are", as
   // The call ends only after the reads, however slow the disk is.
   let finished = false;
   const command = "until [ -e go ]; do sleep 0.05; done; echo finished";
-  const slow = client.ok("bash", { workspaceId, command }).finally(() => (finished = true));
+  const slow = client
+    .ok("bash", { workspaceId, command, timeout: 300 }, { signal: AbortSignal.timeout(300_000) })
+    .finally(() => (finished = true));
   for (let round = 0; round < 5; round += 1) {
     const reads = Array.from({ length: 32 }, () => client.ok("read", { workspaceId, path: "note.txt" }));
     for (const read of await Promise.all(reads)) assert.match(JSON.stringify(read), /alpha/);
@@ -1334,60 +1410,55 @@ await check("stopping: a call that takes too long is cancelled", async (launch) 
   }
 });
 
-await check("stopping: a node ends a call whose caller has gone", async () => {
-  const home = new Home();
-  const port = await freePort();
-  const token = "synthetic-box-token";
-  const config = home.write("node.json", {
-    ...home.localMachine({ displayName: undefined, aliases: undefined, kind: undefined, canonical: undefined }),
-    role: "node",
-    host: "127.0.0.1",
-    port,
-    machineId: "box",
-    nodeTokenEnv: "BOX_TOKEN",
-  });
-  const child = spawn(BINARY, ["node", "--config", config], {
-    cwd: home.path,
-    env: home.env({ BOX_TOKEN: token }),
-    stdio: ["ignore", "ignore", "inherit"],
-  });
-  const exited = once(child, "exit");
-  const ask = (path: string, body?: Json, signal?: AbortSignal) =>
-    fetch(`http://127.0.0.1:${port}/internal/v1/${path}`, {
-      method: body ? "POST" : "GET",
-      signal,
-      headers: { "x-devspace-node-token": token, "content-type": "application/json" },
-      body: body && JSON.stringify(body),
-    });
+await check("stopping: a remote command ends with the gateway", async (launch) => {
+  const node = await NodeProcess.start();
   try {
-    const hello = await until("the node", () =>
-      ask("hello")
-        .then((response) => response.json() as Promise<Json>)
-        .catch(() => undefined),
-    );
-    const call = (requestId: string, tool: string, args: Json, signal?: AbortSignal) => {
-      const { protocolMajor, toolContractHash, nodeInstanceId } = hello;
-      const envelope = { protocolMajor, toolContractHash, nodeInstanceId, machineId: "box", resumable: true };
+    const gateway = await launch({
+      env: node.env,
+      machines: (home) => [home.localMachine(), node.machine],
+    });
+    const client = gateway.as();
+    await client.initialize();
+    const { workspaceId } = await client.ok("open_workspace", { path: node.home.project, machine: "box" });
+    const slow = client.tool("bash", { workspaceId, command: longCommand("one"), timeout: 90 });
+    const pid = await commandIn(node.home, "one");
 
-      return ask("call", { ...envelope, requestId, tool, arguments: args }, signal);
-    };
-    const opened = (await (await call("open", "open_workspace", { path: home.project })).json()) as Json;
+    const stopped = gateway.server.stop();
+    assert.equal((await slow).isError, true);
+    assert.equal(await stopped, 0);
+
+    await until("the remote command's end", () => !isRunning(pid));
+  } finally {
+    await node.remove();
+  }
+});
+
+await check("stopping: a node waits for no caller", async () => {
+  const node = await NodeProcess.start();
+  const stalled = connect(node.port, "127.0.0.1");
+  try {
+    const opened = await (await node.call("open", "open_workspace", { path: node.home.project })).json();
     const { workspaceId } = opened.result.structuredContent;
+
+    // One caller is gone, and another never finishes its request.
     const caller = new AbortController();
     const args = { workspaceId, command: longCommand("one"), timeout: 90 };
-    const abandoned = call("slow", "run_shell", args, caller.signal).catch(() => undefined);
-    const pid = await commandIn(home, "one");
+    const abandoned = node.call("slow", "run_shell", args, caller.signal).catch(() => undefined);
+    const pid = await commandIn(node.home, "one");
     caller.abort();
     await abandoned;
+    stalled.on("error", () => undefined);
+    stalled.write(
+      "POST /internal/v1/call HTTP/1.1\r\nhost: node\r\ncontent-type: application/json\r\n" +
+        `x-devspace-node-token: ${node.env.BOX_TOKEN}\r\ncontent-length: 100\r\n\r\n{`,
+    );
+    await delay(100);
 
-    child.kill("SIGTERM");
-    const code = await Promise.race([exited.then(([code]) => code), delay(5_000, "late", { ref: false })]);
-    assert.equal(code, 0);
+    assert.equal(await node.stop(), 0);
     assert.ok(!isRunning(pid));
   } finally {
-    child.kill("SIGKILL");
-    await exited;
-    home.remove();
+    stalled.destroy();
+    await node.remove();
   }
 });
 

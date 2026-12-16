@@ -14,7 +14,7 @@ use reqwest::{Method, StatusCode, header};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::time::Instant;
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use url::Url;
 use uuid::Uuid;
 
@@ -93,6 +93,8 @@ struct Inner {
     protocol: Protocol,
     http: reqwest::Client,
     hello: Mutex<HelloState>,
+    stopping: CancellationToken,
+    running: TaskTracker,
 }
 
 impl NodeClient {
@@ -130,6 +132,8 @@ impl NodeClient {
                 .no_proxy()
                 .build()?,
             hello: Mutex::default(),
+            stopping: CancellationToken::new(),
+            running: TaskTracker::new(),
         })))
     }
 
@@ -297,7 +301,28 @@ impl ExecutionTarget for NodeClient {
         _request_id: &'a str,
         cancel: &'a CancellationToken,
     ) -> BoxFuture<'a, Result<Value, TargetError>> {
-        Box::pin(async move { self.call(tool, &args, cancel).await })
+        Box::pin(self.0.running.track_future(async move {
+            let signal = cancel.child_token();
+            let call = self.call(tool, &args, &signal);
+            tokio::pin!(call);
+            tokio::select! {
+                result = &mut call => result,
+                () = self.0.stopping.cancelled() => {
+                    signal.cancel();
+                    call.await
+                }
+            }
+        }))
+    }
+
+    /// The node runs a call until it is told to stop, also when this gateway
+    /// is gone.
+    fn stop(&self, limit: Duration) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            self.0.stopping.cancel();
+            self.0.running.close();
+            let _ = tokio::time::timeout(limit, self.0.running.wait()).await;
+        })
     }
 }
 

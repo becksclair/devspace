@@ -126,7 +126,7 @@ impl Router {
         self.store.ping()
     }
 
-    /// Ends the calls that run in this process, within `limit`.
+    /// Ends the running calls of every machine, within `limit`.
     pub async fn stop(&self, limit: Duration) {
         join_all(
             self.machines
