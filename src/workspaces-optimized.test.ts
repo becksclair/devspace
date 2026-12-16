@@ -149,6 +149,7 @@ try {
   await mkdir(agentDir, { recursive: true });
   await mkdir(join(root, ".devspace-reg"), { recursive: true });
   const cfg = loadConfig({
+    DEVSPACE_CONFIG_DIR: join(root, "no-config"),
     DEVSPACE_ALLOWED_ROOTS: root,
     DEVSPACE_WORKTREE_ROOT: join(root, ".devspace", "worktrees"),
     DEVSPACE_AGENT_DIR: agentDir,
