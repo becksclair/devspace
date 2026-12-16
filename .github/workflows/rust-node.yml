@@ -45,3 +45,5 @@ jobs:
         run: |
           cargo build --locked --release --bin devspace
           node --import tsx scripts/rust-node/parity.mjs
+      - name: Check the Rust bridge against FakeT3 and the TypeScript MCP catalog
+        run: bun run tsx scripts/rust-t3/check.ts
