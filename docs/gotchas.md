@@ -4,48 +4,30 @@ This page collects the setup issues users are most likely to hit.
 
 ## `devspace` Command Not Found
 
-Use `npx`:
+Build the native binary from a checkout:
 
 ```bash
-npx @waishnav/devspace init
-npx @waishnav/devspace serve
+bun install --frozen-lockfile
+bun run build:app
+cargo build --release --locked --bin devspace
 ```
 
-If you installed globally, confirm npm's global bin directory is on `PATH`.
+Then run `./target/release/devspace` directly or copy it into a directory on your `PATH` (such as `~/.local/bin/devspace`).
 
-## Unsupported Node Version
+## Build Missing Widget Assets
 
-DevSpace requires Node `>=24 <27` and Bun `>=1.4`.
+Both debug and release builds of the Rust gateway embed the compiled React widget bundle from `dist/ui/` at compile time. Run `bun run build:app` before `cargo build` so the bundle exists and is up to date (unless you run with `DEVSPACE_WIDGETS=off` or point `DEVSPACE_UI_DIR` at a built bundle).
 
-Check:
+## `MCP_DEV_JWKS_URL` Refused
 
-```bash
-node --version
-bun --version
-```
+`MCP_DEV_JWKS_URL` is a debug-only override for local development (`just dev`) and parity tests (`just rust-parity`). Release binaries refuse it intentionally. Use a debug build (`cargo build --locked --bin devspace`) for local JWKS testing, or authenticate against the configured `DEVSPACE_AUTH_ISSUER` / static API key in release builds.
 
-Install Node 24 LTS with your preferred version manager such as `nvm`, `fnm`, or
-`mise`, and Bun via `curl -fsSL https://bun.sh/install | bash`.
+## Legacy TypeScript Rollback: Node Version Or `better-sqlite3`
 
-## `better-sqlite3` Could Not Load
+The native Rust binary bundles SQLite and does not require Node at runtime. If you are running the legacy TypeScript oracle tests, `bun run verify`, or rolling back to a prepared Node release:
 
-This usually means native dependencies were installed under a different Node
-runtime.
-
-Try:
-
-```bash
-bun pm rebuild better-sqlite3
-# or: npm rebuild better-sqlite3
-```
-
-Then run:
-
-```bash
-npx @waishnav/devspace doctor
-```
-
-Release starts run a native dependency check before launching.
+- Node `>=24 <27` (Node 24 LTS recommended) and Bun `>=1.4` are required.
+- If `better-sqlite3` fails to load after switching Node versions, run `bun install --frozen-lockfile` (or `bun pm rebuild better-sqlite3`) and verify with `node dist/cli.js doctor`.
 
 ## Public URL Includes `/mcp`
 
@@ -64,7 +46,7 @@ https://your-tunnel-host.example.com/mcp
 If you saved the wrong value:
 
 ```bash
-npx @waishnav/devspace config set publicBaseUrl https://your-tunnel-host.example.com
+devspace config set publicBaseUrl https://your-tunnel-host.example.com
 ```
 
 ## Tunnel URL Changed
@@ -74,13 +56,13 @@ Temporary tunnels often change URLs between runs.
 For a one-off run:
 
 ```bash
-DEVSPACE_PUBLIC_BASE_URL="https://new-tunnel.example.com" npx @waishnav/devspace serve
+DEVSPACE_PUBLIC_BASE_URL="https://new-tunnel.example.com" devspace serve
 ```
 
 For a stable URL:
 
 ```bash
-npx @waishnav/devspace config set publicBaseUrl https://devspace.example.com
+devspace config set publicBaseUrl https://devspace.example.com
 ```
 
 ## Host Header Or 403 Problems
@@ -90,7 +72,7 @@ DevSpace derives allowed hosts from the configured public URL.
 Run:
 
 ```bash
-npx @waishnav/devspace doctor
+devspace doctor
 ```
 
 Confirm the public URL hostname appears in allowed hosts. If you changed tunnel
@@ -99,38 +81,12 @@ URLs, update `publicBaseUrl`.
 Use this only for intentional local debugging:
 
 ```bash
-DEVSPACE_ALLOWED_HOSTS="*" npx @waishnav/devspace serve
+DEVSPACE_ALLOWED_HOSTS="*" devspace serve
 ```
 
-## OAuth Redirect Host Rejected
+## Local `/register` Or `/authorize` Refused
 
-By default, DevSpace allows redirects for:
-
-```text
-chatgpt.com
-localhost
-127.0.0.1
-```
-
-If another MCP client uses a different redirect host, configure:
-
-```bash
-DEVSPACE_OAUTH_ALLOWED_REDIRECT_HOSTS="chatgpt.com,example.com" npx @waishnav/devspace serve
-```
-
-## Owner Password Not Accepted
-
-Make sure you are entering the Owner password from:
-
-```text
-~/.devspace/auth.json
-```
-
-To regenerate setup:
-
-```bash
-npx @waishnav/devspace init --force
-```
+The native Rust gateway delegates new OAuth authorizations to the central OIDC issuer (`DEVSPACE_AUTH_ISSUER`, defaulting to Sky Auth). Local `/register` is removed and `/authorize` returns a refusal. Point your MCP client at `/mcp` so it discovers the central issuer from `/.well-known/oauth-protected-resource`, or mint a static key with `devspace auth mint-key --json`. Existing clients that already hold legacy local refresh tokens continue refreshing at `/token` and revoking at `/revoke` until retired.
 
 ## Unknown Or Closed `workspaceId`
 
@@ -145,13 +101,13 @@ The logical entry path must be under a configured root or alias, and its canonic
 Run:
 
 ```bash
-npx @waishnav/devspace config get
+devspace config get
 ```
 
 Then either open a project under an allowed root or rerun setup:
 
 ```bash
-npx @waishnav/devspace init --force
+devspace init --force
 ```
 
 For policy JSON, verify that every alias exists and resolves to the same canonical target as its declared root. A nested symlink into an undeclared target is rejected intentionally.
@@ -209,7 +165,7 @@ Terminal status reports whether the tmux owner is expected to survive DevSpace r
 
 Without those conditions, terminal sessions still survive individual MCP calls but may die with the DevSpace service.
 
-Use the terminal tools' explicit IDs rather than the default tmux socket. DevSpace uses a private configured socket.
+Use the terminal tools' explicit IDs rather than the default tmux socket. DevSpace uses a private configured socket (`<runtimeDir>/tmux.sock`). On macOS (Unix socket path limit 103 bytes), a long `$HOME` (55+ bytes) or deeply nested `stateDir` can trigger `File name too long`; set a short private `DEVSPACE_TERMINAL_RUNTIME_DIR` (or `terminals.runtimeDir` in role JSON) to avoid it.
 
 When the command exits, tmux can remove the pane and its scrollback. Terminal status does not include an exit code. For a long build, use `your-build; echo "exit=$?"; read -r` as the command to keep the result visible. Read the exit marker with `terminal_read`, then use `terminal_close`. For output that must survive a restart, save a log and exit status to an approved location.
 
@@ -225,20 +181,13 @@ Older gateway/node pairs intentionally keep the prior one-shot, disconnect-cance
 
 This is intentional. `close_workspace` and maintenance remove only clean managed work. Dirty managed checkouts are retained and their exact path is reported. Inspect, commit, copy, or delete them deliberately.
 
-## Windows Shell Commands Fail
+## Windows Support
 
-DevSpace shell execution requires Bash. Native PowerShell and `cmd.exe` command
-execution are not supported yet.
-
-Install Git for Windows and use Git Bash, or use WSL, MSYS2, or Cygwin Bash.
-
-Run:
+The native Rust `devspace` binary uses Unix process and signal APIs and is not supported natively on Windows (including PowerShell, `cmd.exe`, Git Bash, MSYS2, or Cygwin). Run DevSpace inside WSL instead, and confirm your environment with:
 
 ```bash
-npx @waishnav/devspace doctor
+devspace doctor
 ```
-
-Confirm Bash is detected.
 
 ## Wrong Global Instructions Are Loaded
 
@@ -249,7 +198,7 @@ DevSpace global instructions come only from `DEVSPACE_GLOBAL_INSTRUCTIONS_FILE`,
 Skills are enabled by default. Check:
 
 ```bash
-DEVSPACE_SKILLS=1 npx @waishnav/devspace serve
+DEVSPACE_SKILLS=1 devspace serve
 ```
 
 DevSpace looks in:

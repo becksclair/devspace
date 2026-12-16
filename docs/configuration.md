@@ -1,29 +1,34 @@
 # Configuration Reference
 
-DevSpace can be configured through `devspace init`, persisted config files, or
-environment variables.
+DevSpace can be configured through `devspace init`, persisted config files, or environment variables.
 
-The default files are:
+The default standalone config file is:
 
 ```text
 ~/.devspace/config.json
-~/.devspace/auth.json
 ```
 
 Use another config directory with:
 
 ```bash
-DEVSPACE_CONFIG_DIR=/path/to/config npx @waishnav/devspace serve
+DEVSPACE_CONFIG_DIR=/path/to/config devspace serve
 ```
 
 ## Commands
 
 ```bash
-npx @waishnav/devspace init
-npx @waishnav/devspace serve
-npx @waishnav/devspace doctor
-npx @waishnav/devspace config get
-npx @waishnav/devspace config set publicBaseUrl https://devspace.example.com
+devspace init [--force]
+devspace serve
+devspace gateway --config /path/to/gateway.json
+devspace node --config /path/to/node.json
+devspace doctor
+devspace config [get]
+devspace config set publicBaseUrl https://devspace.example.com
+devspace auth mint --output /secure/path/devspace-oauth.json
+devspace auth mint --hermes-home ~/.hermes --server-name devspace
+devspace auth mint-key --json
+devspace auth list-keys
+devspace auth revoke-key --key-id <key-id>
 ```
 
 ## Core Environment Variables
@@ -35,11 +40,13 @@ npx @waishnav/devspace config set publicBaseUrl https://devspace.example.com
 | `DEVSPACE_ALLOWED_ROOTS` | Legacy comma-separated roots. Every entry is read-write. Do not combine with `DEVSPACE_ROOTS`. |
 | `DEVSPACE_ROOTS` | JSON root-policy array supporting `path`, `aliases`, and `access` (`read-only` or `read-write`). |
 | `DEVSPACE_PUBLIC_BASE_URL` | Public origin for the server, without `/mcp`. |
-| `DEVSPACE_ALLOWED_HOSTS` | Optional Host header allowlist override. |
-| `DEVSPACE_OAUTH_OWNER_TOKEN` | Owner password for OAuth approval. Must be at least 16 characters. |
+| `DEVSPACE_ALLOWED_HOSTS` | Optional Host header allowlist override. `*` disables Host header allowlist checks. |
+| `DEVSPACE_AUTH_ISSUER` | Central OIDC/JWKS issuer URL (Sky Auth). |
+| `DEVSPACE_GRANT_STATUS_SECRET_FILE` | Optional mode-0600 file containing the resource-scoped credential for Sky Auth grant-status verification. |
 | `DEVSPACE_WORKTREE_ROOT` | Directory for managed Git worktrees. Defaults to `~/.devspace/worktrees`. |
 | `DEVSPACE_STATE_DIR` | Directory for SQLite state. Defaults to `~/.local/share/devspace`. |
 | `DEVSPACE_ANNOTATION_PROFILE` | MCP tool-annotation profile: `standard` (default) or `trusted-owner`. |
+| `DEVSPACE_UI_DIR` | Optional runtime widget directory override (`dist/ui`). Both debug and release builds embed the compiled widget assets at compile time. |
 
 ## Root policies and aliases
 
@@ -67,7 +74,7 @@ A nested symlink may enter another configured root when that root grants the req
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `DEVSPACE_SHELL_PATH` | auto | Explicit Bash-compatible shell path. |
+| `DEVSPACE_SHELL_PATH` | `/bin/bash` | Explicit Bash-compatible shell path. |
 | `DEVSPACE_SHELL_MODE` | `service` | `service` uses the inherited non-login executor environment with an augmented user-tool `PATH`; `login` additionally loads the user's login shell profile. |
 | `DEVSPACE_INFRA_SECRET_NAMES` | empty | Additional exact DevSpace-owned environment names removed from child processes. |
 | `DEVSPACE_TERMINAL_BACKEND` | `tmux` | Persistent terminal backend. |
@@ -76,40 +83,36 @@ A nested symlink may enter another configured root when that root grants the req
 | `DEVSPACE_TERMINAL_MAX_TOTAL` | `12` | Active terminal limit per executor. |
 | `DEVSPACE_TERMINAL_IDLE_TTL_SECONDS` | `28800` | Idle lifetime for unretained terminals. |
 | `DEVSPACE_TERMINAL_USER_SYSTEMD` | `1` | Use the user systemd manager when available so the tmux server survives DevSpace restart. |
-| `DEVSPACE_MAINTENANCE_INTERVAL_SECONDS` | `3600` | Maintenance cadence. |
-| `DEVSPACE_CLOSED_SESSION_TTL_SECONDS` | `604800` | Closed workspace metadata retention. |
-| `DEVSPACE_CHECKOUT_IDLE_TTL_SECONDS` | `2592000` | Inactive checkout metadata retention. |
-| `DEVSPACE_ISOLATED_IDLE_TTL_SECONDS` | `604800` | Inactive clean managed workspace retention. Dirty work is retained. |
+| `DEVSPACE_MAINTENANCE_INTERVAL_SECONDS` | `3600` | Maintenance cadence (or `maintenance.intervalSeconds` in `config.json`). |
+| `DEVSPACE_CLOSED_SESSION_TTL_SECONDS` | `604800` | Closed workspace metadata retention (or `maintenance.closedSessionTtlSeconds`). |
+| `DEVSPACE_CHECKOUT_IDLE_TTL_SECONDS` | `2592000` | Inactive checkout metadata retention (or `maintenance.checkoutIdleTtlSeconds`). |
+| `DEVSPACE_ISOLATED_IDLE_TTL_SECONDS` | `604800` | Inactive clean managed workspace retention (or `maintenance.isolatedIdleTtlSeconds`). Dirty work is retained. |
 | `DEVSPACE_SESSION_IDLE_TTL_SECONDS` | `1800` | Idle lifetime for MCP sessions before they are evicted. Active sessions self-warm via request activity; clients re-initialize freely after eviction. Bounds gateway memory growth from clients that never send DELETE. |
 | `DEVSPACE_SESSION_SWEEP_INTERVAL_SECONDS` | `60` | How often the server sweeps for idle MCP sessions. |
 
-DevSpace always removes `DEVSPACE_OAUTH_OWNER_TOKEN`, the current node bearer variable, and configured remote-node bearer names from child shell and terminal environments. It does not remove user development credentials merely because their names contain `TOKEN`, `KEY`, or `SECRET`.
+DevSpace always removes `DEVSPACE_OAUTH_OWNER_TOKEN`, the current node bearer variable, configured remote-node bearer names, and `DEVSPACE_INFRA_SECRET_NAMES` from child shell and terminal environments, and removes `DEVSPACE_GRANT_STATUS_SECRET_FILE` in standalone and gateway roles (never set it on a node). It does not remove user development credentials merely because their names contain `TOKEN`, `KEY`, or `SECRET`.
 
-## OAuth
+## Authentication and OAuth
 
-DevSpace uses a single-user OAuth approval flow.
+DevSpace validates bearer tokens as an OAuth 2.1 resource server against the central OIDC/JWKS issuer (Sky Auth), and also accepts local static API keys (`obsk_...`) minted with `devspace auth mint-key`.
 
-| Variable | Default |
-| --- | --- |
-| `DEVSPACE_OAUTH_ACCESS_TOKEN_TTL_SECONDS` | `3600` |
-| `DEVSPACE_OAUTH_REFRESH_TOKEN_TTL_SECONDS` | `2592000` |
-| `DEVSPACE_OAUTH_SCOPES` | `devspace` |
-| `DEVSPACE_OAUTH_ALLOWED_REDIRECT_HOSTS` | `chatgpt.com,localhost,127.0.0.1` |
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DEVSPACE_AUTH_ISSUER` | Sky Auth issuer | Central OIDC issuer advertised in `/.well-known/oauth-protected-resource` for new authorizations. |
+| `DEVSPACE_GRANT_STATUS_SECRET_FILE` | unset | Mode-0600 secret file used to verify Sky Auth grant liveness before webhook delivery. |
+| `DEVSPACE_OAUTH_SCOPES` | `devspace` | Comma-separated scopes; the first entry is the scope `/mcp` requires. |
+| `DEVSPACE_OAUTH_ACCESS_TOKEN_TTL_SECONDS` | `3600` | Access-token lifetime for legacy local refresh continuity. |
+| `DEVSPACE_OAUTH_REFRESH_TOKEN_TTL_SECONDS` | `2592000` | Rolling refresh-token lifetime for legacy local refresh continuity. |
+| `MCP_DEV_JWKS_URL` | unset | **Debug builds only:** loopback JWKS URL for local development (`just dev`) and parity tests. Release builds refuse this variable. |
 
-The first `DEVSPACE_OAUTH_SCOPES` entry is the scope `/mcp` requires, and it is what an authorization request that omits `scope` (or sends it empty) is granted. A redirect host outside `DEVSPACE_OAUTH_ALLOWED_REDIRECT_HOSTS` is rejected at registration with `invalid_redirect_uri`; loopback hosts are always allowed. A redirect URI with a fragment or userinfo is rejected the same way, whatever its host.
-
-On a plain-http `DEVSPACE_PUBLIC_BASE_URL` (local testing), the approval page's CSRF cookie is named `devspace-csrf` instead of `__Host-devspace-csrf`, because browsers accept the `__Host-` prefix only on a `Secure` cookie. See [Security](security.md#oauth-and-network-exposure).
-
-MCP clients discover metadata from:
+MCP clients discover the protected-resource metadata from:
 
 ```text
+/.well-known/oauth-protected-resource
 /.well-known/oauth-protected-resource/mcp
-/.well-known/oauth-authorization-server
 ```
 
-The authorization server does not implement RFC 9207: its metadata has no `authorization_response_iss_parameter_supported` field, and authorization redirects carry no `iss` parameter.
-
-The authorization-server endpoints are DevSpace's own code in `src/oauth/`; the discovery documents and `/mcp` bearer authentication use the maintained `@modelcontextprotocol/express` package. See [Security](security.md#oauth-and-network-exposure).
+New client registration (`/register`) is removed and `/authorize` refuses new local approvals. When an existing database still holds local OAuth tables from before migration, `devspace-legacy-auth` serves `/token` (refresh-token grants only) and `/revoke` so saved clients continue operating without interruption until retired, and a `401` for a recognised legacy access token whose client still holds a live refresh token points discovery at the local issuer metadata. See [Security](security.md#oauth-and-network-exposure) and `crates/devspace-legacy-auth/README.md`.
 
 ## Tool Modes
 
@@ -120,12 +123,12 @@ The authorization-server endpoints are DevSpace's own code in `src/oauth/`; the 
 | `short` | Default. Uses `read`, `edit`, `bash`, and related names. |
 | `legacy` | Uses `read_file`, `edit_file`, `run_shell`, and related names. |
 
-`DEVSPACE_TOOL_MODE` controls the tool surface.
+`DEVSPACE_TOOL_MODE` controls the tool surface in standalone mode (gateway mode always exposes the full tool set).
 
 | Value | Behavior |
 | --- | --- |
-| `minimal` | Default. Disables dedicated search and list tools. Clients use the shell tool with `rg`, `grep`, `find`, `ls`, or `tree` for inspection. |
-| `full` | Enables dedicated `grep`, `glob`, and `ls` tools. |
+| `minimal` | Standalone default. Disables dedicated search and list tools. Clients use the shell tool with `rg`, `grep`, `find`, `ls`, or `tree` for inspection. |
+| `full` | Enables dedicated `grep`, `glob`, and `ls` tools. Always active in gateway mode. |
 
 ## Tool annotation profiles
 
@@ -181,14 +184,25 @@ The two `openai/*` keys are documented by OpenAI as optional compatibility alias
 | `DEVSPACE_SKY_CUA_BIN` | Override sky-cua MCP binary path, default `<projectRoot>/bin/sky-cua-client`. |
 | `SKY_CUA_SERVICE_SOCKET_PATH` | Overrides the Sky CUA service socket. On Linux, DevSpace defaults to `$XDG_RUNTIME_DIR/sky-cua/service.sock`, using `/run/user/<uid>` when the runtime directory is unset. Elsewhere Sky CUA chooses its own default, normally `~/.cache/sky-cua/service.sock` on macOS. DevSpace also forwards `SKY_CUA_PHONE_*` and `SKY_CUA_BROWSER` unchanged. |
 | `SKY_CUA_PHONE_ALIASES` | Alias map for phone devices (`phone` default + `tablet`). Preferred: `~/.config/sky-cua/sky-cua.toml` `[phone.aliases]` as committed. |
+| `DEVSPACE_NODE_REPL_BIN` | Optional path to the isolated on-demand `node_repl` stdio bridge binary (fallback `NODE_REPL_BIN`; defaults to `~/.local/share/sky-cua/bin/node_repl` if present, otherwise `~/projects/sky-cua/bin/node_repl`). Hide with `DISABLED_CAPABILITIES=node_repl`. |
+| `DEVSPACE_NODE_REPL_CWD` | Working directory for the on-demand `node_repl` bridge. Defaults to `~/.local/share/sky-cua`. |
+| `DEVSPACE_NODE_REPL_MAX_PER_HOST` | Maximum concurrent on-demand `node_repl` sessions per host. Defaults to `12`. |
 
 Example:
 
 ```bash
 DEVSPACE_SKILL_PATHS="$HOME/.agents/skills" \
 DEVSPACE_AUTOLOAD_SKILLS="agent-monitor" \
-npx @waishnav/devspace serve
+devspace serve
 ```
+
+## Remaining JavaScript/TypeScript Components
+
+The DevSpace server runtime is a single native Rust binary. Three JS/TS components remain intentionally scoped outside the server runtime:
+
+- **Isolated `node_repl` stdio bridge** — spawned on demand only when configured and not disabled (`DISABLED_CAPABILITIES=node_repl`).
+- **React widget frontend (`src/ui/`)** — compiled with Vite and `@heliasar/mcp-ui-kit` into `dist/ui/` before building the Rust binary.
+- **Developer, verification, and release tooling** — Bun/Node scripts for `just dev` (`@heliasar/mcp-kit/dev-host`), `scripts/local-release.mjs`, TypeScript contract oracles/parity checks, and daily T3 fixture verification.
 
 ## T3 Code bridge
 
@@ -233,34 +247,23 @@ An unknown key or a value out of range fails configuration loading with an `Inva
 
 | Variable | Default |
 | --- | --- |
-| `DEVSPACE_LOG_LEVEL` | `info` |
-| `DEVSPACE_LOG_FORMAT` | `json` |
+| `DEVSPACE_LOG_LEVEL` | `info` (`silent`, `error`, `warn`, `info`, `debug`) |
+| `DEVSPACE_LOG_FORMAT` | `json` (`json` or `pretty`) |
 | `DEVSPACE_LOG_REQUESTS` | `1` |
 | `DEVSPACE_LOG_ASSETS` | `0` |
-| `DEVSPACE_LOG_TOOL_CALLS` | `1` |
-| `DEVSPACE_LOG_SHELL_COMMANDS` | `0` |
 | `DEVSPACE_TRUST_PROXY` | `loopback` when `HOST` is loopback, otherwise `0` |
 
 `DEVSPACE_TRUST_PROXY=loopback` trusts only proxies on the local machine
 (cloudflared, Tailscale serve, a local Caddy), so the client address is the
 right-most non-loopback `X-Forwarded-For` hop. `1` trusts exactly one proxy hop
 of any address; use it when the proxy runs on another host. `0` disables proxy
-trust. Per-IP OAuth rate limits (`/authorize` 10 per minute, `/token` 30 per
-minute, `/register` 20 per hour, `/revoke` 50 per 15 minutes) and logged client
-IPs follow this setting. The
-separate process-wide cap on failed owner-password approvals (20 per 15
-minutes) does not depend on client IPs and is not configurable; see
-[Security](security.md#oauth-and-network-exposure).
+trust. Logged client IPs and legacy OAuth endpoint rate limits follow this setting.
 
 Set `DEVSPACE_LOG_FORMAT=pretty` for local debugging.
-
-Set `DEVSPACE_LOG_SHELL_COMMANDS=1` only when you intentionally want command
-previews in logs.
 
 ## Env-Only Example
 
 ```bash
-DEVSPACE_OAUTH_OWNER_TOKEN="$(openssl rand -base64 32)" \
 DEVSPACE_ALLOWED_ROOTS="$HOME/personal,$HOME/work" \
 DEVSPACE_PUBLIC_BASE_URL="https://devspace.example.com" \
 DEVSPACE_WORKTREE_ROOT="$HOME/.devspace/worktrees" \
@@ -268,7 +271,7 @@ DEVSPACE_TOOL_MODE="minimal" \
 DEVSPACE_TOOL_NAMING="short" \
 DEVSPACE_ANNOTATION_PROFILE="standard" \
 DEVSPACE_WIDGETS="full" \
-npx @waishnav/devspace serve
+devspace serve
 ```
 
 The environment assignments must be part of the same command invocation, or
@@ -320,9 +323,7 @@ The Saga gateway configuration is:
 }
 ```
 
-The protected gateway environment supplies `DEVSPACE_OAUTH_OWNER_TOKEN` and
-`DEVSPACE_ASGARD_NODE_TOKEN`. The gateway sends only
-`X-DevSpace-Node-Token`; it never accepts credentials in JSON.
+The protected gateway environment supplies `DEVSPACE_ASGARD_NODE_TOKEN` (and `DEVSPACE_GRANT_STATUS_SECRET_FILE` when Sky Auth grant-status verification is enabled). The gateway sends only `X-DevSpace-Node-Token` to remote nodes; it never accepts credentials in JSON and never forwards `DEVSPACE_GRANT_STATUS_SECRET_FILE` to nodes or child processes.
 
 The Asgard node configuration is:
 
@@ -337,11 +338,16 @@ The Asgard node configuration is:
 ```
 
 The node environment must define `DEVSPACE_NODE_TOKEN`. Configuration loading
-fails on a missing node-token variable, non-HTTPS remote URLs, alias/ID collisions,
-multiple or missing canonical machines, non-loopback node binding, and
-overlapping gateway/executor state or worktree roots.
+fails on a missing node-token variable, non-HTTPS remote URLs outside designated
+Tailnet targets (`*.ts.net`, `100.64.0.0/10`, `fd7a:115c:a1e0::/48`), alias/ID
+collisions, multiple or missing canonical machines, node binding outside
+loopback or Tailnet addresses, and overlapping gateway/executor state or
+worktree roots.
 
-Remote machines hide `sky-cua` by default (`disabled_capabilities: ["sky-cua"]` or `disabledCapabilities: ["sky-cua"]`) so the phone/desktop/browser bridge stays local. To expose it for Asgard testing, set `disabled_capabilities: []` (or `disabledCapabilities: []`) on that node's config. Local machines default to enabled. `DISABLED_CAPABILITIES` on the server still applies per-session via header/query without reauth.
+Bridges (`sky-cua`, `t3`, `node_repl`) run locally in the gateway process only;
+remote machine entries never expose them. Configure `disabledCapabilities` on
+the gateway's local machine entry or `DISABLED_CAPABILITIES` (and per-session
+headers/query parameters) to hide a bridge without re-authorizing.
 
 Phone aliases are `[phone.aliases]` in `~/.config/sky-cua/sky-cua.toml` (already `phone` default + `tablet` secondary on this host). DevSpace's bridge reads tools live from `bin/sky-cua-client mcp` at startup, so definitions/descriptions stay in sync without edits.
 

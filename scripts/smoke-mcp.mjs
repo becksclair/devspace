@@ -1,16 +1,46 @@
 #!/usr/bin/env node
 // Start the built `devspace serve` against a throwaway root and call it over /mcp the way a
 // host does: open a workspace, read a file inside the root, then read one outside it.
-// Requires a build (`bun run build:check`). Usage: node scripts/smoke-mcp.mjs
+//
+// Usage:
+//   node scripts/smoke-mcp.mjs [--binary <path>]   # default: target/debug/devspace (Rust)
+//   node scripts/smoke-mcp.mjs --ts                # legacy TypeScript dist/cli.js oracle
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { parseArgs } from "node:util";
 
-const cli = resolve(import.meta.dirname, "../dist/cli.js");
+const REPO_ROOT = resolve(import.meta.dirname, "..");
+const { values } = parseArgs({
+  options: {
+    binary: { type: "string" },
+    ts: { type: "boolean", default: false },
+  },
+  strict: true,
+});
+
+if (values.ts && values.binary) {
+  throw new Error("Cannot combine --ts with --binary");
+}
+
+const useTs = values.ts;
+const target = useTs
+  ? { command: process.execPath, prefixArgs: [resolve(REPO_ROOT, "dist/cli.js")], label: "dist/cli.js" }
+  : (() => {
+      const binary = resolve(values.binary ?? join(REPO_ROOT, "target/debug/devspace"));
+      if (!existsSync(binary)) {
+        throw new Error(
+          `Rust devspace binary not found at ${binary}. Run \`just build\` (or \`bun run build:rust\`), or pass --ts for the legacy TypeScript oracle.`,
+        );
+      }
+
+      return { command: binary, prefixArgs: [], label: binary };
+    })();
+
 const work = mkdtempSync(join(tmpdir(), "devspace-smoke-"));
 const project = join(work, "project");
 mkdirSync(project);
@@ -28,7 +58,7 @@ const env = {
   PATH: process.env.PATH,
   HOME: work,
   TMPDIR: process.env.TMPDIR,
-  DISABLED_CAPABILITIES: "sky-cua,node_repl",
+  DISABLED_CAPABILITIES: "sky-cua,node_repl,t3",
   PORT: String(port),
   DEVSPACE_PUBLIC_BASE_URL: baseUrl,
   DEVSPACE_ROOTS: JSON.stringify([{ path: project, access: "read-write" }]),
@@ -37,14 +67,16 @@ const env = {
   DEVSPACE_WORKTREE_ROOT: join(work, "worktrees"),
   DEVSPACE_AGENT_DIR: join(work, "agent"),
   DEVSPACE_GLOBAL_INSTRUCTIONS_FILE: join(work, "no-global-instructions.md"),
-  DEVSPACE_OAUTH_OWNER_TOKEN: "smoke-owner-token-that-is-long-enough",
   DEVSPACE_WIDGETS: "off",
+  ...(useTs
+    ? { DEVSPACE_OAUTH_OWNER_TOKEN: "smoke-owner-token-that-is-long-enough" }
+    : { DEVSPACE_AUTH_ISSUER: "https://issuer.invalid" }),
 };
 
 let server;
 try {
   const key = mintKey();
-  server = spawn(process.execPath, [cli, "serve"], { env, stdio: ["ignore", "pipe", "pipe"] });
+  server = spawn(target.command, [...target.prefixArgs, "serve"], { env, stdio: ["ignore", "pipe", "pipe"] });
   let serverOutput = "";
   for (const stream of [server.stdout, server.stderr]) stream.on("data", (chunk) => (serverOutput += chunk));
   await waitForHealth(server, () => serverOutput);
@@ -69,7 +101,7 @@ try {
   }
 
   console.log(`read ../outside/secret.txt: refused (${outsideText})`);
-  console.log("smoke passed");
+  console.log(`smoke passed (${target.label})`);
 } finally {
   if (server) await stopServer(server);
   rmSync(work, { recursive: true, force: true });
@@ -89,7 +121,10 @@ async function stopServer(child) {
 }
 
 function mintKey() {
-  const minted = spawnSync(process.execPath, [cli, "auth", "mint-key", "--json"], { env, encoding: "utf8" });
+  const minted = spawnSync(target.command, [...target.prefixArgs, "auth", "mint-key", "--json"], {
+    env,
+    encoding: "utf8",
+  });
   if (minted.status !== 0) throw new Error(`auth mint-key failed:\n${minted.stderr}`);
 
   return JSON.parse(minted.stdout).raw_key;

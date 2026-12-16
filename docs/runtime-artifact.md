@@ -1,4 +1,6 @@
-# DevSpace runtime artifact
+# DevSpace runtime artifact (legacy Node archive)
+
+> For native Rust releases (`devspace-native/v1`) prepared with `bun run release:prepare --native node|gateway`, see [Native DevSpace Releases](native-release.md). This document describes the legacy Node `saga-service-artifact/v1` archive kept for historical Gitea workflows and rollback compatibility.
 
 `bun run package:runtime-artifact -- <full-commit>` creates
 `.artifacts/devspace-linux-amd64-<full-commit>.tar.gz` and its SHA-256 sidecar.

@@ -14,7 +14,12 @@ function resolveLockfilePath() {
 
   return join(repoRoot, "bun.lock");
 }
-const metadataPaths = [join(repoRoot, "package.json"), resolveLockfilePath(), join(repoRoot, "CHANGELOG.md")];
+const metadataPaths = [
+  join(repoRoot, "package.json"),
+  resolveLockfilePath(),
+  join(repoRoot, "CHANGELOG.md"),
+  ...[join(repoRoot, "Cargo.toml"), join(repoRoot, "Cargo.lock")].filter((path) => existsSync(path)),
+];
 const healthUrl =
   process.env.DEVSPACE_HEALTH_URL ??
   `http://127.0.0.1:${process.env.DEVSPACE_PORT ?? process.env.PORT ?? "7676"}/healthz`;

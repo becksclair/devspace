@@ -13,6 +13,7 @@ import {
   prependRelease,
   releaseNotesFromCommits,
   resolveLockfilePath,
+  updateCargoWorkspaceVersion,
   updatePackageVersions,
   withDirectoryRollback,
   withFileRollback,
@@ -21,6 +22,8 @@ import {
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const packagePath = join(repoRoot, "package.json");
 const packageLockPath = resolveLockfilePath(repoRoot);
+const cargoTomlPath = join(repoRoot, "Cargo.toml");
+const cargoLockPath = join(repoRoot, "Cargo.lock");
 const changelogPath = join(repoRoot, "CHANGELOG.md");
 const distPath = join(repoRoot, "dist");
 const backupRoot = join(repoRoot, "releases");
@@ -51,8 +54,14 @@ try {
     notes,
   });
 
-  withFileRollback([packagePath, packageLockPath, changelogPath], () => {
+  const hasCargoWorkspace = existsSync(cargoTomlPath);
+  const rollbackFiles = [packagePath, packageLockPath, changelogPath];
+  if (hasCargoWorkspace) rollbackFiles.push(cargoTomlPath);
+  if (hasCargoWorkspace && existsSync(cargoLockPath)) rollbackFiles.push(cargoLockPath);
+
+  withFileRollback(rollbackFiles, () => {
     updatePackageVersions(packagePath, packageLockPath, nextVersion);
+    if (hasCargoWorkspace) updateCargoWorkspaceVersion(cargoTomlPath, nextVersion);
     writeFileSync(changelogPath, prependRelease(changelog, section));
 
     withDirectoryRollback(distPath, backupRoot, () => {
@@ -64,6 +73,29 @@ try {
       if (result.error) throw result.error;
       if (result.status !== 0) {
         throw new Error(`Compilation failed with exit code ${result.status ?? "unknown"}`);
+      }
+
+      if (hasCargoWorkspace) {
+        // Refresh workspace member versions in Cargo.lock offline without requiring non-host crate caches.
+        const lockRefresh = spawnSync("cargo", ["update", "--workspace", "--offline"], {
+          cwd: repoRoot,
+          env: process.env,
+          stdio: ["ignore", "ignore", "inherit"],
+        });
+        if (lockRefresh.error) throw lockRefresh.error;
+        if (lockRefresh.status !== 0) {
+          throw new Error(`Cargo lockfile version sync failed with exit code ${lockRefresh.status ?? "unknown"}`);
+        }
+
+        const cargoBuild = spawnSync("cargo", ["build", "--release", "--locked", "--bin", "devspace"], {
+          cwd: repoRoot,
+          env: { ...process.env, DEVSPACE_SOURCE_COMMIT: headCommit },
+          stdio: "inherit",
+        });
+        if (cargoBuild.error) throw cargoBuild.error;
+        if (cargoBuild.status !== 0) {
+          throw new Error(`Native Rust release build failed with exit code ${cargoBuild.status ?? "unknown"}`);
+        }
       }
     });
   });
