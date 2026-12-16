@@ -18,7 +18,7 @@ use axum::{
     serve::ListenerExt,
 };
 use devspace_events::{EventStore, EventsConfig, EventsOptions, EventsRuntime, TestSeams};
-use devspace_executor::{Executor, PROTOCOL_MAJOR};
+use devspace_executor::{Executor, PROTOCOL_MAJOR, protect_process};
 use devspace_legacy_auth::{LegacyAuth, LegacyConfig};
 use mcp_kit::{
     auth::{JwtConfig, JwtVerifier, ResourceServer},
@@ -57,11 +57,14 @@ const CONNECTION_DRAIN: Duration = Duration::from_millis(750);
 
 /// Runs `devspace serve` until a signal stops it.
 pub async fn serve_standalone() -> Result<()> {
+    protect_process()?;
     run(Settings::standalone(&process_env)?, None).await
 }
 
 /// Runs `devspace gateway --config <path>` until a signal stops it.
 pub async fn serve_gateway(config: &Path) -> Result<()> {
+    // Before any secret is read. Without a local machine nothing else does this.
+    protect_process()?;
     let role = GatewayConfig::load(config)?;
     run(Settings::gateway(&process_env, &role)?, Some(role)).await
 }

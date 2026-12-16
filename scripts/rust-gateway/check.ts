@@ -1193,6 +1193,25 @@ await check("old grants: refresh, renewal, revocation, and never a word to the n
 
 // --- Stopping --------------------------------------------------------------------------------------
 
+// Root may read any process, so this needs an ordinary user, as in CI.
+if (process.platform === "linux" && process.getuid?.() !== 0) {
+  await check("linux: the environment is private, even without a local machine", async (launch) => {
+    const url = `http://127.0.0.1:${await freePort()}`;
+    const box = {
+      id: "box",
+      displayName: "Box",
+      aliases: [],
+      kind: "remote",
+      canonical: true,
+      url,
+      nodeTokenEnv: "BOX_TOKEN",
+    };
+    const gateway = await launch({ env: { BOX_TOKEN: "synthetic-box-token" }, machines: () => [box] });
+
+    assert.throws(() => readFileSync(`/proc/${gateway.server.child.pid}/environ`), { code: "EACCES" });
+  });
+}
+
 await check("stopping: running calls finish and streams end", async (launch) => {
   const gateway = await launch();
   const client = gateway.as();
