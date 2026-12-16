@@ -406,6 +406,28 @@ async function wireTests(workspaceId) {
   rmSync(large);
 }
 
+async function verifyBurstRecovery(ids) {
+  const started = Date.now();
+  await Promise.all(
+    Array.from({ length: 32 }, (_, i) => direct("read_file", { workspaceId: ids[i % ids.length], path: "note.txt" })),
+  );
+
+  // Every acknowledged read must have committed its session update already.
+  const exit = once(child, "exit");
+  child.kill("SIGKILL");
+  assert.deepEqual(await exit, [null, "SIGKILL"]);
+
+  await start();
+  const db = new Database(join(stateDir, "devspace.sqlite"), { readonly: true });
+  try {
+    const lastUsed = db.prepare("SELECT last_used_at FROM workspace_sessions WHERE id=?").pluck();
+    for (const id of ids) assert.ok(Date.parse(lastUsed.get(id)) >= started);
+    assert.equal(db.pragma("integrity_check", { simple: true }), "ok");
+  } finally {
+    db.close();
+  }
+}
+
 async function presentation(workspace, skillDiagnostics) {
   const path = "presentation.txt";
   const missing = await post(envelope("read_file", { ...workspace, path }));
@@ -549,6 +571,7 @@ async function main() {
   await wireTests(prior.workspaceId);
   console.log("Dedup, lost reply, ambiguous restart, cancellation, timeout, size and policy checks passed");
   const rust = await direct("open_workspace", { path: project, mode: "worktree" });
+  await verifyBurstRecovery([prior.workspaceId, rust.workspaceId]);
   const latencies = [];
   for (let i = 0; i < 20; i++) {
     const start = performance.now();
@@ -564,6 +587,15 @@ async function main() {
     "loopback read p50 ms",
     latencies.sort((a, b) => a - b)[10].toFixed(2),
   );
+  // Sequential requests should share the WAL until the last connection closes.
+  const wal = join(stateDir, "devspace.sqlite-wal");
+  assert.ok(existsSync(wal), "WAL disappeared between calls");
+
+  const node = child;
+  await stop();
+  assert.equal(node.exitCode, 0);
+  assert.ok(!existsSync(wal), "WAL still present after graceful shutdown");
+
   await start(true);
   assert.equal((await direct("workspace_status", { workspaceId: rust.workspaceId })).root, rust.root);
   assert.equal((await direct("close_workspace", { workspaceId: rust.workspaceId })).workspace.removed, true);
