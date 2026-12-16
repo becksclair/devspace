@@ -487,22 +487,31 @@ function watchRustBinary(): () => void {
   };
 }
 
+let exitCode = 0;
 let closing: Promise<void> | undefined;
 function shutdown(code: number): Promise<void> {
   shuttingDown = true;
+  exitCode = Math.max(exitCode, code);
   closing ??= (async () => {
-    for (const cleanup of [...terminalCleanups, ...cleanupCallbacks].reverse()) {
+    const runCleanup = async (label: string, step: () => Promise<void> | void): Promise<void> => {
       try {
-        await cleanup();
-      } catch {
-        // Continue cleanup.
+        await step();
+      } catch (error) {
+        console.error(`[dev] ${label} failed: ${error instanceof Error ? error.message : String(error)}`);
+        exitCode = Math.max(exitCode, 1);
       }
+    };
+    try {
+      for (const cleanup of [...terminalCleanups, ...cleanupCallbacks].reverse()) {
+        await runCleanup("cleanup", cleanup);
+      }
+      await runCleanup("connector stop", () => (connector ? connector.stop() : activeConnectorStop?.()));
+      activeConnectorStop = undefined;
+      await runCleanup("dev-host close", () => host.close());
+      await runCleanup("temp directory removal", () => rmSync(tempRoot, { recursive: true, force: true }));
+    } finally {
+      process.exit(exitCode);
     }
-    await (connector ? connector.stop() : activeConnectorStop?.());
-    activeConnectorStop = undefined;
-    await host.close();
-    rmSync(tempRoot, { recursive: true, force: true });
-    process.exit(code);
   })();
 
   return closing;
