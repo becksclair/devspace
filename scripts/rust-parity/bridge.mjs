@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Synthetic stdio peers. No desktop access or code evaluation.
 import { createInterface } from "node:readline";
+import { appendFileSync } from "node:fs";
 import { skyTools } from "./sky.mjs";
 
 const sky = process.argv[2] === "mcp";
@@ -25,6 +26,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === "tools/list") {
     result = { tools };
   } else if (method === "tools/call" && tools.some((tool) => tool.name === params.name)) {
+    if (process.env.PARITY_CALLS) appendFileSync(process.env.PARITY_CALLS, params.name + "\n");
     if (params.name === "js_reset") calls = 0;
     const structuredContent = sky ? { request: params.arguments } : { calls: params.name === "js" ? ++calls : calls };
     result = { content: [{ type: "text", text: sky ? "fixture devices" : String(calls) }], structuredContent };

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { skyTools } from "./sky.mjs";
-import { client } from "./wire.mjs";
+import { assertOwner, client, holdStream } from "./wire.mjs";
 
-export async function discovery({ origin, tokens, issuer }, report) {
+async function protectedResource({ origin, issuer }, native) {
   const metadataUrl = origin + "/.well-known/oauth-protected-resource/mcp";
   for (const headers of [{}, { authorization: "Bearer invalid-fixture-token" }]) {
     const response = await fetch(origin + "/mcp", { headers, redirect: "error", signal: AbortSignal.timeout(3000) });
@@ -16,40 +16,83 @@ export async function discovery({ origin, tokens, issuer }, report) {
   const metadata = await fetch(metadataUrl, { redirect: "error", signal: AbortSignal.timeout(3000) });
   assert.equal(metadata.status, 200);
 
-  const { authorization_servers, ...resource } = await metadata.json();
+  const discoveryDocument = await metadata.json();
+  const root = await fetch(origin + "/.well-known/oauth-protected-resource", {
+    redirect: "error",
+    signal: AbortSignal.timeout(3000),
+  });
+  assert.equal(root.status, native ? 200 : 404);
+
+  if (native) assert.deepEqual(await root.json(), discoveryDocument);
+  else await root.body?.cancel();
+  const { authorization_servers, bearer_methods_supported, ...resource } = discoveryDocument;
   assert.deepEqual(authorization_servers, [issuer]);
+  assert.deepEqual(bearer_methods_supported, native ? ["header"] : undefined);
   assert.equal(resource.resource, origin + "/mcp");
   assert.deepEqual(resource.scopes_supported, ["devspace"]);
 
-  report.resource = resource;
+  return resource;
+}
+
+const protocol = { "mcp-protocol-version": "2026-07-28" };
+
+export async function discovery(fixture, report) {
+  const { origin, tokens, issue } = fixture;
+  const native = Boolean(issue);
+  report.resource = await protectedResource(fixture, native);
 
   const api = client(origin, tokens[0]);
-  const stateless = (method, headers = {}) =>
-    api.send(method, {}, { headers: { "mcp-protocol-version": "2026-07-28", "mcp-method": method, ...headers } });
+  const stateless = (method, params = {}, headers = {}) =>
+    api.send(method, params, { headers: { ...protocol, "mcp-method": method, ...headers } });
   report.discover = await stateless("server/discover");
   assert.equal(report.discover.result.cacheScope, "private");
+  assert.deepEqual(await api.send("server/discover"), report.discover);
+
+  const ui = await stateless("server/discover", {
+    _meta: {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities": {
+        extensions: {
+          "io.modelcontextprotocol/events": {},
+          "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] },
+        },
+      },
+    },
+  });
+  assert.deepEqual(ui, report.discover);
+  assert.deepEqual(report.discover.result.capabilities.extensions["io.modelcontextprotocol/events"], {});
+
+  const get = await fetch(origin + "/mcp", {
+    headers: { authorization: "Bearer " + tokens[0], ...protocol },
+    redirect: "error",
+    signal: AbortSignal.timeout(3000),
+  });
+  await get.body?.cancel();
+  assert.equal(get.status, 405);
+  assert.equal(get.headers.get("allow"), "POST");
 
   report.events = await stateless("events/list");
+  assert.equal(report.events.result.resultType, native ? "complete" : undefined);
+
+  delete report.events.result.resultType;
   assert.deepEqual(report.events.result.events.map((event) => event.name).sort(), [
     "t3.inbox_activity",
     "t3.thread_activity",
   ]);
 
-  report.hidden = await stateless("server/discover", { "x-disabled-capabilities": "t3" });
+  report.hidden = await stateless("server/discover", {}, { "x-disabled-capabilities": "t3" });
   assert.equal(report.hidden.status, 400);
 
-  const mismatch = await api.send(
-    "events/subscribe",
-    { name: "t3.inbox_activity" },
-    {
-      headers: {
-        "mcp-protocol-version": "2026-07-28",
-        "mcp-method": "events/subscribe",
-        "mcp-name": "t3.thread_activity",
-      },
-    },
-  );
-  assert.deepEqual([mismatch.status, mismatch.error.code], issuer === origin + "/" ? [200, -32043] : [400, -32020]);
+  const subscription = { name: "t3.inbox_activity" };
+  const mismatch = await stateless("events/subscribe", subscription, { "mcp-name": "t3.thread_activity" });
+  assert.deepEqual([mismatch.status, mismatch.error.code], native ? [400, -32020] : [200, -32043]);
+
+  const missingName = await stateless("events/subscribe", subscription);
+  assert.deepEqual([missingName.status, missingName.error.code], native ? [400, -32020] : [200, -32602]);
+
+  const missingMethod = await api.send("events/list", {}, { headers: protocol });
+  if (native) assert.deepEqual([missingMethod.status, missingMethod.error.code], [404, -32601]);
+  else assert.deepEqual(missingMethod, report.events);
 
   report.noSession = await api.send("tools/list");
   assert.equal(report.noSession.status, 400);
@@ -78,7 +121,7 @@ function index({ tools }) {
   return byName;
 }
 
-export async function catalog({ origin, tokens }, api, report) {
+export async function catalog({ origin, tokens, issue }, api, report) {
   const tools = index(await api.request("tools/list"));
   assert.deepEqual(report.tools, tools);
 
@@ -94,8 +137,20 @@ export async function catalog({ origin, tokens }, api, report) {
   assert.equal(Object.keys(tools).length, 98);
   assert.equal(skyTools.length, 41);
 
-  for (const tool of skyTools)
+  for (const tool of skyTools) {
     assert.equal(tools[tool.name].annotations.readOnlyHint, tool.annotations.readOnlyHint, tool.name);
+    assert.equal(tools[tool.name].description, tool.description);
+
+    const schema = report.tools[tool.name].inputSchema;
+    // The fixture uses keywords shared by the default dialect and draft 2020-12.
+    if (issue && !("$schema" in schema)) schema.$schema = "https://json-schema.org/draft/2020-12/schema";
+    if (schema.properties.point) {
+      const { point } = schema.properties;
+      if (issue && !("additionalProperties" in point)) point.additionalProperties = {};
+    }
+    if (schema.properties.surface)
+      assert.equal(schema.properties.surface.description, tool.inputSchema.properties.surface.description);
+  }
   const disabled = client(origin, tokens[0]);
   report.disabled = await disabled.initialize(
     { headers: { "x-disabled-capabilities": "sky-cua" }, query: "?disabled_capabilities=t3" },
@@ -129,6 +184,7 @@ export async function catalog({ origin, tokens }, api, report) {
   assert.equal(report.disabledCall.error.code, -32602);
   assert.deepEqual(index(await api.request("tools/list")), tools);
 
+  if (issue) await assertOwner(origin, disabled, tokens[1]);
   report.deleted = await disabled.send("ping", {}, { http: "DELETE" });
   assert.equal(report.deleted.status, 200);
 
@@ -209,7 +265,7 @@ export async function widget({ origin }, api, report) {
   report.html = html.replaceAll(/workspace-app-[\w-]{8}\./g, "workspace-app-<build>.");
 }
 
-export async function widgetModes({ origin, tokens, restart }, report) {
+export async function widgetModes({ origin, tokens, restart, issue }, report) {
   for (const mode of ["changes", "off"]) {
     await restart(mode);
     const api = client(origin, tokens[0]);
@@ -229,9 +285,16 @@ export async function widgetModes({ origin, tokens, restart }, report) {
     report[mode] = { tools, resources };
     if (mode === "off") {
       // One second idle TTL and one second sweep. Polling would keep the session alive.
-      await delay(2500);
-      report.evicted = await api.send("ping");
-      assert.equal(report.evicted.status, 404);
+      const held = issue && (await holdStream(origin, tokens[0]));
+      try {
+        await delay(2500);
+        report.evicted = await api.send("ping");
+        assert.equal(report.evicted.status, 404);
+
+        if (held) await held.active.request("ping");
+      } finally {
+        await held?.stream.cancel();
+      }
 
       const replacement = client(origin, tokens[0]);
       await replacement.initialize();

@@ -46,7 +46,7 @@ const actions = [
 ];
 const string = { type: "string" };
 const selectors = { session_id: string, device_id: string, alias: string };
-const surface = { type: "string", enum: ["phone", "browser", "desktop"] };
+const surface = { type: "string", enum: ["phone", "browser", "desktop"], description: "Choose a fixture surface." };
 function schema(name) {
   if (name === "list_resources")
     return { properties: { surface, resource: string, target: string }, required: ["surface", "resource"] };

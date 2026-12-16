@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { until } from "./fixture.mjs";
-import { client } from "./wire.mjs";
+import { assertOwner, client } from "./wire.mjs";
 
 async function call(api, name, args = {}, expectError = false) {
   const result = await api.request("tools/call", { name, arguments: args });
@@ -11,12 +11,20 @@ async function call(api, name, args = {}, expectError = false) {
   return result;
 }
 
-export async function workspace({ project, home }, api, report) {
+export async function workspace({ project, home, issue }, api, report) {
   report.open = await call(api, "open_workspace", { path: project, machine: "here" });
   const { workspaceId, machine, agentsFiles } = report.open.structuredContent;
   assert.ok(workspaceId);
   assert.equal(machine.id, "local");
   assert.ok(agentsFiles.some((file) => file.content.includes("Use synthetic data only.")));
+
+  for (const view of [report.open.structuredContent, report.open._meta.card]) {
+    const { runtime } = view.capabilities;
+    const shared = ["DEVSPACE_OAUTH_OWNER_TOKEN"];
+    assert.deepEqual(runtime.filteredSecretNames, issue ? ["DEVSPACE_GRANT_STATUS_SECRET_FILE", ...shared] : shared);
+
+    runtime.filteredSecretNames = shared;
+  }
 
   const run = (name, args, expectError) => call(api, name, { workspaceId, ...args }, expectError);
   report.read = await run("read", { path: "note.txt" });
@@ -47,6 +55,9 @@ export async function workspace({ project, home }, api, report) {
   assert.equal(report.shell.content[0].text, "done");
 
   report.missing = await run("read", { path: "missing.txt" }, true);
+  assert.equal(report.missing._meta.card.isError, issue ? true : undefined);
+
+  delete report.missing._meta.card.isError;
   report.activity = await run("workspace_activity", { limit: 2 });
   const [start, end] = report.activity.structuredContent.events;
   assert.equal(start.operationId, end.operationId);
@@ -91,6 +102,59 @@ export async function bridges({ origin, tokens }, api, report) {
     report.repl.map((reply) => reply.structuredContent.calls),
     [1, 2, 1, 0, 1],
   );
+}
+
+// Required is a set. Check the effect of omitting each member before comparing the four reordered lists.
+const pairedInputs = [
+  ["t3_thread_organize", "action", { action: "pin" }],
+  ["t3_thread_update", "action", { action: "rename", title: "Renamed", clientRequestId: "fixture" }],
+  ["link_pull_requests", "urls", { urls: ["https://example.invalid/fixture"] }],
+  ["unlink_pull_requests", "states", { states: ["closed"] }],
+];
+
+export async function forms({ fake, bridgeCalls }, api, report) {
+  for (const [name, args] of [
+    ["phone_storage", { limit: 1 }],
+    ["phone_storage", { limit: Number.MAX_SAFE_INTEGER }],
+    ["browser_input", { urls: ["about:blank"] }],
+    ["observe", { include_accessibility: true }],
+    ["desktop_action", { point: { x: 1, y: 2, extra: "kept" } }],
+  ]) {
+    const result = await call(api, name, { ...args, unknown: "dropped" });
+    assert.deepEqual(result.structuredContent.request, args, name);
+  }
+  const recorded = () => readFileSync(bridgeCalls, "utf8");
+  assert.ok(recorded().includes("js\n") && recorded().includes("list_resources\n"));
+
+  const invalid = {
+    required: ["list_resources", { surface: "phone" }],
+    enum: ["list_resources", { resource: "devices", surface: "bogus" }],
+    minimum: ["phone_storage", { limit: 0 }],
+    integer: ["phone_storage", { limit: 1.5 }],
+    overflow: ["phone_storage", { limit: 2 ** 53 }],
+    array: ["browser_input", { urls: [22] }],
+    boolean: ["observe", { include_accessibility: "yes" }],
+    js: ["js", { code: 23 }],
+  };
+  for (const [name, key, args] of pairedInputs) {
+    const required = report.tools[name].inputSchema.required;
+    assert.deepEqual(required.sort(), ["threadId", key].sort());
+
+    invalid[name + ".threadId"] = [name, args];
+    invalid[name + "." + key] = [name, { threadId: "fixture" }];
+  }
+  report.forms = {};
+  for (const [label, [name, args]] of Object.entries(invalid)) {
+    const before = recorded();
+    const count = fake.calls.length;
+    const result = await api.request("tools/call", { name, arguments: args });
+    report.forms[label] = {
+      validation:
+        result.isError === true &&
+        result.content[0]?.text.startsWith(`Input validation error: Invalid arguments for tool ${name}: `),
+      forwarded: recorded() !== before || fake.calls.length !== count,
+    };
+  }
 }
 
 // Both representations are part of the T3 contract. Compare JSON structurally, including the text mirror.
@@ -215,6 +279,17 @@ export async function resume({ origin, tokens, fake, restart }, api, report, wor
   assert.deepEqual(report.initial.structuredContent, report.review.structuredContent);
 
   report.close = await call(fresh, "close_workspace", { workspaceId });
+
+  // Exercise the same forms with both required fields, after the reader checks.
+  for (const [name, , fields] of pairedInputs) {
+    const args = { threadId, ...fields };
+    const before = fake.calls.length;
+    report[name] = await t3(fresh, name, args);
+    assert.deepEqual(
+      fake.calls.slice(before).map(({ tool, args }) => ({ tool, args })),
+      [{ tool: name, args }],
+    );
+  }
 }
 
 // A refreshed token for one grant must continue the same reader. A second grant starts fresh.
@@ -247,6 +322,8 @@ export async function identity({ origin, issue }, threadId) {
   ]) {
     const reader = client(origin, issue({ grant_id }));
     await reader.initialize();
+    if (grant_id === "grant-a" && expected)
+      await assertOwner(origin, reader, issue({ grant_id: "grant-b" }), issue({ grant_id }));
     await inbox(reader, threadId, expected);
   }
 }

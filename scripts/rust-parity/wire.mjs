@@ -97,3 +97,34 @@ export function client(origin, token) {
     },
   };
 }
+
+export async function assertOwner(origin, owner, otherToken, renewedToken) {
+  const headers = { "mcp-session-id": owner.session, "mcp-protocol-version": version };
+  const other = client(origin, otherToken);
+  for (const http of ["GET", "POST", "DELETE"]) {
+    const reply = await other.send("tools/list", {}, { http, headers });
+    assert.equal(reply.status, 404, http);
+    assert.deepEqual(reply.error, { code: -32000, message: "Unknown MCP session" }, http);
+  }
+  await owner.request("ping");
+  if (renewedToken) await client(origin, renewedToken).request("ping", {}, { headers });
+}
+
+export async function holdStream(origin, token) {
+  const active = client(origin, token);
+  await active.initialize();
+  const response = await fetch(origin + "/mcp", {
+    redirect: "error",
+    signal: AbortSignal.timeout(10000),
+    headers: {
+      accept: "text/event-stream",
+      authorization: "Bearer " + token,
+      "mcp-session-id": active.session,
+      "mcp-protocol-version": version,
+    },
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /^text\/event-stream/);
+
+  return { active, stream: response.body };
+}

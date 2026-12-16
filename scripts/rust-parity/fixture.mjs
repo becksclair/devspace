@@ -53,6 +53,7 @@ export async function withGateway(reference, binary, run) {
   const origin = `http://127.0.0.1:${port}`;
   const env = {
     HOME: home,
+    PARITY_CALLS: join(home, "bridge.calls"),
     TMPDIR: home,
     XDG_RUNTIME_DIR: home,
     PATH: [dirname(process.execPath), process.env.PATH].join(":"),
@@ -157,6 +158,7 @@ export async function withGateway(reference, binary, run) {
       origin,
       home,
       project,
+      bridgeCalls: env.PARITY_CALLS,
       fake,
       tokens,
       restart,

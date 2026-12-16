@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { resolve } from "node:path";
 import { withGateway } from "./fixture.mjs";
 import { discovery, catalog, widget, widgetModes } from "./catalog.mjs";
-import { workspace, bridges, events, resume, identity } from "./scenarios.mjs";
+import { workspace, bridges, forms, events, resume, identity } from "./scenarios.mjs";
 
 function normalize(report, { origin, home }) {
   const ids = new Map();
@@ -43,6 +43,7 @@ async function exercise(fixture) {
   await catalog(fixture, api, report);
   await widget(fixture, api, report);
   await bridges(fixture, api, report);
+  await forms(fixture, api, report);
   const workspaceId = await workspace(fixture, api, report);
   console.log("  workspace, review, bridges and shell cancellation passed");
   const threadId = await events(fixture, api, report);
@@ -67,6 +68,12 @@ const binary = target === "--baseline-only" ? undefined : resolve(target);
 const reference = resolve(root);
 console.log("Testing TypeScript reference");
 const baseline = await withGateway(reference, undefined, exercise);
+assert.deepEqual(baseline.discover.result.capabilities.events, {});
+assert.match(baseline.discover.result.instructions, /t3\.inbox_activity/);
+
+for (const [name, result] of Object.entries(baseline.forms)) {
+  assert.deepEqual(result, { validation: true, forwarded: false }, name);
+}
 console.log(binary ? "Testing native gateway" : "Repeating TypeScript reference with fresh state");
 const candidate = await withGateway(reference, binary, exercise);
 const differences = [];
