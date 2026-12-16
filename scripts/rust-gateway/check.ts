@@ -930,6 +930,26 @@ await check("routing: a node, across restarts of either side", async (launch) =>
 
 // --- Bridges ---------------------------------------------------------------------------------------
 
+await check("bridges: a REPL that cannot start says why", async (launch) => {
+  const refusal = { jsonrpc: "2.0", id: 0, error: { code: -32602, message: "Unsupported protocol version" } };
+  const script = new Home();
+  try {
+    const program = script.write("repl.sh", `#!/bin/sh\nread -r request\necho '${JSON.stringify(refusal)}'\n`, 0o755);
+    const gateway = await launch({ env: { DEVSPACE_NODE_REPL_BIN: program } });
+    const client = gateway.as();
+    await client.initialize();
+
+    const failed = await client.tool("js", { code: "1" });
+    assert.equal(failed.isError, true);
+    assert.equal(text(failed), "failed to connect to node_repl mcp: Unsupported protocol version");
+
+    const [logged] = gateway.logged("node_repl_unavailable");
+    assert.match(String(logged?.error), /Unsupported protocol version/);
+  } finally {
+    script.remove();
+  }
+});
+
 await check("bridges: one REPL per session, one Sky CUA for all, and no secrets", async (launch) => {
   const gateway = await launch({ env: { DEVSPACE_NODE_REPL_MAX_PER_HOST: "2" } });
   const [one, two, three] = [gateway.as(), gateway.as(), gateway.as()];

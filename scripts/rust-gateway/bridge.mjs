@@ -31,7 +31,11 @@ const tools = sky
     ]
   : ["js", "js_reset", "js_add_node_module_dir"].map((name) => ({ name, inputSchema: object() }));
 
-const reply = (id, result) => console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
+/** The newest version with an `initialize` handshake. Like the real REPL, this one refuses newer ones. */
+const NEWEST_HANDSHAKE = "2025-11-25";
+
+const send = (message) => console.log(JSON.stringify({ jsonrpc: "2.0", ...message }));
+const reply = (id, result) => send({ id, result });
 let calls = 0;
 for await (const line of createInterface({ input: process.stdin })) {
   const { id, method, params } = JSON.parse(line);
@@ -40,6 +44,11 @@ for await (const line of createInterface({ input: process.stdin })) {
 
   if (method === "initialize") {
     const { protocolVersion } = params;
+    if (!sky && protocolVersion > NEWEST_HANDSHAKE) {
+      send({ id, error: { code: -32602, message: "Unsupported protocol version" } });
+      continue;
+    }
+
     reply(id, { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: "fixture", version: "1" } });
   } else if (method === "tools/list") {
     reply(id, { tools });

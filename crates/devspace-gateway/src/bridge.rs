@@ -8,14 +8,14 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use rmcp::{
     RoleClient, ServiceError, ServiceExt,
     model::{
         CallToolRequest, CallToolRequestParams, ClientCapabilities, ClientConfig, ClientRequest,
-        Implementation, ServerResult, Tool,
+        Implementation, ProtocolVersion, ServerResult, Tool,
     },
-    service::{PeerRequestOptions, RunningService},
+    service::{ClientInitializeError, PeerRequestOptions, RunningService},
     transport::TokioChildProcess,
 };
 use serde_json::{Map, Value, json};
@@ -41,13 +41,18 @@ struct Bridge {
 impl Bridge {
     async fn start(name: &str, mut command: Command) -> Result<Self> {
         command.stderr(Stdio::inherit()).kill_on_drop(true);
+        // rmcp offers its latest version by default, which has no `initialize`
+        // any more. The real REPL refuses it.
         let client = ClientConfig::new(
             ClientCapabilities::default(),
             Implementation::new(name, "1.0.0"),
-        );
-        let connect = async { Ok(client.serve(TokioChildProcess::new(command)?).await?) };
+        )
+        .with_protocol_version(ProtocolVersion::LATEST_WITH_INITIALIZE);
+        let connect = client.serve(TokioChildProcess::new(command)?);
         match tokio::time::timeout(TIMEOUT, connect).await {
-            Ok(client) => client.map(|client| Self { client }),
+            Ok(Ok(client)) => Ok(Self { client }),
+            Ok(Err(ClientInitializeError::JsonRpcError(error))) => bail!("{}", error.message),
+            Ok(Err(error)) => Err(error.into()),
             Err(_) => bail!("Request timed out"),
         }
     }
@@ -345,7 +350,10 @@ impl Repl {
         command.current_dir(&settings.node_repl_cwd);
         let bridge = Bridge::start("devspace-node-repl-bridge", command)
             .await
-            .context("failed to connect to node_repl mcp")?;
+            .map_err(|error| {
+                tracing::warn!(%error, "node_repl_unavailable");
+                anyhow!("failed to connect to node_repl mcp: {error}")
+            })?;
 
         let bridge = Arc::new(bridge);
         *process = Some(ReplProcess {
