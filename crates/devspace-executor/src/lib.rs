@@ -5,6 +5,8 @@ mod files;
 mod process;
 mod review;
 mod terminal;
+#[cfg(test)]
+mod touch_tests;
 mod workspace;
 
 pub use config::{Config, positive_integer};
