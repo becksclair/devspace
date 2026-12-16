@@ -306,11 +306,13 @@ impl ExecutionTarget for NodeClient {
             let call = self.call(tool, &args, &signal);
             tokio::pin!(call);
             tokio::select! {
-                result = &mut call => result,
+                // A call that starts during the stop must not reach the node.
+                biased;
                 () = self.0.stopping.cancelled() => {
                     signal.cancel();
                     call.await
                 }
+                result = &mut call => result,
             }
         }))
     }
