@@ -6,6 +6,10 @@ Run `devspace init` from your project directory. Enter the folders to expose,
 the local port and the public origin, such as `https://devspace.example`.
 Leave off `/mcp`. Press Enter to accept a default.
 
+In a terminal, `devspace` and `devspace serve` run setup if no folders are
+configured, then start the server. For unattended use, run setup first or
+set `DEVSPACE_ROOTS` or `DEVSPACE_ALLOWED_ROOTS`.
+
 Setup writes `~/.devspace/config.json` with mode 0600. Set
 `DEVSPACE_CONFIG_DIR` to choose another directory. Once roots are set, setup leaves the file
 alone unless you pass `--force`. Existing root policies and unrelated
@@ -69,13 +73,11 @@ choose supported scopes. The default is `devspace`.
 ## Check the commands
 
 The tests use a temporary home and a local issuer fixture. With Python 3
-installed, run these from the repository root.
+installed, run the command suite from the repository root.
 
 ```sh
-cargo build --locked -p devspace-cli --example operator
-python3 scripts/rust-cli/test.py target/debug/examples/operator --library
+cargo test --locked -p devspace --test commands
 ```
 
-After building the complete binary, run
-`python3 scripts/rust-cli/test.py target/debug/devspace` to include top-level
-help and version checks.
+To check an existing build, run
+`python3 scripts/rust-cli/test.py target/debug/devspace`.

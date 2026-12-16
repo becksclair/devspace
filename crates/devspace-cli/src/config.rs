@@ -100,6 +100,18 @@ pub fn init(args: &[String]) -> Result<()> {
     }
     ensure!(args.is_empty() || args == ["--force"], "{USAGE}");
     let (path, mut file) = read()?;
+    // Match serve's first-run check. Empty lists name no folders, while
+    // malformed policies must be repaired without losing their contents.
+    for key in ["roots", "allowedRoots"] {
+        if !file[key].is_null() {
+            let roots = file[key]
+                .as_array()
+                .with_context(|| format!("Expected an array in {key}"))?;
+            if roots.is_empty() {
+                file.as_object_mut().unwrap().remove(key);
+            }
+        }
+    }
     if args.is_empty() && (!file["roots"].is_null() || !file["allowedRoots"].is_null()) {
         println!(
             "DevSpace is already configured at {}. Run devspace init --force to update it.",

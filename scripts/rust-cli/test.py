@@ -3,6 +3,8 @@
 import base64
 import hashlib
 import json
+import os
+import pty
 import selectors
 import sqlite3
 import stat
@@ -19,9 +21,6 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 BINARY = Path(sys.argv.pop(1)).resolve()
-LIBRARY_ONLY = "--library" in sys.argv
-if LIBRARY_ONLY:
-    sys.argv.remove("--library")
 RESOURCE = "https://devspace.example/mcp"
 LEGACY = "fixture-old-owner"
 ACCESS = "fixture-access"
@@ -116,13 +115,61 @@ class Commands(unittest.TestCase):
             self.assertEqual(result.stderr, "")
         return result.stdout
 
-    @unittest.skipIf(LIBRARY_ONLY, "Top-level dispatch belongs to the assembled binary")
     def test_dispatch(self):
         version = self.cli("--version")
         self.assertRegex(version, r"^devspace [^ ]+\n$")
         self.assertIn(version.split()[1], self.cli("doctor"))
         self.assertIn("devspace", self.cli("--help"))
         self.assertEqual(self.cli("--help"), self.cli("help"))
+        self.assertEqual(self.cli("-V"), version)
+        self.assertEqual(self.cli("-h"), self.cli("help"))
+        for command in ["node", "gateway", "unknown"]:
+            self.cli(command, error="Usage:")
+        self.cli(error="devspace init")
+        self.cli("start", error="devspace init")
+        self.cli("serve", error="devspace init")
+        self.assertFalse(self.config.exists())
+
+    def test_interactive_first_run(self):
+        # A bad environment override stops the server after setup, before binding.
+        self.env["PORT"] = "invalid"
+        master, slave = pty.openpty()
+        try:
+            os.write(master, b"~\n9191\nhttps://devspace.example\n")
+            result = subprocess.run(
+                [BINARY],
+                stdin=slave,
+                stdout=slave,
+                stderr=subprocess.PIPE,
+                text=True,
+                cwd=self.home,
+                env=self.env,
+                check=False,
+                timeout=12,
+            )
+        finally:
+            os.close(slave)
+            os.close(master)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("DevSpace setup", result.stderr)
+        self.assertIn("Invalid PORT", result.stderr)
+        self.assertEqual(private(self.config)["port"], 9191)
+        self.assertFalse(self.auth.exists())
+
+    def test_empty_roots_need_setup(self):
+        self.config.parent.mkdir()
+        for key in ["allowedRoots", "roots"]:
+            with self.subTest(key=key):
+                self.config.write_text(json.dumps({key: []}))
+                self.cli("serve", error="devspace init")
+                self.cli("init", stdin="~\n\nhttps://devspace.example\n")
+                data = private(self.config)
+                self.assertEqual(data["allowedRoots"], [str(self.home)])
+                self.assertNotIn("roots", data)
+                malformed = json.dumps({key: "invalid"})
+                self.config.write_text(malformed)
+                self.cli("init", error="Expected an array")
+                self.assertEqual(self.config.read_text(), malformed)
 
     def test_invalid_host_does_not_replace_config(self):
         self.config.parent.mkdir()
@@ -393,7 +440,9 @@ class Commands(unittest.TestCase):
             self.assertEqual(form["redirect_uri"], params["redirect_uri"])
             verifier = form["code_verifier"][0]
             challenge = (
-                base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+                base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+                .decode()
+                .rstrip("=")
             )
             self.assertEqual(params["code_challenge"], [challenge])
 
@@ -411,7 +460,9 @@ class Commands(unittest.TestCase):
         path.mkdir()
         (self.home / "mcp-tokens").symlink_to(path)
         (path / "café_x.json").write_text("old")
-        self.approve(server, "--hermes-home", ".", "--server-name", ".café/x.", "--client-name", "Example")
+        self.approve(
+            server, "--hermes-home", ".", "--server-name", ".café/x.", "--client-name", "Example"
+        )
         tokens = private(path / "café_x.json")
         self.assertEqual(tokens["refresh_token"], REFRESH)
         self.assertAlmostEqual(tokens["expires_at"], time.time() + 3600, delta=5)
