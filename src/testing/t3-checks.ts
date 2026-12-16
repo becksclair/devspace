@@ -268,6 +268,8 @@ export function checkCatalog(
     baseline?: ReadonlySet<string>;
     live?: boolean;
     webhooks?: boolean;
+    /** The gateway uses linked machines, so the tools name machines and threads can move. */
+    fleet?: boolean;
     annotationProfile?: "standard" | "trusted-owner";
   } = {},
 ): void {
@@ -276,7 +278,7 @@ export function checkCatalog(
   const added = tools.filter((tool) => !baseline.has(tool.name));
   assert.deepEqual(
     added.map((tool) => tool.name),
-    options.webhooks ? [...T3_TOOL_NAMES, ...WEBHOOK_TOOLS] : [...T3_TOOL_NAMES],
+    [...T3_TOOL_NAMES, ...(options.fleet ? ["t3_thread_move"] : []), ...(options.webhooks ? WEBHOOK_TOOLS : [])],
     "exactly the DevSpace T3 tools are exposed, in order",
   );
 
@@ -301,7 +303,8 @@ export function checkCatalog(
     }
 
     const description = tool.description ?? "";
-    assert.ok(description.endsWith(T3_GUIDANCE), `${tool.name} description must end with the shared guidance`);
+    const guided = options.fleet ? description.includes(T3_GUIDANCE) : description.endsWith(T3_GUIDANCE);
+    assert.ok(guided, `${tool.name} description must end with the shared guidance`);
     assert.doesNotMatch(
       description,
       /this thread|\binherit|\byours\b/i,
@@ -309,20 +312,22 @@ export function checkCatalog(
     );
 
     // `t3_environment_links` returns an `environmentId` and says that no tool takes one.
-    if (tool.name !== "t3_environment_links") {
+    if (!options.fleet && tool.name !== "t3_environment_links") {
       assert.doesNotMatch(
         description,
         /environmentId/,
         `${tool.name} description must not name the hidden environmentId`,
       );
     }
-    if (tool.name in EXPANSION_T3_TOOLS) checkExpansionDescription(tool.name, description);
+    if (tool.name in EXPANSION_T3_TOOLS && !(options.fleet && tool.name === "t3_environment_links"))
+      checkExpansionDescription(tool.name, description);
 
     if (options.live === false) continue;
 
     const properties = isRecord(tool.inputSchema.properties) ? tool.inputSchema.properties : {};
     const required = Array.isArray(tool.inputSchema.required) ? tool.inputSchema.required : [];
-    assert.ok(!("environmentId" in properties), `${tool.name} must not expose environmentId`);
+    const single = !options.fleet || ["t3_inbox", "t3_environment_links"].includes(tool.name);
+    assert.equal("environmentId" in properties, !single, `${tool.name} environmentId`);
 
     if ((THREAD_REQUIRED_T3_TOOLS as readonly string[]).includes(tool.name)) {
       assert.ok("threadId" in properties && required.includes("threadId"), `${tool.name} must require threadId`);

@@ -95,7 +95,7 @@ interface ProjectRow {
 }
 interface ProjectListResult {
   projects: ProjectRow[];
-  nextCursor?: number | null;
+  nextCursor?: number | string | null;
 }
 interface ThreadRow {
   threadId: string;
@@ -108,7 +108,7 @@ interface ThreadRow {
 }
 interface ThreadListResult {
   threads: ThreadRow[];
-  nextCursor?: number | null;
+  nextCursor?: number | string | null;
   total?: number;
 }
 interface SearchMatch {
@@ -221,7 +221,7 @@ interface QueueItem {
 }
 interface QueueListResult {
   items: QueueItem[];
-  nextCursor?: number | null;
+  nextCursor?: number | string | null;
 }
 
 interface ThreadUpdateResult {
@@ -553,7 +553,7 @@ function lastAssistantText(read: ThreadReadResult): string | undefined {
 
 async function findProject(ctx: ScenarioContext, name: string): Promise<ProjectRow> {
   const wanted = name.toLowerCase();
-  let cursor: number | undefined;
+  let cursor: number | string | undefined;
   for (let page = 0; page < 20; page += 1) {
     const result = await callTool<ProjectListResult>(ctx, "t3_project_list", cursor === undefined ? {} : { cursor });
     assert.ok(Array.isArray(result.projects), "t3_project_list must return a projects array");
@@ -562,7 +562,7 @@ async function findProject(ctx: ScenarioContext, name: string): Promise<ProjectR
       (project) => typeof project.title === "string" && project.title.toLowerCase() === wanted,
     );
     if (found) return found;
-    if (typeof result.nextCursor !== "number") break;
+    if (result.nextCursor === null || result.nextCursor === undefined) break;
 
     cursor = result.nextCursor;
   }
@@ -720,7 +720,10 @@ async function findAndRead(run: ScenarioRun): Promise<Record<string, unknown>> {
 
   const row = list.threads.find((entry) => entry.threadId === threadId);
   assert.ok(row, `t3_thread_list must include ${threadId}`);
-  assert.deepEqual(Object.keys(row).sort(), COMPACT_ROW_KEYS, "t3_thread_list rows must carry compact fields only");
+
+  // With linked machines, each row also names its own.
+  const keys = Object.keys(row).filter((key) => key !== "environmentId" && key !== "machine");
+  assert.deepEqual(keys.sort(), COMPACT_ROW_KEYS, "t3_thread_list rows must carry compact fields only");
 
   return {
     threadId,

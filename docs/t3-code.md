@@ -264,7 +264,7 @@ DEVSPACE_T3_TEST_PROVIDER=codex DEVSPACE_T3_TEST_MODEL=gpt-6.2-sol bun run test:
 
 The live and deployed suites start real agent turns, which use provider credits. Their threads are titled `DevSpace bridge check <stamp> …` and are settled and archived at the end. They also clone a small public repository into a temporary folder, register it as a project, and schedule and run a task in it; at the end they delete the task, remove the project through their own T3 client (project deletion is not exposed through DevSpace), and delete its folder and the run worktrees. The deployed suite can do this because it runs on the gateway's machine. The suites revoke every T3 session they created, fail if any remain, and fail loudly when T3 is unreachable. They schedule a task in a project that has no default model of its own, so T3's settings must hold a default model; without one that check fails with `Project … has no default model`, which is a setup failure and not contract drift.
 
-The deployed suite revokes its access token after each run. It keeps the OAuth client and a reusable refresh token in `~/.local/state/devspace/t3-deployed-check.json`. Keep that file private.
+The deployed suite runs on the gateway's own machine. It mints a static key named `t3-deployed-check` for two hours and revokes it after the run.
 
 ## Troubleshooting
 
