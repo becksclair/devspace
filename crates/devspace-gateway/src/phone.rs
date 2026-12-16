@@ -152,6 +152,7 @@ pub fn clean_arguments(tool: &str, args: Map<String, Value>) -> Map<String, Valu
                 "surface",
                 "resource",
                 "include_system",
+                "include_mdns",
                 "filter",
                 "limit",
                 "query",
@@ -171,6 +172,24 @@ pub fn clean_arguments(tool: &str, args: Map<String, Value>) -> Map<String, Valu
                     "use_device_coordinates",
                     "x",
                     "y",
+                ],
+                "long_press" => &[
+                    "operation",
+                    "appshot_id",
+                    "phone_snapshot_id",
+                    "use_device_coordinates",
+                    "x",
+                    "y",
+                    "duration_ms",
+                ],
+                "double_tap" => &[
+                    "operation",
+                    "appshot_id",
+                    "phone_snapshot_id",
+                    "use_device_coordinates",
+                    "x",
+                    "y",
+                    "interval_ms",
                 ],
                 "swipe" => &[
                     "operation",
@@ -332,6 +351,39 @@ mod tests {
             clean("phone_camera", json!({"surface": "phone", "lens": "front"})),
             json!({"lens": "front"}),
         );
+    }
+
+    #[test]
+    fn gestures_keep_their_point_and_timing() {
+        for (operation, timing) in [("long_press", "duration_ms"), ("double_tap", "interval_ms")] {
+            let gesture = json!({"operation": operation, "session_id": "s", "appshot_id": "a",
+                "phone_snapshot_id": "p", "use_device_coordinates": false, "x": 0, "y": 7});
+            assert_eq!(clean("phone_pointer", gesture.clone()), gesture);
+
+            let mut timed = gesture.clone();
+            timed[timing] = json!(0);
+            assert_eq!(clean("phone_pointer", timed.clone()), timed);
+
+            let mut noisy = timed.clone();
+            noisy["serial"] = json!("r");
+            noisy["end_x"] = json!(3);
+            noisy["text"] = json!("t");
+            assert_eq!(clean("phone_pointer", noisy), timed);
+        }
+    }
+
+    #[test]
+    fn listing_phones_keeps_the_choice_to_search_the_network() {
+        let list = json!({"surface": "phone", "resource": "devices"});
+        assert_eq!(clean("list_resources", list.clone()), list);
+
+        for include in [true, false] {
+            let mut chosen = list.clone();
+            chosen["include_mdns"] = json!(include);
+            let mut noisy = chosen.clone();
+            noisy["window_id"] = json!(1);
+            assert_eq!(clean("list_resources", noisy), chosen);
+        }
     }
 
     #[test]
