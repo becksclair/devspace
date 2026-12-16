@@ -1,0 +1,2146 @@
+{
+  "tools": [
+    {
+      "name": "open_workspace",
+      "title": "Open workspace",
+      "description": "Open a local project directory as a coding workspace. Call this once per project folder and reuse the returned workspaceId. The result reports logical/canonical paths, real filesystem and Git writability, runtime capabilities, warnings, instructions, and skills. Active checkout sessions are reused unless fresh=true. Use mode=\"worktree\" to require a Git worktree or mode=\"isolated\" to create a writable worktree/clone automatically. Missing checkout directories require create=true.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Absolute path, or a leading-tilde home path such as ~/project, to a local project directory inside an allowed root."
+          },
+          "mode": {
+            "description": "Defaults to checkout. Use worktree to require a managed Git worktree. Use isolated to create a writable worktree or independent clone automatically.",
+            "type": "string",
+            "enum": [
+              "checkout",
+              "worktree",
+              "isolated"
+            ]
+          },
+          "baseRef": {
+            "description": "Git ref to base a worktree on. Only used with mode=\"worktree\". Defaults to HEAD.",
+            "type": "string"
+          },
+          "create": {
+            "description": "Defaults to false. Set true only when the requested checkout directory should be created explicitly.",
+            "type": "boolean"
+          },
+          "fresh": {
+            "description": "Checkout mode only. Set true to force a separate workspace session and review baseline instead of reusing an active checkout.",
+            "type": "boolean"
+          },
+          "machine": {
+            "description": "Gateway only: exact configured machine ID or alias. Omission selects the canonical machine.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          },
+          "canonicalRoot": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "checkout",
+              "worktree",
+              "isolated"
+            ]
+          },
+          "sourceRoot": {
+            "type": "string"
+          },
+          "worktree": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "sourceCanonicalRoot": {
+                "type": "string"
+              },
+              "strategy": {
+                "type": "string",
+                "enum": [
+                  "worktree",
+                  "clone"
+                ]
+              },
+              "baseRef": {
+                "type": "string"
+              },
+              "baseSha": {
+                "type": "string"
+              },
+              "dirtySource": {
+                "type": "boolean"
+              },
+              "detached": {
+                "type": "boolean"
+              },
+              "managed": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "path",
+              "sourceCanonicalRoot",
+              "strategy",
+              "baseRef",
+              "baseSha",
+              "dirtySource",
+              "detached",
+              "managed"
+            ],
+            "additionalProperties": false
+          },
+          "agentsFiles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "content": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path",
+                "content"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "availableAgentsFiles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "skills": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "description",
+                "path"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "skillDiagnostics": {
+            "type": "array",
+            "items": {}
+          },
+          "capabilities": {
+            "type": "object",
+            "properties": {
+              "logicalRoot": {
+                "type": "string"
+              },
+              "canonicalRoot": {
+                "type": "string"
+              },
+              "fileAccess": {
+                "type": "string",
+                "enum": [
+                  "read-only",
+                  "read-write"
+                ]
+              },
+              "mountReadOnly": {
+                "type": "boolean"
+              },
+              "git": {
+                "type": "object",
+                "properties": {
+                  "repositoryRoot": {
+                    "type": "string"
+                  },
+                  "commonDirectory": {
+                    "type": "string"
+                  },
+                  "head": {
+                    "type": "string"
+                  },
+                  "branch": {
+                    "type": "string"
+                  },
+                  "dirty": {
+                    "type": "boolean"
+                  },
+                  "worktreeAvailable": {
+                    "type": "boolean"
+                  },
+                  "cloneAvailable": {
+                    "type": "boolean"
+                  },
+                  "gitMetadataWritable": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "repositoryRoot",
+                  "commonDirectory",
+                  "head",
+                  "dirty",
+                  "worktreeAvailable",
+                  "cloneAvailable",
+                  "gitMetadataWritable"
+                ],
+                "additionalProperties": false
+              },
+              "runtime": {
+                "type": "object",
+                "properties": {
+                  "shellPath": {
+                    "type": "string"
+                  },
+                  "shellMode": {
+                    "type": "string",
+                    "enum": [
+                      "service",
+                      "login"
+                    ]
+                  },
+                  "tmux": {
+                    "type": "boolean"
+                  },
+                  "opencode": {
+                    "type": "string"
+                  },
+                  "userSystemd": {
+                    "type": "boolean"
+                  },
+                  "privilegeEscalation": {
+                    "type": "string",
+                    "enum": [
+                      "unavailable",
+                      "available",
+                      "unknown"
+                    ]
+                  },
+                  "filteredSecretNames": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "shellPath",
+                  "shellMode",
+                  "tmux",
+                  "userSystemd",
+                  "privilegeEscalation",
+                  "filteredSecretNames"
+                ],
+                "additionalProperties": false
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "logicalRoot",
+              "canonicalRoot",
+              "fileAccess",
+              "mountReadOnly",
+              "runtime",
+              "warnings"
+            ],
+            "additionalProperties": false
+          },
+          "instruction": {
+            "type": "string"
+          },
+          "machine": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "displayName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "displayName"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "workspaceId",
+          "root",
+          "canonicalRoot",
+          "mode",
+          "agentsFiles",
+          "availableAgentsFiles",
+          "skills",
+          "skillDiagnostics",
+          "capabilities",
+          "instruction"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "workspace_activity",
+      "title": "Workspace activity",
+      "description": "App-only incremental activity feed for the live DevSpace workspace card.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "afterSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 200
+          },
+          "waitMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 30000
+          }
+        },
+        "required": [
+          "workspaceId"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "seq": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "workspaceId": {
+                  "type": "string"
+                },
+                "operationId": {
+                  "type": "string"
+                },
+                "tool": {
+                  "type": "string"
+                },
+                "machine": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "displayName"
+                  ],
+                  "additionalProperties": false
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "running",
+                    "success",
+                    "error"
+                  ]
+                },
+                "label": {
+                  "type": "string"
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "type": "string"
+                },
+                "durationMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "createdAt": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "seq",
+                "workspaceId",
+                "operationId",
+                "tool",
+                "machine",
+                "status",
+                "label",
+                "startedAt",
+                "createdAt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "latestSeq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "totalOperations": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "events",
+          "latestSeq",
+          "totalOperations"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "workspace_status",
+      "title": "Workspace status",
+      "description": "Refresh and report the real filesystem, Git, shell, terminal, user-systemd, and privilege capabilities of an open workspace.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "Workspace identifier returned by open_workspace."
+          }
+        },
+        "required": [
+          "workspaceId"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "root": {
+            "type": "string"
+          },
+          "canonicalRoot": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "checkout",
+              "worktree",
+              "isolated"
+            ]
+          },
+          "capabilities": {
+            "type": "object",
+            "properties": {
+              "logicalRoot": {
+                "type": "string"
+              },
+              "canonicalRoot": {
+                "type": "string"
+              },
+              "fileAccess": {
+                "type": "string",
+                "enum": [
+                  "read-only",
+                  "read-write"
+                ]
+              },
+              "mountReadOnly": {
+                "type": "boolean"
+              },
+              "git": {
+                "type": "object",
+                "properties": {
+                  "repositoryRoot": {
+                    "type": "string"
+                  },
+                  "commonDirectory": {
+                    "type": "string"
+                  },
+                  "head": {
+                    "type": "string"
+                  },
+                  "branch": {
+                    "type": "string"
+                  },
+                  "dirty": {
+                    "type": "boolean"
+                  },
+                  "worktreeAvailable": {
+                    "type": "boolean"
+                  },
+                  "cloneAvailable": {
+                    "type": "boolean"
+                  },
+                  "gitMetadataWritable": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "repositoryRoot",
+                  "commonDirectory",
+                  "head",
+                  "dirty",
+                  "worktreeAvailable",
+                  "cloneAvailable",
+                  "gitMetadataWritable"
+                ],
+                "additionalProperties": false
+              },
+              "runtime": {
+                "type": "object",
+                "properties": {
+                  "shellPath": {
+                    "type": "string"
+                  },
+                  "shellMode": {
+                    "type": "string",
+                    "enum": [
+                      "service",
+                      "login"
+                    ]
+                  },
+                  "tmux": {
+                    "type": "boolean"
+                  },
+                  "opencode": {
+                    "type": "string"
+                  },
+                  "userSystemd": {
+                    "type": "boolean"
+                  },
+                  "privilegeEscalation": {
+                    "type": "string",
+                    "enum": [
+                      "unavailable",
+                      "available",
+                      "unknown"
+                    ]
+                  },
+                  "filteredSecretNames": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "shellPath",
+                  "shellMode",
+                  "tmux",
+                  "userSystemd",
+                  "privilegeEscalation",
+                  "filteredSecretNames"
+                ],
+                "additionalProperties": false
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "logicalRoot",
+              "canonicalRoot",
+              "fileAccess",
+              "mountReadOnly",
+              "runtime",
+              "warnings"
+            ],
+            "additionalProperties": false
+          },
+          "terminals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "terminalId": {
+                  "type": "string"
+                },
+                "workspaceId": {
+                  "type": "string"
+                },
+                "commandSummary": {
+                  "type": "string"
+                },
+                "workingDirectory": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "active",
+                    "closed",
+                    "dead"
+                  ]
+                },
+                "cols": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "rows": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "retainOnWorkspaceClose": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "lastUsedAt": {
+                  "type": "string"
+                },
+                "closedAt": {
+                  "type": "string"
+                },
+                "persistentAcrossDevspaceRestart": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "terminalId",
+                "workspaceId",
+                "commandSummary",
+                "workingDirectory",
+                "status",
+                "cols",
+                "rows",
+                "retainOnWorkspaceClose",
+                "createdAt",
+                "lastUsedAt",
+                "persistentAcrossDevspaceRestart"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "review": {
+            "type": "object",
+            "properties": {
+              "initialized": {
+                "type": "boolean"
+              },
+              "diagnostic": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "initialized"
+            ],
+            "additionalProperties": false
+          },
+          "machine": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "displayName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "displayName"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "workspaceId",
+          "root",
+          "canonicalRoot",
+          "mode",
+          "capabilities",
+          "terminals",
+          "review"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "close_workspace",
+      "title": "Close workspace",
+      "description": "Close an open workspace, stop non-retained terminals, remove its review state, and remove a clean managed checkout. Dirty managed work is retained and reported.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "Workspace identifier returned by open_workspace."
+          }
+        },
+        "required": [
+          "workspaceId"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "workspace": {
+            "type": "object",
+            "properties": {
+              "workspaceId": {
+                "type": "string"
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "checkout",
+                  "worktree",
+                  "isolated"
+                ]
+              },
+              "closed": {
+                "type": "boolean"
+              },
+              "removed": {
+                "type": "boolean"
+              },
+              "retainedPath": {
+                "type": "string"
+              },
+              "dirty": {
+                "type": "boolean"
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "workspaceId",
+              "mode",
+              "closed",
+              "removed",
+              "dirty"
+            ],
+            "additionalProperties": false
+          },
+          "terminals": {
+            "type": "object",
+            "properties": {
+              "closed": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "retained": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "closed",
+              "retained"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "workspace",
+          "terminals"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "read_file",
+      "title": "Read file",
+      "description": "Read a file inside an open workspace. Use this for file inspection instead of shell commands like cat or sed. Call open_workspace first and pass workspaceId. Use this tool to inspect relevant AGENTS.md or CLAUDE.md files listed by open_workspace before working in nested directories. If available skills were returned and a task matches one, read that skill's path before proceeding, unless its full SKILL.md was autoloaded in the DevSpace server instructions. Skill paths may be outside the workspace; only advertised SKILL.md files and files under already-loaded skill directories are readable.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "Workspace identifier returned by open_workspace."
+          },
+          "path": {
+            "type": "string",
+            "description": "File path to read, relative to the workspace root. May also be an advertised skill path from open_workspace skills."
+          },
+          "offset": {
+            "description": "1-indexed line number to start reading from.",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "limit": {
+            "description": "Maximum number of lines to read.",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "workspaceId",
+          "path"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "Model-readable result text for follow-up reasoning and plain MCP hosts."
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "multi_read",
+      "title": "Multi read",
+      "description": "Read multiple files inside an open workspace in one round-trip. Prefer this over N× read_file when you need several files. Each entry is relative to the workspace root and supports offset/limit like read_file. Call open_workspace first and pass workspaceId. Per-file allowlist and audit are applied; partial success is success.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "Workspace identifier returned by open_workspace."
+          },
+          "reads": {
+            "minItems": 1,
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "description": "File path to read, relative to the workspace root."
+                },
+                "offset": {
+                  "description": "1-indexed line number to start reading from.",
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "limit": {
+                  "description": "Maximum number of lines to read.",
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "path"
+              ]
+            },
+            "description": "Files to read (1-20). Each supports offset/limit."
+          },
+          "maxBytesPerFile": {
+            "description": "Max bytes per file before truncation (default 256000).",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 2000000
+          },
+          "maxTotalBytes": {
+            "description": "Max total bytes across all files (default 1000000).",
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 10000000
+          }
+        },
+        "required": [
+          "workspaceId",
+          "reads"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "Model-readable result text for follow-up reasoning and plain MCP hosts."
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "canonicalPath": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "ok",
+                    "error"
+                  ]
+                },
+                "content": {
+                  "type": "string"
+                },
+                "truncated": {
+                  "type": "boolean"
+                },
+                "bytes": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "error": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "path",
+                "status"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "totalBytes": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "result",
+          "results"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "write_file",
+      "title": "Write file",
+      "description": "Create or completely overwrite a file inside an open workspace. Prefer {edit} for targeted changes to existing files. Call open_workspace first and pass workspaceId.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "Workspace identifier returned by open_workspace."
+          },
+          "path": {
+            "type": "string",
+            "description": "File path to write, relative to the workspace root."
+          },
+          "content": {
+            "type": "string",
+            "description": "Complete new file content."
+          }
+        },
+        "required": [
+          "workspaceId",
+          "path",
+          "content"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "Model-readable result text for follow-up reasoning and plain MCP hosts."
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "edit_file",
+      "title": "Edit file",
+      "description": "Edit one file inside an open workspace by replacing exact text blocks. Prefer this over {write} for targeted changes. Each oldText must match a unique, non-overlapping region of the original file; merge nearby changes into one edit and keep oldText as small as possible while still unique. Call open_workspace first and pass workspaceId.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "Workspace identifier returned by open_workspace."
+          },
+          "path": {
+            "type": "string",
+            "description": "File path to edit, relative to the workspace root."
+          },
+          "edits": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "oldText": {
+                  "type": "string",
+                  "description": "Exact text to replace. Must match uniquely in the original file."
+                },
+                "newText": {
+                  "type": "string",
+                  "description": "Replacement text."
+                }
+              },
+              "required": [
+                "oldText",
+                "newText"
+              ]
+            }
+          }
+        },
+        "required": [
+          "workspaceId",
+          "path",
+          "edits"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "Model-readable result text for follow-up reasoning and plain MCP hosts."
+          },
+          "status": {
+            "type": "string",
+            "const": "applied"
+          }
+        },
+        "required": [
+          "result",
+          "status"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "show_changes",
+      "title": "Show changes",
+      "description": "Show aggregate file changes in an open workspace since the last shown checkpoint or since the workspace was opened. After you create, edit, or overwrite files, call this once when the related file changes are complete so the user can inspect the combined diff.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "Workspace identifier returned by open_workspace."
+          },
+          "since": {
+            "description": "Defaults to last_shown. Use workspace_open to compare against the initial open_workspace checkpoint.",
+            "type": "string",
+            "enum": [
+              "last_shown",
+              "workspace_open"
+            ]
+          },
+          "markReviewed": {
+            "description": "Defaults to true. When true, advances the last shown checkpoint to the current workspace state.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "workspaceId"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "Model-readable result text for follow-up reasoning and plain MCP hosts."
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "grep_files",
+      "title": "Grep files",
+      "description": "Search file contents inside an open workspace. Use this before broad reads when looking for symbols, text, or usage sites. Respects project ignore rules. Call open_workspace first and pass workspaceId.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "Workspace identifier returned by open_workspace."
+          },
+          "pattern": {
+            "type": "string",
+            "description": "Search pattern."
+          },
+          "path": {
+            "description": "Optional path or glob scope relative to the workspace root.",
+            "type": "string"
+          },
+          "include": {
+            "description": "Optional include glob.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "pattern"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "Model-readable result text for follow-up reasoning and plain MCP hosts."
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "find_files",
+      "title": "Find files",
+      "description": "Find files by glob pattern inside an open workspace. Use this to discover filenames or narrow file sets before reading. Respects project ignore rules. Call open_workspace first and pass workspaceId.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "Workspace identifier returned by open_workspace."
+          },
+          "pattern": {
+            "type": "string",
+            "description": "File glob pattern."
+          },
+          "path": {
+            "description": "Optional path scope relative to the workspace root.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "pattern"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "Model-readable result text for follow-up reasoning and plain MCP hosts."
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "list_directory",
+      "title": "List directory",
+      "description": "List a directory inside an open workspace. Use this for directory inspection before reading files. Call open_workspace first and pass workspaceId.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "Workspace identifier returned by open_workspace."
+          },
+          "path": {
+            "type": "string",
+            "description": "Directory path to list, relative to the workspace root."
+          }
+        },
+        "required": [
+          "workspaceId",
+          "path"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "Model-readable result text for follow-up reasoning and plain MCP hosts."
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "run_shell",
+      "title": "Run shell",
+      "description": "Execute a bounded non-interactive Bash command directly on the DevSpace host. Use it for inspection, targeted changes, dependency commands, quick builds/tests, git, and system commands. Prefer terminal_start for installers, substantial builds, upgrades, long test suites, or anything that should survive an MCP/network interruption. The command runs unfiltered as the DevSpace service account without a terminal or input stream. Returns combined stdout and stderr; a nonzero exit or timeout is an error.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "workspaceId": {
+            "type": "string",
+            "description": "Workspace identifier returned by open_workspace."
+          },
+          "command": {
+            "type": "string",
+            "description": "Bash command to execute directly on the DevSpace host."
+          },
+          "workingDirectory": {
+            "description": "Starting directory relative to the workspace root. Defaults to the workspace root; it does not confine the command to that directory.",
+            "type": "string"
+          },
+          "timeout": {
+            "description": "Timeout in seconds. Defaults to 30, max 300.",
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 300
+          }
+        },
+        "required": [
+          "workspaceId",
+          "command"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "description": "Model-readable result text for follow-up reasoning and plain MCP hosts."
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "terminal_start",
+      "title": "Start terminal",
+      "description": "Start a persistent terminal session in an open workspace. Prefer this for installers, substantial builds, upgrades, long test suites, interactive programs, and processes that must keep running across MCP or network interruptions. The process is detached from this MCP request and may survive DevSpace restart when user-systemd is available.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1
+          },
+          "workingDirectory": {
+            "type": "string"
+          },
+          "cols": {
+            "type": "integer",
+            "minimum": 40,
+            "maximum": 400
+          },
+          "rows": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 200
+          },
+          "shellMode": {
+            "type": "string",
+            "enum": [
+              "service",
+              "login"
+            ]
+          },
+          "retainOnWorkspaceClose": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "command"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "type": "object",
+            "properties": {
+              "terminalId": {
+                "type": "string"
+              },
+              "workspaceId": {
+                "type": "string"
+              },
+              "commandSummary": {
+                "type": "string"
+              },
+              "workingDirectory": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "closed",
+                  "dead"
+                ]
+              },
+              "cols": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "rows": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "retainOnWorkspaceClose": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "lastUsedAt": {
+                "type": "string"
+              },
+              "closedAt": {
+                "type": "string"
+              },
+              "persistentAcrossDevspaceRestart": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "terminalId",
+              "workspaceId",
+              "commandSummary",
+              "workingDirectory",
+              "status",
+              "cols",
+              "rows",
+              "retainOnWorkspaceClose",
+              "createdAt",
+              "lastUsedAt",
+              "persistentAcrossDevspaceRestart"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "terminal"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "terminal_read",
+      "title": "Read terminal",
+      "description": "Capture the current screen or bounded history from a persistent terminal session.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "terminalId": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "screen",
+              "history"
+            ]
+          },
+          "lines": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2000
+          }
+        },
+        "required": [
+          "workspaceId",
+          "terminalId"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "type": "object",
+            "properties": {
+              "terminalId": {
+                "type": "string"
+              },
+              "workspaceId": {
+                "type": "string"
+              },
+              "commandSummary": {
+                "type": "string"
+              },
+              "workingDirectory": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "closed",
+                  "dead"
+                ]
+              },
+              "cols": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "rows": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "retainOnWorkspaceClose": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "lastUsedAt": {
+                "type": "string"
+              },
+              "closedAt": {
+                "type": "string"
+              },
+              "persistentAcrossDevspaceRestart": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "terminalId",
+              "workspaceId",
+              "commandSummary",
+              "workingDirectory",
+              "status",
+              "cols",
+              "rows",
+              "retainOnWorkspaceClose",
+              "createdAt",
+              "lastUsedAt",
+              "persistentAcrossDevspaceRestart"
+            ],
+            "additionalProperties": false
+          },
+          "output": {
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "terminal",
+          "output",
+          "truncated"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "terminal_write",
+      "title": "Write terminal",
+      "description": "Send literal text, control keys, or Enter to a persistent terminal session.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "terminalId": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "keys": {
+            "maxItems": 32,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "submit": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "terminalId"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "type": "object",
+            "properties": {
+              "terminalId": {
+                "type": "string"
+              },
+              "workspaceId": {
+                "type": "string"
+              },
+              "commandSummary": {
+                "type": "string"
+              },
+              "workingDirectory": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "closed",
+                  "dead"
+                ]
+              },
+              "cols": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "rows": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "retainOnWorkspaceClose": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "lastUsedAt": {
+                "type": "string"
+              },
+              "closedAt": {
+                "type": "string"
+              },
+              "persistentAcrossDevspaceRestart": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "terminalId",
+              "workspaceId",
+              "commandSummary",
+              "workingDirectory",
+              "status",
+              "cols",
+              "rows",
+              "retainOnWorkspaceClose",
+              "createdAt",
+              "lastUsedAt",
+              "persistentAcrossDevspaceRestart"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "terminal"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "terminal_resize",
+      "title": "Resize terminal",
+      "description": "Resize a persistent terminal session.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "terminalId": {
+            "type": "string"
+          },
+          "cols": {
+            "type": "integer",
+            "minimum": 40,
+            "maximum": 400
+          },
+          "rows": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 200
+          }
+        },
+        "required": [
+          "workspaceId",
+          "terminalId",
+          "cols",
+          "rows"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "type": "object",
+            "properties": {
+              "terminalId": {
+                "type": "string"
+              },
+              "workspaceId": {
+                "type": "string"
+              },
+              "commandSummary": {
+                "type": "string"
+              },
+              "workingDirectory": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "closed",
+                  "dead"
+                ]
+              },
+              "cols": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "rows": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "retainOnWorkspaceClose": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "lastUsedAt": {
+                "type": "string"
+              },
+              "closedAt": {
+                "type": "string"
+              },
+              "persistentAcrossDevspaceRestart": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "terminalId",
+              "workspaceId",
+              "commandSummary",
+              "workingDirectory",
+              "status",
+              "cols",
+              "rows",
+              "retainOnWorkspaceClose",
+              "createdAt",
+              "lastUsedAt",
+              "persistentAcrossDevspaceRestart"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "terminal"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "terminal_status",
+      "title": "Terminal status",
+      "description": "List persistent terminals for a workspace or inspect one terminal.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "terminalId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "workspaceId"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "openWorldHint": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "terminals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "terminalId": {
+                  "type": "string"
+                },
+                "workspaceId": {
+                  "type": "string"
+                },
+                "commandSummary": {
+                  "type": "string"
+                },
+                "workingDirectory": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "active",
+                    "closed",
+                    "dead"
+                  ]
+                },
+                "cols": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "rows": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991
+                },
+                "retainOnWorkspaceClose": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "lastUsedAt": {
+                  "type": "string"
+                },
+                "closedAt": {
+                  "type": "string"
+                },
+                "persistentAcrossDevspaceRestart": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "terminalId",
+                "workspaceId",
+                "commandSummary",
+                "workingDirectory",
+                "status",
+                "cols",
+                "rows",
+                "retainOnWorkspaceClose",
+                "createdAt",
+                "lastUsedAt",
+                "persistentAcrossDevspaceRestart"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "terminals"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "terminal_close",
+      "title": "Close terminal",
+      "description": "Stop and close a persistent terminal session.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "workspaceId": {
+            "type": "string"
+          },
+          "terminalId": {
+            "type": "string"
+          },
+          "force": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "workspaceId",
+          "terminalId"
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": false,
+        "destructiveHint": true,
+        "openWorldHint": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "terminal": {
+            "type": "object",
+            "properties": {
+              "terminalId": {
+                "type": "string"
+              },
+              "workspaceId": {
+                "type": "string"
+              },
+              "commandSummary": {
+                "type": "string"
+              },
+              "workingDirectory": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "active",
+                  "closed",
+                  "dead"
+                ]
+              },
+              "cols": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "rows": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "retainOnWorkspaceClose": {
+                "type": "boolean"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "lastUsedAt": {
+                "type": "string"
+              },
+              "closedAt": {
+                "type": "string"
+              },
+              "persistentAcrossDevspaceRestart": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "terminalId",
+              "workspaceId",
+              "commandSummary",
+              "workingDirectory",
+              "status",
+              "cols",
+              "rows",
+              "retainOnWorkspaceClose",
+              "createdAt",
+              "lastUsedAt",
+              "persistentAcrossDevspaceRestart"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "terminal"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "js",
+      "title": "Node REPL js",
+      "description": "Execute JavaScript in persistent Node REPL. Use nodeRepl.write for output. Top-level var persists until js_reset.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "JavaScript source"
+          },
+          "timeout_ms": {
+            "description": "Timeout in ms",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "title": {
+            "description": "Title",
+            "type": "string"
+          }
+        },
+        "additionalProperties": {}
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "js_reset",
+      "title": "Node REPL reset",
+      "description": "Reset the persistent JS kernel and clear bindings.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {},
+        "additionalProperties": {}
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    },
+    {
+      "name": "js_add_node_module_dir",
+      "title": "Add node_modules dir",
+      "description": "Add an absolute node_modules directory to search path.",
+      "inputSchema": {
+        "type": "object",
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "Absolute path to node_modules"
+          }
+        },
+        "additionalProperties": {}
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "openWorldHint": false
+      }
+    }
+  ],
+  "withoutSkills": {
+    "description": "Read a file inside an open workspace. Use this for file inspection instead of shell commands like cat or sed. Call open_workspace first and pass workspaceId. Use this tool to inspect relevant AGENTS.md or CLAUDE.md files listed by open_workspace before working in nested directories.",
+    "path": "File path to read, relative to the workspace root."
+  },
+  "minimalShell": "Execute a bounded non-interactive Bash command directly on the DevSpace host. Use it for inspection, targeted changes, dependency commands, quick builds/tests, git, and system commands. Prefer terminal_start for installers, substantial builds, upgrades, long test suites, or anything that should survive an MCP/network interruption. The command runs unfiltered as the DevSpace service account without a terminal or input stream. In minimal tool mode, use command-line tools such as rg, find, and ls for inspection. Returns combined stdout and stderr; a nonzero exit or timeout is an error."
+}
