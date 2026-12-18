@@ -66,7 +66,7 @@ Use `DEVSPACE_ROOTS` or role JSON `roots` when a machine has path aliases or rea
 ]
 ```
 
-The configured path and every alias must exist. An alias must resolve to the same canonical directory as `path`. DevSpace preserves the logical alias for display and shell `PWD`, while file operations authorize the canonical target immediately before execution.
+Missing configured root paths and missing aliases are skipped at startup and remain unavailable rather than blocking startup. Existing non-directory roots and aliases that resolve to a different canonical directory still fail validation. DevSpace preserves each available logical alias for display and shell `PWD`, while file operations authorize the canonical target immediately before execution.
 
 A nested symlink may enter another configured root when that root grants the requested access. Undeclared canonical targets are rejected. Shell and terminal commands are not confined by root policies.
 

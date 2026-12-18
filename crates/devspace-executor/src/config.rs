@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    env, fs,
+    env, fs, io,
     path::{Component, Path, PathBuf},
 };
 
@@ -58,6 +58,7 @@ pub struct Config {
     pub(crate) state: PathBuf,
     pub(crate) trees: PathBuf,
     pub(crate) roots: Vec<Root>,
+    pub skipped_roots: Vec<PathBuf>,
     pub(crate) shell: Shell,
     pub(crate) terminals: Terminals,
     pub(crate) secrets: BTreeSet<String>,
@@ -108,6 +109,16 @@ pub(crate) fn clean(path: &Path) -> PathBuf {
 fn absolute(s: &str) -> Result<PathBuf> {
     ensure!(!s.trim().is_empty(), "Missing configuration path");
     Ok(clean(&env::current_dir()?.join(expand(s.trim()))))
+}
+
+fn resolve_existing(path: &Path, kind: &str) -> Result<Option<PathBuf>> {
+    match path.canonicalize() {
+        Ok(canonical) => Ok(Some(canonical)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => {
+            Err(error).with_context(|| format!("Cannot resolve {kind}: {}", path.display()))
+        }
+    }
 }
 
 // Resolve dangling links too. The target of a future write may be outside
@@ -198,18 +209,40 @@ impl Config {
         };
         ensure!(!policies.is_empty(), "At least one root policy is required");
         let mut roots = vec![];
+        let mut skipped_roots = vec![];
         let mut seen = BTreeSet::new();
         let mut physical = BTreeSet::new();
         for policy in policies {
             ensure!(
                 matches!(policy.access.as_str(), "read-only" | "read-write"),
-                "Invalid root access"
+                "Invalid root access for {}",
+                policy.path
             );
             let path = absolute(&policy.path)?;
-            let canonical = path.canonicalize()?;
+            let aliases: Vec<PathBuf> = policy
+                .aliases
+                .iter()
+                .map(|alias| absolute(alias))
+                .collect::<Result<_>>()?;
+            let Some(canonical) = resolve_existing(&path, "root path")? else {
+                skipped_roots.push(path);
+                continue;
+            };
             ensure!(
-                canonical.is_dir() && physical.insert(canonical.clone()),
-                "Invalid or duplicate root"
+                canonical.is_dir(),
+                "Root path is not a directory: {}",
+                path.display()
+            );
+            ensure!(
+                physical.insert(canonical.clone()),
+                "Duplicate canonical root: {} ({})",
+                path.display(),
+                canonical.display()
+            );
+            ensure!(
+                seen.insert(path.clone()),
+                "Duplicate root or alias: {}",
+                path.display()
             );
             let id = format!(
                 "root_{}",
@@ -221,14 +254,24 @@ impl Config {
                 ))[..16]
             );
             let mut logical = vec![path];
-            for alias in policy.aliases {
-                logical.push(absolute(&alias)?);
-            }
-            for item in &logical {
+            for alias in aliases {
+                let Some(alias_canonical) = resolve_existing(&alias, "root alias")? else {
+                    skipped_roots.push(alias);
+                    continue;
+                };
                 ensure!(
-                    seen.insert(item.clone()) && item.canonicalize()? == canonical,
-                    "Duplicate or invalid root alias"
+                    alias_canonical == canonical,
+                    "Root alias {} resolves to {}, not {}",
+                    alias.display(),
+                    alias_canonical.display(),
+                    canonical.display()
                 );
+                ensure!(
+                    seen.insert(alias.clone()),
+                    "Duplicate root or alias: {}",
+                    alias.display()
+                );
+                logical.push(alias);
             }
             roots.push(Root {
                 id,
@@ -314,6 +357,7 @@ impl Config {
             state,
             trees,
             roots,
+            skipped_roots,
             shell,
             terminals,
             secrets,
@@ -366,5 +410,111 @@ impl Config {
         let canonical = target(path)?;
         let policy = self.policy(&canonical, write)?;
         Ok((canonical, policy))
+    }
+}
+
+#[cfg(test)]
+mod root_tests {
+    use super::*;
+    use serde_json::json;
+    use tempfile::tempdir;
+
+    fn machine(dir: &Path, extra: Value) -> Value {
+        let mut value = json!({
+            "stateDir": dir.join("state"),
+            "worktreeRoot": dir.join("trees"),
+            "terminals": {"runtimeDir": dir.join("tmux"), "useUserSystemd": false}
+        });
+        for (k, v) in extra.as_object().unwrap() {
+            value[k] = v.clone();
+        }
+        value
+    }
+
+    #[test]
+    fn skips_missing_roots_and_aliases_without_failing() {
+        let dir = tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let existing = base.join("existing");
+        let missing = base.join("missing");
+        let missing_alias = base.join("missing-alias");
+        let good_alias = base.join("good-alias");
+        fs::create_dir(&existing).unwrap();
+        std::os::unix::fs::symlink(&existing, &good_alias).unwrap();
+
+        let cfg = Config::from_machine(
+            &machine(
+                &base,
+                json!({
+                    "roots": [
+                        {"path": missing, "access": "read-write"},
+                        {"path": existing, "aliases": [good_alias, missing_alias], "access": "read-write"}
+                    ]
+                }),
+            ),
+            &[],
+        )
+        .unwrap();
+
+        assert_eq!(cfg.roots.len(), 1);
+        assert_eq!(cfg.roots[0].canonical, existing);
+        assert_eq!(cfg.roots[0].logical, vec![existing.clone(), good_alias]);
+        assert_eq!(cfg.skipped_roots, vec![missing.clone(), missing_alias]);
+        assert!(cfg.authorize(&existing, false).is_ok());
+        assert!(cfg.authorize(&missing, false).is_err());
+
+        let empty =
+            Config::from_machine(&machine(&base, json!({"allowedRoots": [missing]})), &[]).unwrap();
+        assert!(empty.roots.is_empty());
+        assert_eq!(empty.skipped_roots, vec![missing.clone()]);
+        assert!(empty.authorize(&missing, false).is_err());
+    }
+
+    #[test]
+    fn non_missing_root_errors_include_offending_path() {
+        let dir = tempdir().unwrap();
+        let base = dir.path().canonicalize().unwrap();
+        let file = base.join("not-a-dir");
+        fs::write(&file, "x").unwrap();
+
+        let err = Config::from_machine(&machine(&base, json!({"allowedRoots": [file]})), &[])
+            .err()
+            .unwrap();
+        assert!(
+            err.to_string().contains(&file.display().to_string()),
+            "{err:#}"
+        );
+
+        let under_file = file.join("child");
+        let err = Config::from_machine(&machine(&base, json!({"allowedRoots": [under_file]})), &[])
+            .err()
+            .unwrap();
+        assert!(
+            err.to_string().contains(&under_file.display().to_string()),
+            "{err:#}"
+        );
+
+        let existing = base.join("existing");
+        let other = base.join("other");
+        let wrong_alias = base.join("wrong-alias");
+        fs::create_dir(&existing).unwrap();
+        fs::create_dir(&other).unwrap();
+        std::os::unix::fs::symlink(&other, &wrong_alias).unwrap();
+
+        let err = Config::from_machine(
+            &machine(
+                &base,
+                json!({
+                    "roots": [{"path": existing, "aliases": [wrong_alias], "access": "read-write"}]
+                }),
+            ),
+            &[],
+        )
+        .err()
+        .unwrap();
+        assert!(
+            err.to_string().contains(&wrong_alias.display().to_string()),
+            "{err:#}"
+        );
     }
 }

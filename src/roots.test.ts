@@ -131,6 +131,24 @@ try {
     () => normalizeRootPolicies([{ path: projects, aliases: [wrongAlias], access: "read-write" }]),
     /resolves to/,
   );
+
+  const missingRoot = join(root, "missing-root");
+  const missingAlias = join(root, "missing-alias");
+  const partial = normalizeRootPolicies([
+    { path: missingRoot, access: "read-write" },
+    { path: projects, aliases: [alias, missingAlias], access: "read-write" },
+  ]);
+  assert.equal(partial.length, 1);
+  assert.deepEqual(partial[0]?.logicalPaths, [projects, alias]);
+  assert.throws(() => authorizeWorkspacePath(join(missingRoot, "README.md"), partial, "read"), AccessDeniedError);
+
+  assert.deepEqual(normalizeRootPolicies([{ path: missingRoot, access: "read-write" }]), []);
+
+  const fileAsRoot = join(projects, "README.md");
+  assert.throws(
+    () => normalizeRootPolicies([{ path: fileAsRoot, access: "read-write" }]),
+    /Root policy path is not a directory/,
+  );
 } finally {
   await rm(root, { recursive: true, force: true });
 }
