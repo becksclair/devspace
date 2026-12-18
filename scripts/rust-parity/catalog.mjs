@@ -172,6 +172,25 @@ export async function catalog({ origin, tokens, issue }, api, report) {
     if (schema.properties.surface)
       assert.equal(schema.properties.surface.description, tool.inputSchema.properties.surface.description);
   }
+  if (issue) {
+    const list = report.tools.t3_thread_list;
+    const currentNote =
+      'Without `projectId` it lists all projects; only unsettled, non-subagent threads and 10 rows are returned unless asked otherwise (pass `settled: true` for settled threads or `settled: "all"` for both). Rows include `projectId` when available.';
+    const legacyNote =
+      "Without `projectId` it lists all projects; subagent threads are left out and 10 rows are returned unless asked otherwise.";
+    assert.ok(
+      list.description.includes(currentNote),
+      "native t3_thread_list documents unsettled default and projectId",
+    );
+    assert.deepEqual(list.inputSchema.properties.settled, {
+      anyOf: [{ type: "boolean" }, { type: "string", const: "all" }],
+      description:
+        'Filter by settled state. Defaults to false (unsettled threads only). Pass true for settled threads, or "all" for both.',
+    });
+
+    list.description = list.description.replace(currentNote, legacyNote);
+    list.inputSchema.properties.settled = { type: "boolean" };
+  }
   const disabled = client(origin, tokens[0]);
   report.disabled = await disabled.initialize(
     { headers: { "x-disabled-capabilities": "sky-cua" }, query: "?disabled_capabilities=t3" },

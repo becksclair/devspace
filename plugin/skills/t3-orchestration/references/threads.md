@@ -1,6 +1,6 @@
 # Thread operations
 
-**Pick the smallest read.** Follow project cursors before assuming a folder is absent. Subagents require `includeSubagents: true` in thread lists. For older messages pass `earlierPosition` as `beforePosition`. For a clipped item use its ID and `nextTextOffset` as `textOffset`. For a complete history start at `afterPosition: -1` and advance to `nextPosition` while more remain.
+**Pick the smallest read.** Follow project cursors before assuming a folder is absent. Thread lists default to unsettled threads (`settled: false`); pass `settled: true` for settled threads or `settled: "all"` for both. Subagents require `includeSubagents: true` in thread lists. For older messages pass `earlierPosition` as `beforePosition`. For a clipped item use its ID and `nextTextOffset` as `textOffset`. For a complete history start at `afterPosition: -1` and advance to `nextPosition` while more remain.
 
 **Choose a model.** Inspect with `t3_thread_configure` and just `threadId`. For a change, consult `orchestrator_capabilities` once and refresh stale results. Skip constrained providers. Map `providerInstanceId` to `modelSelection.instanceId` and the model ID to `modelSelection.model`. Use advertised options at standard speed unless asked otherwise. Verify the saved selection. Report the label and flag unavailable choices instead of substituting.
 

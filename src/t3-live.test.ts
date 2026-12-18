@@ -1723,12 +1723,14 @@ async function runLocal(stamp: string): Promise<void> {
         assert.deepEqual(Object.keys(row).sort(), [
           "link",
           "project",
+          "projectId",
           "settled",
           "status",
           "threadId",
           "title",
           "updatedAt",
         ]);
+        assert.equal(row.settled, false, "default t3_thread_list returns unsettled threads");
         assert.match(String(row.link), /^https:\/\//);
 
         const detail = await ok(harnessCall, "t3_thread_read", {
@@ -1957,8 +1959,9 @@ async function runDeployedChecks(
       for (const row of records((await ok(call, "t3_thread_list")).threads)) {
         assert.deepEqual(
           Object.keys(row).sort(),
-          ["link", "project", "settled", "status", "threadId", "title", "updatedAt", ...machine].sort(),
+          ["link", "project", "projectId", "settled", "status", "threadId", "title", "updatedAt", ...machine].sort(),
         );
+        assert.equal(row.settled, false, "default t3_thread_list returns unsettled threads");
       }
       const projects = records(resultData(await call("t3_project_list")).projects);
       assert.ok(
@@ -1980,7 +1983,9 @@ async function runDeployedChecks(
     await check("cleanup: every thread titled with the stamp is archived (through DevSpace)", async () => {
       const archivedNow = await cleanupScenarioThreads(ctx);
       if (archivedNow > 0) notes.push(`cleanup archived ${archivedNow} leftover thread(s)`);
-      const remaining = records((await ok(call, "t3_thread_list", { titleContains: stamp, limit: 100 })).threads);
+      const remaining = records(
+        (await ok(call, "t3_thread_list", { titleContains: stamp, settled: "all", limit: 100 })).threads,
+      );
       assert.deepEqual(
         remaining.map((row) => row.title),
         [],

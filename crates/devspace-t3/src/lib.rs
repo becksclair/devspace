@@ -313,6 +313,11 @@ fn shape(name: &str, args: &mut Value, local: bool) -> Result<()> {
             if args["includeSubagents"].is_null() {
                 args["includeSubagents"] = json!(false);
             }
+            if args["settled"] == "all" {
+                remove(args, &["settled"]);
+            } else if args["settled"].is_null() {
+                args["settled"] = json!(false);
+            }
             if args["limit"].is_null() {
                 args["limit"] = json!(10);
             }

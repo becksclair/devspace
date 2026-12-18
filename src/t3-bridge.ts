@@ -168,6 +168,8 @@ const SCHEDULE_DESCRIPTION =
 /** T3's own wording addresses the thread's agent ("this thread", "you will act on it yourself"). */
 const WATCH_UNTIL_DESCRIPTION =
   'How long T3 keeps the watching thread working on the watch. Omit it to keep the current value; a new watch starts at "checks". "checks": until the PR\'s checks finish. "merged": until the PR merges or closes or the watch is removed. The watch wakes the thread\'s agent either way.';
+const THREAD_LIST_SETTLED_DESCRIPTION =
+  'Filter by settled state. Defaults to false (unsettled threads only). Pass true for settled threads, or "all" for both.';
 const ACTIVE_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 const OUTCOME_BY_STATUS: Record<string, "finished" | "failed" | "stopped"> = {
   completed: "finished",
@@ -212,7 +214,7 @@ const TOOL_SPECS: Record<string, ToolSpec> = {
     title: "List T3 threads",
     readOnly: true,
     summary: "List T3 Code threads newest first, in one project or across all projects.",
-    note: "Without `projectId` it lists all projects; subagent threads are left out and 10 rows are returned unless asked otherwise.",
+    note: 'Without `projectId` it lists all projects; only unsettled, non-subagent threads and 10 rows are returned unless asked otherwise (pass `settled: true` for settled threads or `settled: "all"` for both). Rows include `projectId` when available.',
   },
   t3_thread_read: {
     title: "Read a T3 thread",
@@ -1598,6 +1600,7 @@ export class T3Bridge {
         threads: rows.map((row) => ({
           threadId: row.threadId,
           project: this.projectTitle(row.projectId),
+          ...(nonEmptyString(row.projectId) ? { projectId: row.projectId } : {}),
           title: row.title,
           status: row.status,
           ...readOnlySubagent(row),
@@ -2541,6 +2544,8 @@ function shapeArguments(name: string, input: Args): Args | string {
         args.allProjects = true;
       }
       args.includeSubagents ??= false;
+      if (args.settled === "all") delete args.settled;
+      else args.settled ??= false;
       args.limit ??= 10;
       break;
     case "t3_thread_search":
@@ -2806,6 +2811,14 @@ function trimSchema(name: string, schema: Record<string, unknown>): Record<strin
   // nothing; another tool's unknown arguments reach T3, as they do for every open schema.
   if (trimmed.additionalProperties === false) delete trimmed.additionalProperties;
   switch (name) {
+    case "t3_thread_list":
+      if (isRecord(properties.settled)) {
+        properties.settled = {
+          anyOf: [{ type: "boolean" }, { type: "string", const: "all" }],
+          description: THREAD_LIST_SETTLED_DESCRIPTION,
+        };
+      }
+      break;
     case "t3_thread_launch":
       delete properties.runtimeMode;
       delete properties.delegatedFrom;

@@ -1076,6 +1076,7 @@ await check("events: sessionless requests next to sessions", async (launch) => {
     assert.equal((await session.send("server/discover")).error?.code, -32601, "a session has nothing to discover");
     assert.ok((await session.tools()).some(({ name }) => name === "t3_list_webhooks"));
     assert.ok(!(await session.ok("t3_thread_list")).isError);
+    assert.ok(!(await session.ok("t3_thread_list", { settled: "all" })).isError);
 
     // Incomplete calls never reach T3.
     const callsBefore = fake.calls.length;
@@ -1083,6 +1084,7 @@ await check("events: sessionless requests next to sessions", async (launch) => {
       const refused = await session.tool(name, { threadId: "fixture" });
       assert.match(text(refused), /^Input validation error: Invalid arguments for tool /, name);
     }
+    assert.match(text(await session.tool("t3_thread_list", { settled: "other" })), /^Input validation error/);
     assert.match(text(await session.tool("t3_subscribe_webhook", { url: 1 })), /^Input validation error/);
     assert.equal(fake.calls.length, callsBefore);
 

@@ -96,7 +96,7 @@ export const FULL_ACCESS_SCOPES = [
 ];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-const THREAD_ROW_KEYS = ["link", "project", "settled", "status", "threadId", "title", "updatedAt"];
+const THREAD_ROW_KEYS = ["link", "project", "projectId", "settled", "status", "threadId", "title", "updatedAt"];
 const SEARCH_MATCH_KEYS = ["link", "project", "source", "threadId", "title"];
 const PROJECT_ROW_KEYS = ["projectId", "title", "workspaceRoot"];
 const READ_THREAD_KEYS = [
@@ -407,6 +407,19 @@ export function checkCatalog(
     if (tool.name === "t3_thread_wait") {
       const timeout = (properties.timeoutMs as Json | undefined)?.description;
       assert.equal(timeout, "Default 20000, max 25000.", "t3_thread_wait states the bridge's own timeout clamp");
+    }
+    if (tool.name === "t3_thread_list") {
+      const settled = properties.settled as Json | undefined;
+      assert.deepEqual(
+        settled?.anyOf,
+        [{ type: "boolean" }, { type: "string", const: "all" }],
+        "t3_thread_list settled accepts boolean or all",
+      );
+      assert.match(
+        String(settled?.description ?? ""),
+        /Defaults to false.*"all"/,
+        "t3_thread_list settled explains default and all override",
+      );
     }
   }
 }
@@ -962,10 +975,22 @@ export async function checkInboxCompleteness(call: T3Call, fake: FakeT3): Promis
 
 export async function checkListing(call: T3Call, fake: FakeT3): Promise<void> {
   const { projectId } = fake.addProject({ title: "listing-fixture", workspaceRoot: "/tmp/listing-fixture" });
+  const duplicateProject = fake.addProject({ title: "listing-fixture", workspaceRoot: "/tmp/listing-fixture-2" });
   const top = fake.addThread({
     projectId,
     title: "Listing top thread",
     messages: [{ role: "user", text: "Listing marker alpha" }],
+  });
+  const duplicateTop = fake.addThread({
+    projectId: duplicateProject.projectId,
+    title: "Listing duplicate title thread",
+    messages: [{ role: "user", text: "duplicate project" }],
+  });
+  const settledThread = fake.addThread({
+    projectId,
+    title: "Listing settled thread",
+    settled: true,
+    messages: [{ role: "user", text: "settled" }],
   });
   const child = fake.addThread({
     projectId,
@@ -974,11 +999,11 @@ export async function checkListing(call: T3Call, fake: FakeT3): Promise<void> {
     messages: [{ role: "user", text: "child" }],
   });
 
-  // B13: defaults across projects.
+  // B13: defaults across projects (unsettled non-subagents only).
   let mark = fake.calls.length;
   const all = await ok(call, "t3_thread_list");
   assert.deepEqual(forwarded(fake, "t3_thread_list", mark), [
-    { allProjects: true, includeSubagents: false, limit: 10 },
+    { allProjects: true, includeSubagents: false, settled: false, limit: 10 },
   ]);
 
   const rows = records(all.threads);
@@ -986,26 +1011,58 @@ export async function checkListing(call: T3Call, fake: FakeT3): Promise<void> {
 
   for (const row of rows) assert.deepEqual(sortedKeys(row), THREAD_ROW_KEYS, "compact list rows");
   assert.ok(!rows.some((row) => row.threadId === child.threadId), "subagent threads are left out by default");
+  assert.ok(!rows.some((row) => row.threadId === settledThread.threadId), "settled threads are left out by default");
 
   const topRow = rows.find((row) => row.threadId === top.threadId);
   assert.ok(topRow, "the new thread is listed");
   assert.equal(topRow.project, "listing-fixture");
+  assert.equal(topRow.projectId, projectId);
   assert.match(String(topRow.link), new RegExp(`^https://app\\.t3\\.codes/threads/[^/]+/${top.threadId}$`));
+
+  const duplicateRow = rows.find((row) => row.threadId === duplicateTop.threadId);
+  assert.ok(duplicateRow, "the duplicate-title project's thread is listed");
+  assert.equal(duplicateRow.project, "listing-fixture");
+  assert.equal(duplicateRow.projectId, duplicateProject.projectId);
+  assert.notEqual(duplicateRow.projectId, topRow.projectId, "projectId distinguishes duplicate project titles");
   assert.equal(typeof all.total, "number");
   assert.ok("nextCursor" in all);
 
   // B13: an explicit project is respected; explicit options pass through.
   mark = fake.calls.length;
   const scoped = await ok(call, "t3_thread_list", { projectId });
+  assert.deepEqual(forwarded(fake, "t3_thread_list", mark), [
+    { projectId, includeSubagents: false, settled: false, limit: 10 },
+  ]);
+  assert.deepEqual(
+    records(scoped.threads).map((row) => [row.threadId, row.projectId]),
+    [[top.threadId, projectId]],
+  );
+
+  mark = fake.calls.length;
+  const settledOnly = await ok(call, "t3_thread_list", { projectId, settled: true });
+  assert.deepEqual(forwarded(fake, "t3_thread_list", mark), [
+    { projectId, includeSubagents: false, settled: true, limit: 10 },
+  ]);
+  assert.deepEqual(
+    records(settledOnly.threads).map((row) => [row.threadId, row.projectId, row.settled]),
+    [[settledThread.threadId, projectId, true]],
+  );
+
+  mark = fake.calls.length;
+  const settledAndUnsettled = await ok(call, "t3_thread_list", { projectId, settled: "all" });
   assert.deepEqual(forwarded(fake, "t3_thread_list", mark), [{ projectId, includeSubagents: false, limit: 10 }]);
   assert.deepEqual(
-    records(scoped.threads).map((row) => row.threadId),
-    [top.threadId],
+    records(settledAndUnsettled.threads)
+      .map((row) => row.threadId)
+      .sort(),
+    [top.threadId, settledThread.threadId].sort(),
   );
 
   mark = fake.calls.length;
   const withChildren = await ok(call, "t3_thread_list", { projectId, includeSubagents: true, limit: 5 });
-  assert.deepEqual(forwarded(fake, "t3_thread_list", mark), [{ projectId, includeSubagents: true, limit: 5 }]);
+  assert.deepEqual(forwarded(fake, "t3_thread_list", mark), [
+    { projectId, includeSubagents: true, settled: false, limit: 5 },
+  ]);
   assert.deepEqual(
     records(withChildren.threads)
       .map((row) => row.threadId)
