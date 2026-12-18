@@ -193,6 +193,9 @@ impl Call<'_> {
     fn compact_thread(&self, row: &Value, detail: bool) -> Value {
         let mut thread = pick(row, &["threadId", "title", "status", "settled", "link"]);
         thread["project"] = self.project_title(row);
+        if !detail && let Some(id) = string(&row["projectId"]) {
+            thread["projectId"] = json!(id);
+        }
         if row["readOnly"] == true {
             thread["readOnly"] = json!(true);
             if let Some(parent) = string(&row["parentThreadId"]) {

@@ -81,3 +81,8 @@ The TypeScript router skips `terminal` and `terminals`, leaving the executor's w
 The native router maps `workspaceId` and `executorWorkspaceId` fields even inside terminal records,
 preserves ordinary result strings, and retains the reference's workspace lifecycle text substitutions.
 The gateway router tests cover these edge cases separately.
+
+`t3_thread_list` now defaults to unsettled threads (`settled: false`), accepts `settled: "all"` to
+return both settled and unsettled threads, and includes `projectId` on rows. The catalog check asserts
+the updated native `t3_thread_list` description and `settled` schema before comparing against the
+pinned `58aa049` reference.

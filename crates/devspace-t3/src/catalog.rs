@@ -286,6 +286,12 @@ fn trim_schema(name: &str, mut schema: Value) -> Value {
                 actions.retain(|a| a.as_str().is_some_and(|s| QUESTION_ACTIONS.contains(&s)));
             }
         }
+        "t3_thread_list" if props["settled"].is_object() => {
+            props["settled"] = json!({
+                "anyOf": [{"type": "boolean"}, {"type": "string", "const": "all"}],
+                "description": THREAD_LIST_SETTLED_DESCRIPTION,
+            });
+        }
         "t3_thread_launch" => remove(&mut props, LAUNCH_HIDDEN),
         "t3_project_create" => props = pick(&props, CREATE),
         "t3_project_update" => props = pick(&props, UPDATE),

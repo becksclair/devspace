@@ -65,7 +65,10 @@ Manage project deletion, machine links, workflow administration and MCP credenti
 
 ### Sending messages and following runs
 
-Pass `includeSubagents: true` to `t3_thread_list` to include subagents. When a provider runs a subagent directly,
+`t3_thread_list` defaults to unsettled, non-subagent threads across all projects (`settled: false`,
+`includeSubagents: false`, `limit: 10`), and each row includes `projectId` alongside `project` when available.
+Pass `settled: true` for settled threads, `settled: "all"` for both, and `includeSubagents: true` to include
+subagents. When a provider runs a subagent directly,
 the list row and `t3_thread_read` detail carry `readOnly: true`. T3 refuses messages to that thread with
 `thread_not_sendable`. Use its `parentThreadId` when available to message the parent instead.
 

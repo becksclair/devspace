@@ -44,6 +44,7 @@ pub(super) fn fleet_text(spec: &Spec) -> (&'static str, String) {
 pub(super) const T3_ENVIRONMENT_REJECTED_MESSAGE: &str = "environmentId is not supported: these tools act only on the T3 Code of the machine DevSpace runs on, so a thread cannot be started or reached on another machine through them. t3_environment_links only lists linked machines. To act on this machine instead, call the tool again without environmentId.";
 pub(super) const SCHEDULE_DESCRIPTION: &str = "Trigger: {type:'interval',everyMs} (everyMs at least 60000), {type:'fixed_time',timeOfDay:'HH:MM',weekdays?} (weekdays 0-6, 0 is Sunday; default every day), or {type:'once',runAt} (ISO-8601).";
 pub(super) const WATCH_UNTIL_DESCRIPTION: &str = "How long T3 keeps the watching thread working on the watch. Omit it to keep the current value; a new watch starts at \"checks\". \"checks\": until the PR's checks finish. \"merged\": until the PR merges or closes or the watch is removed. The watch wakes the thread's agent either way.";
+pub(super) const THREAD_LIST_SETTLED_DESCRIPTION: &str = "Filter by settled state. Defaults to false (unsettled threads only). Pass true for settled threads, or \"all\" for both.";
 pub(super) const THREAD_REQUIRED_TOOLS: &[&str] = &[
     "t3_pending_request",
     "t3_thread_organize",
@@ -194,7 +195,7 @@ tools! {
         title: "List T3 threads",
         read_only: true,
         summary: "List T3 Code threads newest first, in one project or across all projects.",
-        note: "Without `projectId` it lists all projects; subagent threads are left out and 10 rows are returned unless asked otherwise.",
+        note: "Without `projectId` it lists all projects; only unsettled, non-subagent threads and 10 rows are returned unless asked otherwise (pass `settled: true` for settled threads or `settled: \"all\"` for both). Rows include `projectId` when available.",
     },
     "t3_thread_read" => {
         title: "Read a T3 thread",

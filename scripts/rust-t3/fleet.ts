@@ -64,13 +64,28 @@ export async function checkFleet({ local, remote, excluded, call, catalog }: Fle
   const away = remote.addThread({ title: "Run there", projectId: copy, status: "running", updatedAt: at(2) });
   const older = local.addThread({ title: "Older", projectId: localOnly, status: "completed", updatedAt: at(3) });
   const oldest = remote.addThread({ title: "Oldest", projectId: remoteOnly, status: "completed", updatedAt: at(4) });
+  const settledRemote = remote.addThread({
+    title: "Settled there",
+    projectId: remoteOnly,
+    status: "completed",
+    settled: true,
+    updatedAt: at(5),
+  });
   const order = [running, away, older, oldest].map((thread) => thread.threadId);
   const listing = await checks.ok(call, "t3_thread_list");
   assert.deepEqual(ids(listing.threads), order);
+  assert.deepEqual(ids(listing.threads, "projectId"), [shared, copy, localOnly, remoteOnly]);
   assert.deepEqual(ids(listing.threads, "machine"), ["desk", "server", "desk", "server"]);
   assert.equal(listing.total, 4);
   assert.equal(listing.nextCursor, null);
   assert.equal(listing.partial, undefined);
+
+  const settledOnly = await checks.ok(call, "t3_thread_list", { settled: true });
+  assert.deepEqual(ids(settledOnly.threads), [settledRemote.threadId]);
+  assert.deepEqual(ids(settledOnly.threads, "projectId"), [remoteOnly]);
+
+  const allThreads = await checks.ok(call, "t3_thread_list", { settled: "all" });
+  assert.deepEqual(ids(allThreads.threads), [...order, settledRemote.threadId]);
 
   const paged: unknown[] = [];
   let cursor: unknown;

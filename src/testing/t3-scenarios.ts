@@ -100,6 +100,7 @@ interface ProjectListResult {
 interface ThreadRow {
   threadId: string;
   project?: string;
+  projectId?: string;
   title: string;
   status: string;
   settled: boolean;
@@ -326,7 +327,7 @@ interface ScenarioRun {
 const ALL_TARGETS: readonly ScenarioTargetKind[] = ["fake", "live", "deployed"];
 const NON_DEPLOYED_TARGETS: readonly ScenarioTargetKind[] = ["fake", "live"];
 const ACTIVE_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
-const COMPACT_ROW_KEYS = ["link", "project", "settled", "status", "threadId", "title", "updatedAt"];
+const COMPACT_ROW_KEYS = ["link", "project", "projectId", "settled", "status", "threadId", "title", "updatedAt"];
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
 const REQUEST_TIMEOUT_MS = 90_000;
 const WAIT_SLICE_MS = 20_000;
@@ -759,7 +760,7 @@ async function projectLifecycle(run: ScenarioRun): Promise<Record<string, unknow
   assert.equal(lastAssistantText(read), "OK");
 
   await settleThenArchive(run, threadId);
-  const list = await callTool<ThreadListResult>(ctx, "t3_thread_list", {});
+  const list = await callTool<ThreadListResult>(ctx, "t3_thread_list", { settled: "all" });
   assert.ok(Array.isArray(list.threads), "t3_thread_list must return a threads array");
   assert.ok(!list.threads.some((entry) => entry.threadId === threadId), "an archived thread must not be listed");
 
