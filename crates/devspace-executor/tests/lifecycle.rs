@@ -405,3 +405,44 @@ async fn stopping_ends_every_command_first() {
         .await;
     assert_eq!(refused.unwrap_err().to_string(), "DevSpace is stopping");
 }
+
+#[tokio::test]
+async fn executor_skips_missing_root_and_keeps_it_unavailable() {
+    let dir = tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let present = base.join("present");
+    let missing = base.join("missing");
+    fs::create_dir(&present).unwrap();
+
+    let mut c = Config::from_machine(
+        &json!({
+            "stateDir": base.join("state"),
+            "worktreeRoot": base.join("trees"),
+            "allowedRoots": [missing, present],
+            "terminals": {"runtimeDir": base.join("tmux"), "useUserSystemd": false}
+        }),
+        &[],
+    )
+    .unwrap();
+    c.skills_enabled = false;
+    c.skill_paths.clear();
+
+    let executor = Executor::new(c).unwrap();
+    let opened = call(&executor, "open_workspace", json!({"path": present})).await;
+    assert!(opened["workspaceId"].as_str().is_some());
+
+    fs::create_dir(&missing).unwrap();
+    let err = executor
+        .execute(
+            "open_workspace",
+            json!({"path": missing}),
+            "test",
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("outside configured logical roots"),
+        "{err:#}"
+    );
+}

@@ -65,6 +65,15 @@ async fn inspect() -> Result<()> {
     }
 
     let config = executor_config(&settings)?;
+    if !config.skipped_roots.is_empty() {
+        let skipped = config
+            .skipped_roots
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!("Skipped missing roots: {skipped}");
+    }
     let global = &config.global_instructions_file;
     println!(
         "Global instructions: {} ({})",

@@ -75,23 +75,27 @@ export function normalizeRootPolicies(policies: RootPolicy[]): NormalizedRootPol
 
   const logicalOwners = new Map<string, number>();
   const canonicalOwners = new Map<string, number>();
+  const normalized: NormalizedRootPolicy[] = [];
 
-  return policies.map((input, index) => {
+  for (const [index, input] of policies.entries()) {
     if (input.access !== "read-only" && input.access !== "read-write") {
       throw new Error(`Invalid root access for ${input.path}: ${String(input.access)}`);
     }
 
     const path = resolve(expandHomePath(input.path));
-    assertExistingDirectory(path, `Root policy path does not exist or is not a directory: ${input.path}`);
-    const canonicalPath = realpathSync.native(path);
-    const aliases = (input.aliases ?? []).map((alias) => resolve(expandHomePath(alias)));
+    const canonicalPath = resolveExistingDirectory(path, `Root policy path is not a directory: ${input.path}`);
+    if (!canonicalPath) continue;
 
-    for (const alias of aliases) {
-      assertExistingDirectory(alias, `Root alias does not exist or is not a directory: ${alias}`);
-      const aliasCanonical = realpathSync.native(alias);
+    const aliases: string[] = [];
+    for (const rawAlias of input.aliases ?? []) {
+      const alias = resolve(expandHomePath(rawAlias));
+      const aliasCanonical = resolveExistingDirectory(alias, `Root alias is not a directory: ${alias}`);
+      if (!aliasCanonical) continue;
       if (aliasCanonical !== canonicalPath) {
         throw new Error(`Root alias ${alias} resolves to ${aliasCanonical}, not ${canonicalPath}`);
       }
+
+      aliases.push(alias);
     }
 
     const logicalPaths = [path, ...aliases];
@@ -109,15 +113,17 @@ export function normalizeRootPolicies(policies: RootPolicy[]): NormalizedRootPol
 
     canonicalOwners.set(canonicalPath, index);
 
-    return {
+    normalized.push({
       id: rootPolicyId(path, canonicalPath, input.access),
       path,
       aliases,
       access: input.access,
       canonicalPath,
       logicalPaths,
-    };
-  });
+    });
+  }
+
+  return normalized;
 }
 
 export function configuredLogicalRoots(policies: NormalizedRootPolicy[]): string[] {
@@ -270,12 +276,20 @@ function longestCanonicalPolicy(path: string, policies: NormalizedRootPolicy[]):
     .sort((a, b) => b.canonicalPath.length - a.canonicalPath.length)[0];
 }
 
-function assertExistingDirectory(path: string, message: string): void {
+function resolveExistingDirectory(path: string, message: string): string | undefined {
+  let isDirectory: boolean;
+  let canonical: string;
   try {
-    if (!statSync(path).isDirectory()) throw new Error(message);
-  } catch {
-    throw new Error(message);
+    isDirectory = statSync(path).isDirectory();
+    canonical = isDirectory ? realpathSync.native(path) : "";
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return undefined;
+
+    throw new Error(message, { cause: error });
   }
+  if (!isDirectory) throw new Error(message);
+
+  return canonical;
 }
 
 function rootPolicyId(path: string, canonicalPath: string, access: RootAccess): string {

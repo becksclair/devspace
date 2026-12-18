@@ -85,6 +85,18 @@ impl Executor {
             "Invalid maintenance policy"
         );
         fs::create_dir_all(&config.state)?;
+        for path in &config.skipped_roots {
+            eprintln!(
+                "{}",
+                json!({
+                    "ts": now(),
+                    "level": "warn",
+                    "event": "root_skipped",
+                    "reason": "not_found",
+                    "path": path,
+                })
+            );
+        }
         let db = config.database()?;
         db.pragma_update(None, "journal_mode", "WAL")?;
         workspace::migrate(&db)?;
