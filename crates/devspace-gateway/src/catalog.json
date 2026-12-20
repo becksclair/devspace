@@ -899,6 +899,18 @@
       }
     },
     {
+      "name": "download_file",
+      "title": "Download binary file",
+      "description": "Download original bytes from the selected workspace. Decode structuredContent.dataBase64 per chunk (limit defaults to 524288 bytes). While pending, repeat with the same workspaceId, path, transferId and offset=nextOffset. Use action=status or abort with that ID. Verify the final SHA-256. Idle transfers expire after 30 minutes.",
+      "annotations": { "readOnlyHint": true, "destructiveHint": false, "openWorldHint": false }
+    },
+    {
+      "name": "upload_file",
+      "title": "Upload binary file",
+      "description": "Create a new file on the selected workspace machine. Pass a ChatGPT attachment in file (send it again for each pending chunk), or dataBase64 with final=false until the last chunk. While pending repeat with the same workspaceId, path, transferId and offset=nextOffset. Use action=status or abort with that ID. No overwrite. Idle transfers expire after 30 minutes.",
+      "annotations": { "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true }
+    },
+    {
       "name": "write_file",
       "title": "Write file",
       "description": "Create or completely overwrite a file inside an open workspace. Prefer {edit} for targeted changes to existing files. Call open_workspace first and pass workspaceId.",

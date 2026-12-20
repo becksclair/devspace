@@ -222,9 +222,8 @@ pub fn label(tool: &str, args: &Value) -> String {
         "close_workspace" => "workspace session".into(),
         "multi_read" => "batch read".into(),
         "open_workspace" => truncate(path.unwrap_or("workspace")),
-        "read_file" | "write_file" | "edit_file" | "list_directory" => {
-            truncate(path.unwrap_or(tool))
-        }
+        "read_file" | "write_file" | "edit_file" | "list_directory" | "download_file"
+        | "upload_file" => truncate(path.unwrap_or(tool)),
         _ => truncate(tool),
     }
 }

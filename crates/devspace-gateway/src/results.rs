@@ -5,7 +5,9 @@ use serde_json::{Map, Value, json};
 use crate::activity::Machine;
 
 /// Tools whose own structured output is public as it is.
-const STRUCTURED: [&str; 11] = [
+const STRUCTURED: [&str; 13] = [
+    "download_file",
+    "upload_file",
     "open_workspace",
     "workspace_status",
     "close_workspace",

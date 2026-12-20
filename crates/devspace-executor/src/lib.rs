@@ -9,6 +9,8 @@ mod review;
 mod terminal;
 #[cfg(test)]
 mod touch_tests;
+mod transfer;
+pub use transfer::{CHUNK_BYTES, TRANSFER_TOOLS, TRANSFER_VERSION, transfer_schema};
 mod workspace;
 
 pub use config::{Config, positive_integer};
@@ -52,6 +54,7 @@ struct Core {
     workspaces: Mutex<HashMap<String, Weak<WorkspaceLocks>>>,
     checkout_registration: Mutex<()>,
     terminal: Mutex<terminal::Backend>,
+    transfers: transfer::Transfers,
     edits: Mutex<()>,
     skills: Mutex<HashMap<String, discovery::Skills>>,
     stopping: CancellationToken,
@@ -85,6 +88,7 @@ impl Executor {
             "Invalid maintenance policy"
         );
         fs::create_dir_all(&config.state)?;
+        transfer::recover(&config.state)?;
         for path in &config.skipped_roots {
             eprintln!(
                 "{}",
@@ -111,6 +115,7 @@ impl Executor {
             workspaces: Mutex::default(),
             checkout_registration: Mutex::default(),
             terminal: Mutex::default(),
+            transfers: Default::default(),
             edits: Mutex::new(()),
             skills: Mutex::default(),
             stopping: CancellationToken::new(),
@@ -123,6 +128,14 @@ impl Executor {
                     eprintln!("DevSpace maintenance failed");
                 }
                 tokio::time::sleep(interval).await;
+            }
+        });
+        let weak = Arc::downgrade(&core);
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                let Some(core) = weak.upgrade() else { break };
+                core.transfers.expire();
             }
         });
         Ok(Self(core))
@@ -315,6 +328,7 @@ impl Core {
                     .unwrap()
                     .execute(&self.config, db, &w, tool, a)
             }
+            name if TRANSFER_TOOLS.contains(&name) => self.transfer(&w, name, a, cancel),
             _ => self.file_tool(&w, tool, a, cancel),
         }
     }
@@ -327,10 +341,10 @@ fn timestamp(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 fn digest(data: impl AsRef<[u8]>) -> String {
-    Sha256::digest(data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hex_digest(Sha256::digest(data).as_slice())
+}
+fn hex_digest(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 fn field<'a>(a: &'a Value, key: &str) -> &'a str {
     a[key].as_str().unwrap_or_default()

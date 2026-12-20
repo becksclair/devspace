@@ -835,6 +835,59 @@ await check("standalone: `devspace serve`", async (launch) => {
 
 // --- A second machine ------------------------------------------------------------------------------
 
+await check("binary transfers: remote machine, resume and abort", async (launch) => {
+  const node = await NodeProcess.start();
+  try {
+    const gateway = await launch({ env: node.env, machines: (home) => [home.localMachine(), node.machine] });
+    const client = gateway.as();
+    await client.initialize();
+    const tools = await client.tools();
+    const upload = tools.find((tool) => tool.name === "upload_file");
+    assert.deepEqual(upload?._meta["openai/fileParams"], ["file"]);
+    assert.ok(tools.some((tool) => tool.name === "download_file"));
+
+    const { workspaceId } = await client.ok("open_workspace", { path: node.home.project, machine: "box" });
+    const args = { workspaceId, path: "binary.dat" };
+    const source = randomBytes(524289);
+    const sha256 = createHash("sha256").update(source).digest("hex");
+    const start = () =>
+      client.ok("upload_file", {
+        ...args,
+        dataBase64: source.subarray(0, 524288).toString("base64"),
+        final: false,
+        sha256,
+      });
+    const first = await start();
+    assert.equal(first.nextOffset, 524288);
+    assert.ok(!existsSync(join(node.home.project, args.path)));
+
+    const resume = { ...args, transferId: first.transferId };
+    assert.equal((await client.ok("upload_file", { ...resume, action: "status" })).nextOffset, 524288);
+
+    const end = await client.ok("upload_file", {
+      ...resume,
+      offset: first.nextOffset,
+      dataBase64: source.subarray(-1).toString("base64"),
+      final: true,
+    });
+    assert.equal(end.sha256, sha256);
+    assert.deepEqual(readFileSync(join(node.home.project, args.path)), source);
+    assert.ok(!existsSync(join(gateway.home.project, args.path)));
+
+    const chunk = await client.ok("download_file", args);
+    const last = await client.ok("download_file", { ...args, transferId: chunk.transferId, offset: chunk.nextOffset });
+    assert.equal(last.sha256, sha256);
+    assert.deepEqual(Buffer.concat([chunk, last].map((part) => Buffer.from(part.dataBase64, "base64"))), source);
+
+    const pending = await client.ok("download_file", args);
+    const abort = { ...args, transferId: pending.transferId, action: "abort" };
+    assert.equal((await client.ok("download_file", abort)).status, "aborted");
+    assert.equal((await client.tool("download_file", abort)).isError, true);
+  } finally {
+    await node.remove();
+  }
+});
+
 await check("routing: a node, across restarts of either side", async (launch) => {
   const port = await freePort();
   const remote = new Home();

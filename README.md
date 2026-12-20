@@ -157,6 +157,12 @@ For a normal ChatGPT coding session:
 5. Read the returned capability warnings. Use `mode: "isolated"` when the source checkout is read-only. Active checkout opens are reused; pass `fresh: true` only for an intentionally separate session and review baseline.
 6. Use persistent terminal tools for long interactive processes, then `close_workspace` when the workstream is complete.
 
+## Binary transfers
+
+The native gateway and standalone server provide `upload_file` and `download_file`. Both use the machine selected by `open_workspace`. The gateway checks the node’s `fileTransferVersion` before sending bytes. Upgrade nodes first. Older nodes can continue serving the original tools during rollout.
+
+See [binary transfers](plugin/skills/devspace/references/transfers.md) for examples and recovery. Each executor accepts up to 64 concurrent transfers. Linux uses anonymous staging on the destination mount where supported. Other uploads use private executor storage on the same volume or a hidden file beside the destination. Publication is atomic. Restart cleanup reclaims recorded stages only in the original directory. ChatGPT attachment downloads require HTTPS on an OpenAI file host, with byte ranges for larger files. The gateway rejects redirects.
+
 ## Platform Support
 
 DevSpace supports Linux, macOS, and Windows through WSL.

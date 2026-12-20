@@ -158,7 +158,7 @@ async fn hello(State(node): State<Shared>) -> Json<Value> {
         .unwrap_or_else(|| "unknown".into());
     Json(
         json!({"protocolMajor":PROTOCOL_MAJOR,"machineId":node.machine,"packageVersion":env!("CARGO_PKG_VERSION"),
-        "sourceCommit":source,"toolContractHash":TOOL_CONTRACT_HASH,"resumableCalls":true,"nodeInstanceId":node.epoch}),
+        "fileTransferVersion":devspace_executor::TRANSFER_VERSION,"sourceCommit":source,"toolContractHash":TOOL_CONTRACT_HASH,"resumableCalls":true,"nodeInstanceId":node.epoch}),
     )
 }
 
@@ -294,7 +294,10 @@ async fn call(State(node): State<Shared>, Json(mut body): Json<Value>) -> Result
     let id = envelope(&node, &body)?.to_owned();
     let tool = body["tool"]
         .as_str()
-        .filter(|s| devspace_executor::TOOL_NAMES.contains(s))
+        .filter(|s| {
+            devspace_executor::TOOL_NAMES.contains(s)
+                || devspace_executor::TRANSFER_TOOLS.contains(s)
+        })
         .ok_or_else(|| fail(400, "invalid_request", "Invalid call envelope"))?
         .to_owned();
     if body.get("resumable").is_some_and(|v| !v.is_boolean()) {

@@ -257,6 +257,15 @@ impl Gateway {
         if machine.as_ref().is_some_and(|machine| !machine.is_string()) {
             return Err(invalid("machine: Expected string".into()));
         }
+        if tool == "upload_file" {
+            args.remove("sourceId");
+            if let Some(file) = args.remove("file") {
+                tokio::select! {
+                    () = cancel.cancelled() => return Err("Request cancelled".into()),
+                    result = crate::attachment::prepare(&mut args, file) => result?,
+                }
+            }
+        }
         let mut args = devspace_executor::validate(tool, args.into())
             .map_err(|error| invalid(error.to_string()))?;
 

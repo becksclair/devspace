@@ -3,6 +3,7 @@
 
 pub mod activity;
 pub mod arguments;
+mod attachment;
 pub mod auth;
 pub mod bridge;
 pub mod catalog;
