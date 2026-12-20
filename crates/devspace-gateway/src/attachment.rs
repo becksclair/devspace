@@ -4,6 +4,7 @@ use base64::prelude::*;
 use devspace_executor::CHUNK_BYTES;
 use reqwest::{Client, StatusCode, header, redirect};
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 use std::time::Duration;
 use url::Url;
 
@@ -65,26 +66,56 @@ pub async fn prepare(args: &mut Map<String, Value>, file: Value) -> Result<(), S
         .ok_or("Missing attachment ID")?;
     let accounts = std::env::var("DEVSPACE_CHATGPT_BLOB_ACCOUNTS").unwrap_or_default();
     let url = attachment_url(file["download_url"].as_str().unwrap_or_default(), &accounts)?;
+    prepare_range(args, id, url).await
+}
+
+async fn prepare_range(args: &mut Map<String, Value>, id: &str, url: Url) -> Result<(), String> {
     let start = args
         .get("offset")
         .map_or(Some(0), Value::as_u64)
         .filter(|n| *n <= 9007199254740991)
         .ok_or("Invalid offset")?;
-    let (bytes, done) = tokio::time::timeout(Duration::from_secs(30), fetch_chunk(url, start))
-        .await
-        .map_err(|_| "Attachment download timed out")??;
+    let (bytes, total, fingerprint) =
+        tokio::time::timeout(Duration::from_secs(30), fetch_chunk(url, start))
+            .await
+            .map_err(|_| "Attachment download timed out")??;
+    args.insert("sourceFingerprint".into(), json!(fingerprint));
     args.insert("sourceId".into(), json!(id));
-    args.insert("dataBase64".into(), json!(BASE64_STANDARD.encode(bytes)));
-    args.insert("final".into(), json!(done));
+    args.insert("dataBase64".into(), json!(BASE64_STANDARD.encode(&bytes)));
+    args.insert("final".into(), json!(start + bytes.len() as u64 == total));
     Ok(())
 }
 
-async fn fetch_chunk(url: Url, start: u64) -> Result<(Vec<u8>, bool), String> {
-    let last = start + CHUNK_BYTES as u64 - 1;
+const SAMPLE: usize = 16 * 1024;
+
+async fn fetch_chunk(url: Url, start: u64) -> Result<(Vec<u8>, u64, String), String> {
     let client = Client::builder()
         .redirect(redirect::Policy::none())
         .build()
         .map_err(|_| "Cannot initialize attachment download")?;
+    let (bytes, total) = fetch_range(&client, &url, start, CHUNK_BYTES).await?;
+    // Host IDs, signed URLs and ETags may rotate when ChatGPT materializes
+    // generated files. A small fixed probe catches unrelated sources early.
+    let digest = if start == 0 && (bytes.len() >= SAMPLE || bytes.len() as u64 == total) {
+        Sha256::digest(&bytes[..bytes.len().min(SAMPLE)])
+    } else {
+        let (sample, size) = fetch_range(&client, &url, 0, SAMPLE).await?;
+        if size != total || sample.len() as u64 != total.min(SAMPLE as u64) {
+            return Err("Upload source changed".into());
+        }
+        Sha256::digest(sample)
+    };
+    let fingerprint = format!("{total}:{}", BASE64_STANDARD.encode(digest));
+    Ok((bytes, total, fingerprint))
+}
+
+async fn fetch_range(
+    client: &Client,
+    url: &Url,
+    start: u64,
+    limit: usize,
+) -> Result<(Vec<u8>, u64), String> {
+    let last = start + limit as u64 - 1;
     let mut response = client
         .get(url.clone())
         .header(header::RANGE, format!("bytes={start}-{last}"))
@@ -95,7 +126,7 @@ async fn fetch_chunk(url: Url, start: u64) -> Result<(Vec<u8>, bool), String> {
     // blob length independently of the size of the error response.
     if start == 0 && response.status() == StatusCode::RANGE_NOT_SATISFIABLE {
         let head = client
-            .head(url)
+            .head(url.clone())
             .send()
             .await
             .map_err(|_| "Could not verify attachment size")?;
@@ -105,7 +136,7 @@ async fn fetch_chunk(url: Url, start: u64) -> Result<(Vec<u8>, bool), String> {
                 .get(header::CONTENT_LENGTH)
                 .is_some_and(|h| h == "0")
         {
-            return Ok((Vec::new(), true));
+            return Ok((Vec::new(), 0));
         }
     }
 
@@ -124,7 +155,7 @@ async fn fetch_chunk(url: Url, start: u64) -> Result<(Vec<u8>, bool), String> {
         .await
         .map_err(|_| "Attachment download interrupted")?
     {
-        if bytes.len() + chunk.len() > CHUNK_BYTES {
+        if bytes.len() + chunk.len() > limit {
             return Err("Attachment server ignored the byte range. Use dataBase64 chunks.".into());
         }
         bytes.extend_from_slice(&chunk);
@@ -132,10 +163,11 @@ async fn fetch_chunk(url: Url, start: u64) -> Result<(Vec<u8>, bool), String> {
     if range.is_some_and(|(len, _)| len != bytes.len() as u64) {
         return Err("Incomplete attachment chunk".into());
     }
-    Ok((bytes, range.is_none_or(|(_, done)| done)))
+    let total = range.map_or(bytes.len() as u64, |(_, total)| total);
+    Ok((bytes, total))
 }
 
-fn parse_range(value: &str, start: u64) -> Option<(u64, bool)> {
+fn parse_range(value: &str, start: u64) -> Option<(u64, u64)> {
     let (interval, total) = value.strip_prefix("bytes ")?.split_once('/')?;
     let (from, to) = interval.split_once('-')?;
     let end = to.parse::<u64>().ok()?;
@@ -147,7 +179,7 @@ fn parse_range(value: &str, start: u64) -> Option<(u64, bool)> {
     {
         return None;
     }
-    Some((end - start + 1, end + 1 == total))
+    Some((end - start + 1, total))
 }
 
 #[test]
@@ -196,8 +228,8 @@ fn accepts_only_attachment_origins_and_matching_bounded_ranges() {
     ] {
         assert!(attachment_url(url, "").is_err());
     }
-    assert_eq!(parse_range("bytes 3-5/7", 3), Some((3, false)));
-    assert_eq!(parse_range("bytes 3-6/7", 3), Some((4, true)));
+    assert_eq!(parse_range("bytes 3-5/7", 3), Some((3, 7)));
+    assert_eq!(parse_range("bytes 3-6/7", 3), Some((4, 7)));
     for bad in [
         "bytes 0-5/7",
         "bytes 3-7/7",
@@ -234,10 +266,15 @@ async fn verifies_empty_attachments_after_an_unsatisfiable_first_range() {
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
     let empty = base.join("empty").unwrap();
-    assert_eq!(fetch_chunk(empty.clone(), 0).await.unwrap(), (vec![], true));
+    let (bytes, total, _) = fetch_chunk(empty.clone(), 0).await.unwrap();
+    assert!(bytes.is_empty());
+    assert_eq!(total, 0);
     assert!(fetch_chunk(empty, 1).await.is_err());
     for path in ["nonempty", "denied"] {
         assert!(fetch_chunk(base.join(path).unwrap(), 0).await.is_err());
     }
     server.abort();
 }
+
+#[cfg(test)]
+mod round_trip;

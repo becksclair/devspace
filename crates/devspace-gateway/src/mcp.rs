@@ -259,6 +259,7 @@ impl Gateway {
         }
         if tool == "upload_file" {
             args.remove("sourceId");
+            args.remove("sourceFingerprint");
             if let Some(file) = args.remove("file") {
                 tokio::select! {
                     () = cancel.cancelled() => return Err("Request cancelled".into()),

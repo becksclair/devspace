@@ -45,6 +45,7 @@ pub fn transfer_schema(name: &str) -> Value {
         props["final"] = json!({"type":"boolean","description":"Publish this chunk as the end of the file. Defaults to true for a single chunk."});
         props["sha256"] = json!({"type":"string","description":"Optional whole-file SHA-256 hex. Supply on any upload chunk. Verified before publication."});
         props["sourceId"] = json!({"type":"string"});
+        props["sourceFingerprint"] = json!({"type":"string","minLength":1});
     } else {
         props["limit"] = json!({"type":"integer","minimum":1,"maximum":CHUNK_BYTES});
     }
@@ -73,6 +74,7 @@ struct Transfer {
     path: PathBuf,
     upload: bool,
     source: Option<String>,
+    source_fingerprint: Option<String>,
     expected: Option<String>,
     file: File,
     original: Metadata,
@@ -153,6 +155,7 @@ impl Core {
             Ok(path)
         };
         let source = a["sourceId"].as_str().map(str::to_owned);
+        let fingerprint = a["sourceFingerprint"].as_str();
         let offset = a["offset"].as_u64();
         let pending = &self.transfers.pending;
         self.transfers.expire();
@@ -184,7 +187,16 @@ impl Core {
             if action == "status" {
                 return Ok(state.progress(id, false, None));
             }
-            ensure!(state.source == source, "Upload source changed");
+            // Generated files can receive a new host ID per call. Only a
+            // checksum pinned from the outset can authorize that transition.
+            if let Some(original) = &state.source_fingerprint {
+                ensure!(
+                    source.is_some() && fingerprint == Some(original),
+                    "Upload source changed"
+                );
+            } else {
+                ensure!(state.source == source, "Upload source changed");
+            }
             ensure!(
                 offset.is_some_and(|n| n == state.offset || (!upload && n < state.offset)),
                 "Expected byte offset {}",
@@ -218,6 +230,9 @@ impl Core {
                     path,
                     stage,
                     upload,
+                    source_fingerprint: fingerprint
+                        .filter(|_| source.is_some() && a["sha256"].is_string())
+                        .map(str::to_owned),
                     source,
                     expected: None,
                     file,
@@ -250,6 +265,14 @@ impl Core {
                         .unwrap()
                         .publish(&state.path, &state.file)?;
                     map.remove(&id);
+                }
+                if state.offset == CHUNK_BYTES as u64
+                    && state.source.as_deref() != a["sourceId"].as_str()
+                {
+                    eprintln!(
+                        "{}",
+                        json!({"ts":crate::now(),"level":"info","event":"upload_reference_refreshed"})
+                    );
                 }
                 state.hash = hash;
                 state.offset = next;
@@ -421,6 +444,81 @@ mod tests {
             .0
             .dispatch(tool, &args, &CancellationToken::new())?;
         Ok(result["structuredContent"].clone())
+    }
+
+    #[tokio::test]
+    async fn generated_attachment_resumes_across_fresh_references() {
+        let (dir, ex, _db) = fixture();
+        let data = (0..2_136_099).map(|i| (i % 251) as u8).collect::<Vec<_>>();
+        let expected = crate::digest(&data);
+        let upload = |args| call(&ex, "upload_file", args);
+        for repeat in [false, true] {
+            let path = if repeat { "repeat.png" } else { "once.png" };
+            let mut last = Value::Null;
+            for (i, chunk) in data.chunks(CHUNK_BYTES).enumerate() {
+                let mut args = json!({
+                    "workspaceId":"a","path":path,"sourceId":format!("fresh-{i}"),
+                    "sourceFingerprint":"same-content","dataBase64":BASE64_STANDARD.encode(chunk),
+                    "final":chunk.len() < CHUNK_BYTES
+                });
+                if i == 0 || repeat {
+                    args["sha256"] = json!(expected);
+                }
+                if i != 0 {
+                    args["transferId"] = last["transferId"].clone();
+                    args["offset"] = last["nextOffset"].clone();
+                }
+                last = upload(args).unwrap();
+                assert_eq!(last["nextOffset"], ((i + 1) * CHUNK_BYTES).min(data.len()));
+            }
+            assert_eq!(last["sha256"], expected);
+            assert_eq!(fs::read(dir.path().join(path)).unwrap(), data);
+        }
+    }
+
+    #[tokio::test]
+    async fn refreshed_references_require_a_pinned_digest_and_matching_content() {
+        let (dir, ex, _db) = fixture();
+        let upload = |args| call(&ex, "upload_file", args);
+        let expected = crate::digest([0, 255, 3]);
+        for pinned in [false, true] {
+            let mut first = json!({
+                "workspaceId":"a","path":"blob","sourceId":"first",
+                "sourceFingerprint":"original","dataBase64":"AP8=","final":false
+            });
+            if pinned {
+                first["sha256"] = json!(expected);
+            }
+            let start = upload(first).unwrap();
+            let id = &start["transferId"];
+            let mut args = json!({"workspaceId":"a","path":"blob","transferId":id,"offset":2,
+                "sourceId":"new","sourceFingerprint":"original","dataBase64":"Aw==","final":true});
+            for (key, value) in [
+                ("sourceFingerprint", json!("different")),
+                ("sourceFingerprint", Value::Null),
+                ("sourceId", Value::Null),
+                ("dataBase64", json!("BA==")),
+                ("sha256", json!(crate::digest([0, 255, 4]))),
+            ] {
+                let mut bad = args.clone();
+                if value.is_null() {
+                    bad.as_object_mut().unwrap().remove(key);
+                } else {
+                    bad[key] = value;
+                }
+                assert!(upload(bad).is_err());
+            }
+            if !pinned {
+                args["sha256"] = json!(expected);
+                assert!(upload(args).is_err());
+            }
+            let mut ctrl =
+                json!({"workspaceId":"a","path":"blob","transferId":id,"action":"status"});
+            assert_eq!(upload(ctrl.clone()).unwrap()["nextOffset"], 2);
+            ctrl["action"] = json!("abort");
+            assert_eq!(upload(ctrl).unwrap()["status"], "aborted");
+            assert!(!dir.path().join("blob").exists());
+        }
     }
 
     #[tokio::test]
