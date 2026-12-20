@@ -11,7 +11,9 @@ Call `download_file` with `{"workspaceId":"…","path":"out/archive.zip"}`. Read
 Choose a new path in an existing writable directory. Existing files are never replaced.
 
 - For a ChatGPT attachment, pass the host file reference in the `args.file` parameter to `upload_file`. Repeat with the same attachment on each continuation. The gateway determines the final chunk. Use a fresh reference to the same file if its URL expires.
-- For raw bytes, pass standard padded base64 in `dataBase64`, up to 524288 decoded bytes per call. Example for three bytes — `{"workspaceId":"…","path":"sample.bin","dataBase64":"AP+A"}`. An empty string creates an empty file. Set `final=false` for every nonfinal chunk and `final=true` on the last one. Supply the whole-file `args.sha256` on the last chunk when known. A mismatch prevents publication.
+- For raw bytes, pass standard padded base64 in `dataBase64`, up to 524288 decoded bytes per call. Example for three bytes — `{"workspaceId":"…","path":"sample.bin","dataBase64":"AP+A"}`. An empty string creates an empty file. Set `final=false` for every nonfinal chunk and `final=true` on the last one.
+
+For either source, supply the whole-file `args.sha256` on the first chunk when known. The executor remembers it across calls and checks it before publication. You can also supply it later. If the expected digest changes, abort and start again.
 
 ## Resume or abort
 

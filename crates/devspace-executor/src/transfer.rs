@@ -43,7 +43,7 @@ pub fn transfer_schema(name: &str) -> Value {
     if name == "upload_file" {
         props["dataBase64"] = json!({"type":"string","description":"Standard padded base64 of one chunk, up to 524288 decoded bytes."});
         props["final"] = json!({"type":"boolean","description":"Publish this chunk as the end of the file. Defaults to true for a single chunk."});
-        props["sha256"] = json!({"type":"string","description":"Expected SHA-256 hex of the complete file on the final chunk."});
+        props["sha256"] = json!({"type":"string","description":"Optional whole-file SHA-256 hex. Supply on any upload chunk. Verified before publication."});
         props["sourceId"] = json!({"type":"string"});
     } else {
         props["limit"] = json!({"type":"integer","minimum":1,"maximum":CHUNK_BYTES});
@@ -73,6 +73,7 @@ struct Transfer {
     path: PathBuf,
     upload: bool,
     source: Option<String>,
+    expected: Option<String>,
     file: File,
     original: Metadata,
     offset: u64,
@@ -218,6 +219,7 @@ impl Core {
                     stage,
                     upload,
                     source,
+                    expected: None,
                     file,
                     original,
                     hash: Sha256::new(),
@@ -361,7 +363,7 @@ impl Transfer {
         Ok(BASE64_STANDARD.encode(buf))
     }
 
-    fn write_chunk(&self, a: &Value) -> Result<(Sha256, u64, bool)> {
+    fn write_chunk(&mut self, a: &Value) -> Result<(Sha256, u64, bool)> {
         let encoded = a["dataBase64"]
             .as_str()
             .context("Provide file or dataBase64")?;
@@ -378,15 +380,31 @@ impl Transfer {
         ensure!(done || !bytes.is_empty(), "Empty intermediate chunk");
         let mut hash = self.hash.clone();
         hash.update(&bytes);
-        if let Some(expected) = a["sha256"].as_str() {
+        let supplied = a["sha256"].as_str();
+        if let Some(value) = supplied {
             ensure!(
-                done && expected.eq_ignore_ascii_case(&crate::hex_digest(&hash.clone().finalize())),
+                value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()),
+                "Invalid SHA-256"
+            );
+            ensure!(
+                self.expected
+                    .as_ref()
+                    .is_none_or(|old| old.eq_ignore_ascii_case(value)),
+                "Expected SHA-256 changed"
+            );
+        }
+        if done && let Some(expected) = self.expected.as_deref().or(supplied) {
+            ensure!(
+                expected.eq_ignore_ascii_case(&crate::hex_digest(&hash.clone().finalize())),
                 "Final SHA-256 mismatch"
             );
         }
         let next = self.offset + bytes.len() as u64;
         self.file.write_all_at(&bytes, self.offset)?;
         self.file.set_len(next)?;
+        if !done && self.expected.is_none() {
+            self.expected = supplied.map(str::to_owned);
+        }
         Ok((hash, next, done))
     }
 }
@@ -403,6 +421,30 @@ mod tests {
             .0
             .dispatch(tool, &args, &CancellationToken::new())?;
         Ok(result["structuredContent"].clone())
+    }
+
+    #[tokio::test]
+    async fn attachment_checksum_survives_resume() {
+        let (dir, ex, _db) = fixture();
+        let upload = |args| call(&ex, "upload_file", args);
+        let expected = crate::digest([0, 255, 3]);
+        let first = upload(json!({
+            "workspaceId":"a","path":"blob","sourceId":"attachment",
+            "dataBase64":"AP8=","final":false,"sha256":expected
+        }))
+        .unwrap();
+        let mut last = json!({
+            "workspaceId":"a","path":"blob","sourceId":"attachment",
+            "transferId":first["transferId"],"offset":2,"dataBase64":"BA==","final":true
+        });
+        assert!(upload(last.clone()).is_err());
+        last["sha256"] = json!(crate::digest([0, 255, 4]));
+        assert!(upload(last.clone()).is_err());
+        assert!(!dir.path().join("blob").exists());
+        last.as_object_mut().unwrap().remove("sha256");
+        last["dataBase64"] = json!("Aw==");
+        assert_eq!(upload(last).unwrap()["sha256"], expected);
+        assert_eq!(fs::read(dir.path().join("blob")).unwrap(), [0, 255, 3]);
     }
 
     #[tokio::test]

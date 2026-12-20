@@ -851,7 +851,12 @@ await check("binary transfers: remote machine, resume and abort", async (launch)
     const source = randomBytes(524289);
     const sha256 = createHash("sha256").update(source).digest("hex");
     const start = () =>
-      client.ok("upload_file", { ...args, dataBase64: source.subarray(0, 524288).toString("base64"), final: false });
+      client.ok("upload_file", {
+        ...args,
+        dataBase64: source.subarray(0, 524288).toString("base64"),
+        final: false,
+        sha256,
+      });
     const first = await start();
     assert.equal(first.nextOffset, 524288);
     assert.ok(!existsSync(join(node.home.project, args.path)));
@@ -864,7 +869,6 @@ await check("binary transfers: remote machine, resume and abort", async (launch)
       offset: first.nextOffset,
       dataBase64: source.subarray(-1).toString("base64"),
       final: true,
-      sha256,
     });
     assert.equal(end.sha256, sha256);
     assert.deepEqual(readFileSync(join(node.home.project, args.path)), source);
