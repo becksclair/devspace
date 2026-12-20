@@ -8,6 +8,10 @@ static CONTRACT: LazyLock<Value> =
     LazyLock::new(|| serde_json::from_str(include_str!("../contract.json")).unwrap());
 
 pub fn validate(tool: &str, mut args: Value) -> Result<Value> {
+    if crate::TRANSFER_TOOLS.contains(&tool) {
+        normalize(&crate::transfer_schema(tool), &mut args)?;
+        return Ok(args);
+    }
     let schema = CONTRACT["schemas"].get(tool).context("Unsupported tool")?;
     normalize(schema, &mut args)?;
     Ok(args)

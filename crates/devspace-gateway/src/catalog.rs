@@ -86,6 +86,20 @@ pub fn tools(
 fn describe(settings: &Settings, mut tool: Value, card: Option<&str>) -> Value {
     let name = tool["name"].as_str().unwrap_or_default().to_owned();
 
+    if devspace_executor::TRANSFER_TOOLS.contains(&name.as_str()) {
+        tool["inputSchema"] = devspace_executor::transfer_schema(&name);
+        if name == "upload_file" {
+            let props = &mut tool["inputSchema"]["properties"];
+            props.as_object_mut().unwrap().remove("sourceId");
+            props["file"] = json!({
+                "type":"object", "additionalProperties":false,
+                "properties":{
+                    "download_url":{"type":"string"}, "file_id":{"type":"string"},
+                    "mime_type":{"type":"string"}, "file_name":{"type":"string"}
+                }, "required":["download_url","file_id"]
+            });
+        }
+    }
     match name.as_str() {
         "read_file" if !settings.skills_enabled => {
             tool["description"] = CATALOG["withoutSkills"]["description"].clone();
@@ -123,6 +137,9 @@ fn describe(settings: &Settings, mut tool: Value, card: Option<&str>) -> Value {
         tool["_meta"] = json!({"ui": {"visibility": ["app"]}});
     }
 
+    if name == "upload_file" {
+        tool["_meta"]["openai/fileParams"] = json!(["file"]);
+    }
     finish(settings, &mut tool);
     if settings.trusted_owner && matches!(name.as_str(), "write_file" | "edit_file") {
         tool["annotations"]["idempotentHint"] = json!(true);
@@ -185,7 +202,7 @@ mod tests {
         let mut settings = settings(&[("DEVSPACE_TOOL_MODE", "full")]);
         settings.widgets = Widgets::Workspace;
         let gateway = tools(&settings, true, true, Some("ui://card"));
-        assert_eq!(gateway.len(), 22);
+        assert_eq!(gateway.len(), 24);
         assert_eq!(
             names(&gateway)[..5],
             [
@@ -199,12 +216,12 @@ mod tests {
         assert_eq!(gateway[0]["_meta"]["ui/resourceUri"], "ui://card");
         assert_eq!(gateway[1]["_meta"]["ui"], json!({"visibility": ["app"]}));
         assert!(gateway[2]["_meta"]["ui"].is_null());
-        assert_eq!(tools(&settings, true, false, None).len(), 19);
+        assert_eq!(tools(&settings, true, false, None).len(), 21);
 
         settings.minimal_tools = true;
         settings.widgets = Widgets::Full;
         let standalone = tools(&settings, false, true, None);
-        assert_eq!(standalone.len(), 17);
+        assert_eq!(standalone.len(), 19);
         assert!(
             !names(&standalone).contains(&"grep") && !names(&standalone).contains(&"show_changes")
         );

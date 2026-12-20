@@ -666,6 +666,7 @@ impl Core {
                     "UPDATE workspace_sessions SET status='closed',last_used_at=? WHERE id=?",
                     (now(), id),
                 )?;
+                self.transfers.close(id);
                 self.skills.lock().unwrap().remove(id);
                 review::remove(&self.config, id)?;
                 ws["closed"] = json!(true);
@@ -744,6 +745,7 @@ impl Core {
                 continue;
             }
             review::remove(c, &w.id)?;
+            self.transfers.close(&w.id);
             self.skills.lock().unwrap().remove(&w.id);
             db.execute("DELETE FROM workspace_sessions WHERE id=?", [w.id])?;
         }

@@ -155,7 +155,7 @@ export async function catalog({ origin, tokens, issue }, api, report) {
   assert.equal(tools.write.annotations.idempotentHint, true);
   assert.deepEqual(tools.workspace_activity._meta.ui.visibility, ["app"]);
   assert.ok(tools.js && tools.list_resources && tools.t3_inbox && tools.t3_list_webhooks);
-  assert.equal(Object.keys(tools).length, 98);
+  assert.equal(Object.keys(tools).length, issue ? 100 : 98);
   assert.equal(skyTools.length, 41);
 
   for (const tool of skyTools) {
@@ -199,7 +199,7 @@ export async function catalog({ origin, tokens, issue }, api, report) {
   assert.notEqual(disabled.session, api.session);
 
   report.core = index(await disabled.request("tools/list"));
-  assert.equal(Object.keys(report.core).length, 19);
+  assert.equal(Object.keys(report.core).length, issue ? 21 : 19);
 
   for (const name of ["js", "list_resources", "t3_inbox", "t3_list_webhooks"]) assert.ok(!report.core[name], name);
   const sky = skyTools.map((tool) => tool.name);
@@ -305,14 +305,27 @@ export async function widget({ origin }, api, report) {
   report.html = html.replaceAll(/workspace-app-[\w-]{8}\./g, "workspace-app-<build>.");
 }
 
+// Only compare the common surface with the pinned pre-transfer gateway.
+function checkTransfers(tools) {
+  assert.deepEqual(tools.upload_file._meta["openai/fileParams"], ["file"]);
+  assert.equal(tools.download_file.annotations.readOnlyHint, true);
+
+  delete tools.upload_file;
+  delete tools.download_file;
+}
+
 export async function widgetModes({ origin, tokens, restart, issue }, report) {
+  if (issue) {
+    checkTransfers(report.tools);
+    checkTransfers(report.core);
+  }
   for (const mode of ["changes", "off"]) {
     await restart(mode);
     const api = client(origin, tokens[0]);
     await api.initialize();
     const tools = index(await api.request("tools/list"));
     const resources = await api.send("resources/list");
-    assert.equal(Object.keys(tools).length, 18);
+    assert.equal(Object.keys(tools).length, issue ? 20 : 18);
     assert.ok(!tools.workspace_activity);
 
     if (mode === "changes") {
@@ -340,5 +353,6 @@ export async function widgetModes({ origin, tokens, restart, issue }, report) {
       await replacement.initialize();
       assert.deepEqual(index(await replacement.request("tools/list")), tools);
     }
+    if (issue) checkTransfers(tools);
   }
 }

@@ -353,8 +353,7 @@ async function listTools(
   }
 }
 
-// The Rust gateway lists this one when `t3.environments` is set. `scripts/rust-t3/fleet.ts` checks it.
-const RUST_ONLY_TOOLS = ["t3_thread_move"];
+const RUST_ONLY_TOOLS = ["t3_thread_move", "download_file", "upload_file"];
 
 // Bare lowercase code spans in the plugin are tool names. Check the names advertised to
 // clients, including the offline T3 catalog and the simulated Sky CUA bridge.

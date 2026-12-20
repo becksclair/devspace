@@ -44,6 +44,8 @@ struct Hello {
     machine_id: String,
     tool_contract_hash: String,
     #[serde(default)]
+    file_transfer_version: u32,
+    #[serde(default)]
     resumable_calls: bool,
     #[serde(default)]
     node_instance_id: Option<String>,
@@ -189,6 +191,13 @@ impl NodeClient {
                 () = cancel.cancelled() => return Err(TargetError::Cancelled),
                 hello = self.hello() => hello?,
             };
+            if devspace_executor::TRANSFER_TOOLS.contains(&tool)
+                && hello.file_transfer_version != devspace_executor::TRANSFER_VERSION
+            {
+                return Err(TargetError::Failed(
+                    "This machine does not support binary transfers".into(),
+                ));
+            }
             match self.attempt(&hello, tool, args, cancel).await {
                 Err(Attempt::StaleHello(_)) if !retried_hello => {
                     retried_hello = true;
