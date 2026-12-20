@@ -91,6 +91,7 @@ fn describe(settings: &Settings, mut tool: Value, card: Option<&str>) -> Value {
         if name == "upload_file" {
             let props = &mut tool["inputSchema"]["properties"];
             props.as_object_mut().unwrap().remove("sourceId");
+            props.as_object_mut().unwrap().remove("sourceFingerprint");
             props["file"] = json!({
                 "type":"object", "additionalProperties":false,
                 "properties":{
