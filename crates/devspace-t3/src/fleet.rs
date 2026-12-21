@@ -1021,15 +1021,24 @@ impl<'a> Call<'a> {
                 if let Some(project) = project {
                     args["projectId"] = json!(project);
                 }
-                if let Some(offset @ 1..) = places.next.get(&host.id().unwrap_or_default()) {
-                    args["cursor"] = json!(offset);
+                let mut position = places.next[&host.id().unwrap_or_default()];
+                if position.offset > 0 {
+                    args["cursor"] = json!(position.offset);
                 }
-                (host, args)
+                if self.label == "t3_thread_list" {
+                    args["limit"] = json!(*position.limit.get_or_insert(limit));
+                }
+                (host, (args, position))
             })
             .collect();
         let (pages, unread) = self
-            .each(hosts, |call, args| async move {
-                Ok(record(&call.run(args, principal).await?))
+            .each(hosts, |call, (args, position)| async move {
+                let data = record(&call.run(args, principal).await?);
+                let page = ListingPage::from_data(&data, field, position);
+                if page.next.is_some_and(|next| next <= position.offset) {
+                    return Err("T3 Code returned a list cursor that did not advance.".into());
+                }
+                Ok(page)
             })
             .await?;
         // An explicit machine was asked for by name, so its failure is the answer.
@@ -1049,26 +1058,31 @@ impl<'a> Call<'a> {
         let lists = pages
             .iter()
             .map(|(host, page)| {
-                let stamped = records(&page[field]).cloned().map(|mut row| {
+                let stamped = page.rows.iter().cloned().map(|mut row| {
                     host.stamp(&mut row);
                     row
                 });
                 stamped.collect()
             })
             .collect();
-        let (rows, taken) = merge(lists, usize::try_from(limit).unwrap_or(usize::MAX), order);
+        let more_on_host: Vec<_> = pages.iter().map(|(_, page)| page.next.is_some()).collect();
+        let (rows, taken) = merge(
+            lists,
+            usize::try_from(limit).unwrap_or(usize::MAX),
+            order,
+            &more_on_host,
+        );
         let mut more = false;
         let mut total = places.finished;
         for ((host, page), taken) in pages.iter().zip(taken) {
             let id = host.id().unwrap_or_default();
-            let count = page["total"].as_u64().unwrap_or_default();
-            total += count;
-            if taken < records(&page[field]).count() || page["nextCursor"].is_number() {
-                *places.next.entry(id).or_default() += taken as u64;
+            total += page.total;
+            if let Some(position) = page.resume(taken) {
+                places.next.insert(id, position);
                 more = true;
             } else {
                 places.next.remove(&id);
-                places.finished += count;
+                places.finished += page.total;
             }
         }
 
@@ -1328,10 +1342,81 @@ fn ensure_request_id(args: &mut Value) {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct Position {
+    offset: u64,
+    skip: usize,
+    limit: Option<u64>,
+}
+
+impl Position {
+    fn at(offset: u64) -> Self {
+        Self {
+            offset,
+            ..Self::default()
+        }
+    }
+
+    fn decode(value: Value) -> Option<Self> {
+        if let Some(offset) = value.as_u64() {
+            return Some(Self::at(offset));
+        }
+
+        let (offset, skip, limit) = serde_json::from_value::<(u64, usize, u64)>(value).ok()?;
+        (skip > 0 && (skip as u64) < limit).then_some(Self {
+            offset,
+            skip,
+            limit: Some(limit),
+        })
+    }
+
+    fn encode(self) -> Value {
+        match self.limit {
+            Some(limit) if self.skip > 0 => json!([self.offset, self.skip, limit]),
+            _ => json!(self.offset),
+        }
+    }
+}
+
+struct ListingPage {
+    start: Position,
+    rows: Vec<Value>,
+    next: Option<u64>,
+    total: u64,
+}
+
+impl ListingPage {
+    fn from_data(data: &Value, field: &str, start: Position) -> Self {
+        Self {
+            start,
+            rows: records(&data[field]).skip(start.skip).cloned().collect(),
+            next: data["nextCursor"].as_u64(),
+            total: data["total"].as_u64().unwrap_or_default(),
+        }
+    }
+
+    fn resume(&self, taken: usize) -> Option<Position> {
+        if taken == self.rows.len() {
+            return self.next.map(Position::at);
+        }
+
+        // A T3 thread-list cursor counts candidates, not materialized rows. Replay a partially
+        // consumed page with the original limit and skip its consumed prefix.
+        Some(if self.start.limit.is_some() {
+            Position {
+                skip: self.start.skip + taken,
+                ..self.start
+            }
+        } else {
+            Position::at(self.start.offset.saturating_add(taken as u64))
+        })
+    }
+}
+
 /// Where a combined listing continues.
 struct Places {
-    /// Each machine's next offset. A machine that is absent has no more.
-    next: BTreeMap<String, u64>,
+    /// Each machine's place. A machine that is absent has no more.
+    next: BTreeMap<String, Position>,
     /// How many rows the machines without more have in all.
     finished: u64,
 }
@@ -1351,7 +1436,7 @@ impl Places {
             let ids = scope.iter().filter_map(|(host, _)| host.id());
 
             return Ok(Self {
-                next: ids.map(|id| (id, offset)).collect(),
+                next: ids.map(|id| (id, Position::at(offset))).collect(),
                 finished: 0,
             });
         }
@@ -1360,14 +1445,25 @@ impl Places {
             .as_str()
             .and_then(|text| BASE64.decode(text).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .map(|(next, finished)| Self { next, finished })
+            .and_then(|(next, finished): (BTreeMap<String, Value>, u64)| {
+                let next = next
+                    .into_iter()
+                    .map(|(id, value)| Some((id, Position::decode(value)?)))
+                    .collect::<Option<_>>()?;
+                Some(Self { next, finished })
+            })
             .ok_or_else(|| "cursor must be the nextCursor of the previous page.".into())
     }
 }
 
 impl std::fmt::Display for Places {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&BASE64.encode(json!([self.next, self.finished]).to_string()))
+        let next: BTreeMap<_, _> = self
+            .next
+            .iter()
+            .map(|(id, place)| (id, place.encode()))
+            .collect();
+        f.write_str(&BASE64.encode(json!([next, self.finished]).to_string()))
     }
 }
 
@@ -1383,10 +1479,24 @@ enum Order {
 
 /// Takes up to `limit` rows off the front of the lists. Each list keeps its own order, so its part
 /// of the page is a prefix. Returns how long each prefix is.
-fn merge(lists: Vec<Vec<Value>>, limit: usize, order: Order) -> (Vec<Value>, Vec<usize>) {
+fn merge(
+    lists: Vec<Vec<Value>>,
+    limit: usize,
+    order: Order,
+    more_on_host: &[bool],
+) -> (Vec<Value>, Vec<usize>) {
     let mut taken = vec![0; lists.len()];
     let mut rows = vec![];
     while rows.len() < limit {
+        // The next unread row can be newer than another machine's head.
+        if matches!(order, Order::Newest)
+            && lists
+                .iter()
+                .enumerate()
+                .any(|(index, list)| more_on_host[index] && taken[index] == list.len())
+        {
+            break;
+        }
         let heads = lists
             .iter()
             .enumerate()
@@ -1580,11 +1690,14 @@ mod tests {
     fn a_merged_page_takes_a_prefix_of_each_machines_list() {
         let at = |second: u32| json!({"updatedAt":format!("2026-12-16T10:00:{second:02}Z")});
         let lists = vec![vec![at(50), at(10)], vec![at(40), at(30), at(20)]];
-        let (rows, taken) = merge(lists.clone(), 4, Order::Newest);
+        let (rows, taken) = merge(lists.clone(), 4, Order::Newest, &[false, false]);
         assert_eq!(rows, [at(50), at(40), at(30), at(20)]);
         assert_eq!(taken, [1, 3]);
-        assert_eq!(merge(lists.clone(), 3, Order::Alternate).1, [2, 1]);
-        assert_eq!(merge(lists, 3, Order::Machine).1, [2, 1]);
+        assert_eq!(
+            merge(lists.clone(), 3, Order::Alternate, &[false, false]).1,
+            [2, 1]
+        );
+        assert_eq!(merge(lists, 3, Order::Machine, &[false, false]).1, [2, 1]);
     }
 
     #[test]

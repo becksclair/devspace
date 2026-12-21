@@ -11,7 +11,7 @@ import { registerT3Tools, T3Bridge, t3SessionLabel, T3_UNREACHABLE_MESSAGE } fro
 import { FakeT3 } from "../../src/testing/fake-t3.js";
 import * as checks from "../../src/testing/t3-checks.js";
 import { runScenarios } from "../../src/testing/t3-scenarios.js";
-import { checkFleet, checkFleetMoves, checkFleetRestart } from "./fleet.js";
+import { checkFleet, checkFleetMoves, checkFleetPaging, checkFleetRestart } from "./fleet.js";
 
 type Json = Record<string, unknown>;
 
@@ -353,6 +353,9 @@ try {
   const fleet = driver(local, true, { environments });
   try {
     await checkFleet({ local, remote, excluded, call: fleet.call, catalog: fleet.catalog });
+    await checkFleetPaging(local, remote, fleet.call, (since) =>
+      fleet.send("linked-threads", { environmentId: remote.environmentId, since }),
+    );
     fleet.verify();
   } finally {
     await fleet.close();

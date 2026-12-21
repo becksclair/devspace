@@ -196,6 +196,9 @@ impl Call<'_> {
         if !detail && let Some(id) = string(&row["projectId"]) {
             thread["projectId"] = json!(id);
         }
+        if !detail && let Some(archived_at) = string(&row["archivedAt"]) {
+            thread["archivedAt"] = json!(archived_at);
+        }
         if row["readOnly"] == true {
             thread["readOnly"] = json!(true);
             if let Some(parent) = string(&row["parentThreadId"]) {

@@ -240,7 +240,7 @@ interface ThreadRecord {
   worktreePath: string | null;
   parentThreadId: string | null;
   relationshipToParent: "fork" | "subagent" | null;
-  archived: boolean;
+  archivedAt: string | null;
   settled: boolean;
   settledAt: string | null;
   snoozedUntil: string | null;
@@ -911,6 +911,7 @@ export class FakeT3 {
   private readonly clones = new Map<string, string>();
   private readonly projects = new Map<string, ProjectRecord>();
   private readonly threads = new Map<string, ThreadRecord>();
+  private readonly missingThreadListShells = new Set<string>();
   /** Threads removed with their project; reading one is `thread_not_found`. */
   private readonly deletedThreads = new Set<string>();
   private readonly tasks = new Map<string, ScheduledTaskRecord>();
@@ -1060,6 +1061,11 @@ export class FakeT3 {
     if (!project) throw new Error(`FakeT3.renameProject: unknown project ${projectId}`);
 
     project.title = title;
+  }
+
+  /** T3 can find a list candidate whose shell is absent from the subsequent snapshot. */
+  omitThreadListShell(threadId: string): void {
+    this.missingThreadListShells.add(threadId);
   }
 
   /** Makes T3 fail to read a project's git remote, as when git times out, until given one again. */
@@ -1491,7 +1497,7 @@ export class FakeT3 {
     });
     const thread = this.threads.get(String(payload.threadId));
     if (!thread) return refuse("not_found", "The thread was not found.");
-    if (thread.archived) return refuse("refused", "Unarchive the thread to move it.");
+    if (thread.archivedAt !== null) return refuse("refused", "Unarchive the thread to move it.");
 
     const current = thread.handoff?.state;
     if (current !== undefined && current !== "failed")
@@ -2086,7 +2092,7 @@ export class FakeT3 {
       case "t3_thread_search":
         return this.threadSearch(args);
       case "t3_thread_list":
-        return this.threadList(args);
+        return this.threadList(args, context);
       case "t3_thread_read":
         return this.threadRead(args);
       case "t3_thread_wait":
@@ -2509,7 +2515,7 @@ export class FakeT3 {
     };
   }
 
-  private threadList(args: JsonObject): JsonObject {
+  private threadList(args: JsonObject, context: CallContext): JsonObject {
     const projectId = optString(args.projectId);
     if (projectId === undefined && args.allProjects !== true) {
       throw new ToolFailure(
@@ -2520,8 +2526,11 @@ export class FakeT3 {
 
     const statuses = Array.isArray(args.statuses) ? new Set(args.statuses) : undefined;
     const titleContains = optString(args.titleContains)?.toLowerCase();
+    const requestId = optString(args.clientRequestId);
+    const launch = requestId === undefined ? undefined : this.idempotent.get(`${context.clientId}:launch:${requestId}`);
     const rows = [...this.threads.values()]
-      .filter((thread) => !thread.archived)
+      .filter((thread) => (thread.archivedAt !== null) === (args.archived === true))
+      .filter((thread) => requestId === undefined || thread.threadId === launch?.threadId)
       .filter((thread) => projectId === undefined || thread.projectId === projectId)
       .filter((thread) => args.includeSubagents !== false || thread.relationshipToParent !== "subagent")
       .filter((thread) => typeof args.settled !== "boolean" || thread.settled === args.settled)
@@ -2531,14 +2540,28 @@ export class FakeT3 {
       .sort(byUpdatedDesc);
     const cursor = optInt(args.cursor) ?? 0;
     const limit = clamp(optInt(args.limit) ?? 50, 1, 100);
-
-    return {
+    const empty = {
       projectId: projectId ?? null,
       currentThreadId: null,
-      threads: rows.slice(cursor, cursor + limit).map((thread) => this.threadRow(thread)),
-      nextCursor: cursor + limit < rows.length ? cursor + limit : null,
+      threads: [],
+      nextCursor: rows.length,
       total: rows.length,
     };
+    const threads: JsonObject[] = [];
+    let bytes = Buffer.byteLength(JSON.stringify(empty));
+    let next = cursor;
+    for (const candidate of rows.slice(cursor, cursor + limit)) {
+      if (!this.missingThreadListShells.has(candidate.threadId)) {
+        const row = this.threadRow(candidate);
+        bytes += Buffer.byteLength(JSON.stringify(row)) + (threads.length > 0 ? 1 : 0);
+        if (threads.length > 0 && bytes > 30_000) break;
+
+        threads.push(row);
+      }
+      next++;
+    }
+
+    return { ...empty, threads, nextCursor: next < rows.length ? next : null };
   }
 
   private threadSearch(args: JsonObject): JsonObject {
@@ -2548,7 +2571,7 @@ export class FakeT3 {
     if (!query) return { currentThreadId: null, matches: [] };
 
     const candidates = [...this.threads.values()]
-      .filter((thread) => !thread.archived && thread.relationshipToParent !== "subagent")
+      .filter((thread) => thread.archivedAt === null && thread.relationshipToParent !== "subagent")
       .filter((thread) => projectId === undefined || thread.projectId === projectId)
       .sort(byUpdatedDesc);
     const titleMatches = candidates
@@ -2924,9 +2947,9 @@ export class FakeT3 {
         thread.pinnedAt = null;
         break;
       case "snooze": {
-        const until = optString(args.snoozedUntil);
-        if (until === undefined || Number.isNaN(Date.parse(until))) {
-          throw new ToolFailure("invalid_request", "`snooze` needs an ISO-8601 `snoozedUntil`.");
+        const until = optString(args.snoozedUntil) ?? "9999-12-31T23:59:59.000Z";
+        if (Number.isNaN(Date.parse(until))) {
+          throw new ToolFailure("invalid_request", "Pass an ISO-8601 `snoozedUntil`.");
         }
 
         thread.snoozedUntil = new Date(until).toISOString();
@@ -2944,14 +2967,14 @@ export class FakeT3 {
         thread.settledAt = null;
         break;
       case "archive":
-        thread.archived = true;
+        thread.archivedAt ??= at;
         if (!thread.settled) {
           thread.settled = true;
           thread.settledAt = at;
         }
         break;
       case "unarchive":
-        thread.archived = false;
+        thread.archivedAt = null;
         break;
       case "mark_unread":
         thread.unread = true;
@@ -3604,7 +3627,7 @@ export class FakeT3 {
       worktreePath: input.worktreePath,
       parentThreadId: null,
       relationshipToParent: null,
-      archived: false,
+      archivedAt: null,
       settled: false,
       settledAt: null,
       snoozedUntil: null,
@@ -3934,6 +3957,7 @@ export class FakeT3 {
       openPullRequestCount: 0,
       settled: thread.settled,
       settledAt: thread.settledAt,
+      ...(thread.archivedAt === null ? {} : { archivedAt: thread.archivedAt }),
       snoozed: this.isSnoozed(thread),
       snoozedUntil: this.isSnoozed(thread) ? thread.snoozedUntil : null,
       pinned: thread.pinnedAt !== null,
@@ -3990,7 +4014,7 @@ export class FakeT3 {
       runCount: thread.runs.length,
       itemCount: thread.items.length,
       pendingRequestCount: pendingRequestCount(thread),
-      archived: thread.archived,
+      archived: thread.archivedAt !== null,
       settled: thread.settled,
       settledAt: thread.settledAt,
       snoozed: this.isSnoozed(thread),

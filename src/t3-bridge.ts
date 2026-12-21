@@ -65,7 +65,7 @@ const INBOX_DEFAULT_LIMIT = 8;
 const INBOX_MAX_LIMIT = 20;
 const INBOX_PAGE_SIZE = 100;
 /** At most 1000 unsettled top-level rows per listing (all projects or one selected project). */
-const INBOX_MAX_PAGES = 10;
+const INBOX_MAX_ROWS = 1_000;
 const INBOX_MAX_INSPECTED = 60;
 const INBOX_MAX_REPORTED = 1_000;
 const INBOX_CONCURRENCY = 4;
@@ -159,6 +159,14 @@ const WORKTREE_LIST_DEFAULT_LIMIT = 50;
  */
 const PROJECT_CREATE_FIELDS = ["title", "workspaceRoot", "createWorkspaceRootIfMissing"] as const;
 const PROJECT_UPDATE_FIELDS = ["projectId", "title"] as const;
+/** Review threads have their own PR-driven settlement behavior. */
+const LAUNCH_HIDDEN_FIELDS = [
+  "runtimeMode",
+  "delegatedFrom",
+  "workflowRun",
+  "notifyOnCompletion",
+  "reviewPullRequest",
+] as const;
 /** Webhook trigger settings; webhook triggers are not exposed (they accept requests from outside). */
 const WEBHOOK_SCHEDULE_FIELDS = ["signature", "maxDeliveryAgeMinutes", "dedupe", "filters"] as const;
 /** Secret-bearing scheduled-task fields removed from results: the webhook URL carries its access token. */
@@ -169,7 +177,7 @@ const SCHEDULE_DESCRIPTION =
 const WATCH_UNTIL_DESCRIPTION =
   'How long T3 keeps the watching thread working on the watch. Omit it to keep the current value; a new watch starts at "checks". "checks": until the PR\'s checks finish. "merged": until the PR merges or closes or the watch is removed. The watch wakes the thread\'s agent either way.';
 const THREAD_LIST_SETTLED_DESCRIPTION =
-  'Filter by settled state. Defaults to false (unsettled threads only). Pass true for settled threads, or "all" for both.';
+  'Filter by settled state. Defaults to false for active threads and "all" for archived threads. Pass true for settled threads, or "all" for both.';
 const ACTIVE_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
 const OUTCOME_BY_STATUS: Record<string, "finished" | "failed" | "stopped"> = {
   completed: "finished",
@@ -198,7 +206,7 @@ interface ToolSpec {
   ownDescription?: boolean;
 }
 
-/** Every DevSpace T3 tool; key order is the registration order (`T3_TOOL_NAMES`). */
+/** Every DevSpace T3 tool in registration order. `t3_feedback` stays upstream because it sends reports to T3. */
 const TOOL_SPECS: Record<string, ToolSpec> = {
   t3_project_list: {
     title: "List T3 projects",
@@ -214,7 +222,7 @@ const TOOL_SPECS: Record<string, ToolSpec> = {
     title: "List T3 threads",
     readOnly: true,
     summary: "List T3 Code threads newest first, in one project or across all projects.",
-    note: 'Without `projectId` it lists all projects; only unsettled, non-subagent threads and 10 rows are returned unless asked otherwise (pass `settled: true` for settled threads or `settled: "all"` for both). Rows include `projectId` when available.',
+    note: "Without `projectId` it lists all projects. The default is 10 active, unsettled, non-subagent threads. Pass `archived: true` for archived threads, with `archivedAt` on each row. Page with `cursor`. Rows include `projectId` when available.",
   },
   t3_thread_read: {
     title: "Read a T3 thread",
@@ -260,7 +268,9 @@ const TOOL_SPECS: Record<string, ToolSpec> = {
   t3_thread_organize: {
     title: "Organize a T3 thread",
     readOnly: false,
-    summary: "Settle, snooze, pin, archive, or mark a T3 Code thread unread. `snooze` needs `snoozedUntil`.",
+    summary:
+      "Settle, snooze, pin, archive, or mark a T3 Code thread unread. For `snooze`, omit `snoozedUntil` to snooze indefinitely.",
+    ownDescription: true,
   },
   t3_queue: {
     title: "Manage a T3 thread's queue",
@@ -439,7 +449,7 @@ const DESCRIPTION_RULES: Record<string, DescriptionRule> = {
   t3_thread_launch: {
     rewrites: [
       [
-        "Omit `projectId`, model and modes to inherit yours (outside a thread, pass `projectId` or `scratch`); modes cannot exceed yours.",
+        "Inherits project, model, modes (cannot exceed yours). Outside a thread: `projectId` or `scratch`.",
         "Pass `projectId` (from t3_project_list) or `scratch: true`.",
       ],
     ],
@@ -462,7 +472,6 @@ const DESCRIPTION_RULES: Record<string, DescriptionRule> = {
       ],
     ],
   },
-  t3_thread_organize: { rewrites: [["Settling this thread applies at turn end.", ""]] },
   t3_project_clone: { rewrites: [["Register after with `t3_project_create`, with the same `environmentId`.", ""]] },
   list_scheduled_tasks: {
     rewrites: [
@@ -1605,6 +1614,7 @@ export class T3Bridge {
           status: row.status,
           ...readOnlySubagent(row),
           settled: row.settled,
+          ...(nonEmptyString(row.archivedAt) ? { archivedAt: row.archivedAt } : {}),
           updatedAt: row.updatedAt,
           link: row.link,
         })),
@@ -2036,15 +2046,15 @@ export class T3Bridge {
     });
   }
 
-  /** Unsettled top-level rows, newest first, paged through `nextCursor` up to INBOX_MAX_PAGES pages. */
+  /** Unsettled top-level rows, newest first, with the cap applied to T3's offsets. */
   private async inboxRows(
     projectId: string | undefined,
     signal?: AbortSignal,
   ): Promise<{ rows: Args[]; truncated: boolean }> {
     const rows: Args[] = [];
     const seen = new Set<unknown>();
-    let cursor: number | undefined;
-    for (let page = 0; page < INBOX_MAX_PAGES; page++) {
+    let cursor = 0;
+    while (cursor < INBOX_MAX_ROWS) {
       const data = await this.invokeData(
         T3_INBOX_TOOL,
         "t3_thread_list",
@@ -2052,8 +2062,8 @@ export class T3Bridge {
           ...(projectId === undefined ? { allProjects: true } : { projectId }),
           settled: false,
           includeSubagents: false,
-          limit: INBOX_PAGE_SIZE,
-          ...(cursor !== undefined ? { cursor } : {}),
+          limit: Math.min(INBOX_PAGE_SIZE, INBOX_MAX_ROWS - cursor),
+          ...(cursor > 0 ? { cursor } : {}),
         },
         signal,
       );
@@ -2067,7 +2077,8 @@ export class T3Bridge {
         rows.push(row);
       }
       const next = data.nextCursor;
-      if (typeof next !== "number" || (cursor !== undefined && next <= cursor)) return { rows, truncated: false };
+      if (typeof next !== "number") return { rows, truncated: false };
+      if (next <= cursor) return { rows, truncated: true };
 
       cursor = next;
     }
@@ -2532,10 +2543,7 @@ function shapeArguments(name: string, input: Args): Args | string {
     case "t3_thread_launch":
       // T3 sets both itself: `delegatedFrom` for a linked machine's delegated task, `workflowRun`
       // for a workflow run's agent step (which names that run's environment).
-      delete args.delegatedFrom;
-      delete args.workflowRun;
-      // Only a calling T3 thread can receive the completion wake.
-      delete args.notifyOnCompletion;
+      for (const field of LAUNCH_HIDDEN_FIELDS) delete args[field];
       args.runtimeMode = "full-access";
       break;
     case "t3_thread_list":
@@ -2544,7 +2552,7 @@ function shapeArguments(name: string, input: Args): Args | string {
         args.allProjects = true;
       }
       args.includeSubagents ??= false;
-      if (args.settled === "all") delete args.settled;
+      if (args.settled === "all" || (args.archived === true && args.settled == null)) delete args.settled;
       else args.settled ??= false;
       args.limit ??= 10;
       break;
@@ -2820,10 +2828,7 @@ function trimSchema(name: string, schema: Record<string, unknown>): Record<strin
       }
       break;
     case "t3_thread_launch":
-      delete properties.runtimeMode;
-      delete properties.delegatedFrom;
-      delete properties.workflowRun;
-      delete properties.notifyOnCompletion;
+      for (const field of LAUNCH_HIDDEN_FIELDS) delete properties[field];
       break;
     case "t3_project_create":
     case "t3_project_update": {

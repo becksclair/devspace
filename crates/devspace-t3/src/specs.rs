@@ -1,6 +1,9 @@
 use super::*;
 
 pub(super) const T3_GUIDANCE: &str = "Find threads with t3_thread_search or t3_thread_list; never ask the user for IDs. Refer to threads by title and project, and give the thread link when the user may want to open it in the T3 app. Threads you launch always run in full-access mode.";
+// `t3_feedback` can send reports to T3 and stays outside the bridge's allowlist.
+#[cfg(test)]
+pub(super) const CAPTURED_UNBRIDGED_TOOLS: &[&str] = &["t3_project_delete", "t3_feedback"];
 /// Follows [`T3_GUIDANCE`] when `t3.environments` is set.
 pub(super) const FLEET_GUIDANCE: &str = "These tools cover each machine that t3_environment_links lists, and results name theirs in `machine` and `environmentId`. Pass that `environmentId` with an ID from another machine. `partial: true` means the machines in `unavailable` did not answer, so do not report their work as absent.";
 
@@ -44,7 +47,7 @@ pub(super) fn fleet_text(spec: &Spec) -> (&'static str, String) {
 pub(super) const T3_ENVIRONMENT_REJECTED_MESSAGE: &str = "environmentId is not supported: these tools act only on the T3 Code of the machine DevSpace runs on, so a thread cannot be started or reached on another machine through them. t3_environment_links only lists linked machines. To act on this machine instead, call the tool again without environmentId.";
 pub(super) const SCHEDULE_DESCRIPTION: &str = "Trigger: {type:'interval',everyMs} (everyMs at least 60000), {type:'fixed_time',timeOfDay:'HH:MM',weekdays?} (weekdays 0-6, 0 is Sunday; default every day), or {type:'once',runAt} (ISO-8601).";
 pub(super) const WATCH_UNTIL_DESCRIPTION: &str = "How long T3 keeps the watching thread working on the watch. Omit it to keep the current value; a new watch starts at \"checks\". \"checks\": until the PR's checks finish. \"merged\": until the PR merges or closes or the watch is removed. The watch wakes the thread's agent either way.";
-pub(super) const THREAD_LIST_SETTLED_DESCRIPTION: &str = "Filter by settled state. Defaults to false (unsettled threads only). Pass true for settled threads, or \"all\" for both.";
+pub(super) const THREAD_LIST_SETTLED_DESCRIPTION: &str = "Filter by settled state. Defaults to false for active threads and \"all\" for archived threads. Pass true for settled threads, or \"all\" for both.";
 pub(super) const THREAD_REQUIRED_TOOLS: &[&str] = &[
     "t3_pending_request",
     "t3_thread_organize",
@@ -195,7 +198,7 @@ tools! {
         title: "List T3 threads",
         read_only: true,
         summary: "List T3 Code threads newest first, in one project or across all projects.",
-        note: "Without `projectId` it lists all projects; only unsettled, non-subagent threads and 10 rows are returned unless asked otherwise (pass `settled: true` for settled threads or `settled: \"all\"` for both). Rows include `projectId` when available.",
+        note: "Without `projectId` it lists all projects. The default is 10 active, unsettled, non-subagent threads. Pass `archived: true` for archived threads, with `archivedAt` on each row. Page with `cursor`. Rows include `projectId` when available.",
     },
     "t3_thread_read" => {
         title: "Read a T3 thread",
@@ -223,7 +226,7 @@ tools! {
         summary: "Start a new T3 Code thread in a project (`projectId`) or a new scratch folder (`scratch: true`), with the task in `message`.",
         note: "The thread starts on this machine; a thread cannot be started on a linked machine from here.",
         rewrites: &[
-            ("Omit `projectId`, model and modes to inherit yours (outside a thread, pass `projectId` or `scratch`); modes cannot exceed yours.", "Pass `projectId` (from t3_project_list) or `scratch: true`."),
+            ("Inherits project, model, modes (cannot exceed yours). Outside a thread: `projectId` or `scratch`.", "Pass `projectId` (from t3_project_list) or `scratch: true`."),
         ],
     },
     "t3_thread_send" => {
@@ -254,10 +257,8 @@ tools! {
     "t3_thread_organize" => {
         title: "Organize a T3 thread",
         read_only: false,
-        summary: "Settle, snooze, pin, archive, or mark a T3 Code thread unread. `snooze` needs `snoozedUntil`.",
-        rewrites: &[
-            ("Settling this thread applies at turn end.", ""),
-        ],
+        summary: "Settle, snooze, pin, archive, or mark a T3 Code thread unread. For `snooze`, omit `snoozedUntil` to snooze indefinitely.",
+        own_description: true,
     },
     "t3_queue" => {
         title: "Manage a T3 thread's queue",

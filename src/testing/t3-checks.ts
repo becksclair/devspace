@@ -87,6 +87,7 @@ export const NEVER_EXPOSED_T3_TOOLS = [
   "t3_thread_handoff",
   "t3_thread_force_stop",
   "t3_thread_group",
+  "t3_feedback",
 ] as const;
 export const FULL_ACCESS_SCOPES = [
   "orchestration:read",
@@ -339,6 +340,7 @@ export function checkCatalog(
       assert.ok(!("delegatedFrom" in properties), "t3_thread_launch must not expose delegatedFrom");
       assert.ok(!("workflowRun" in properties), "t3_thread_launch must not expose workflowRun");
       assert.ok(!("notifyOnCompletion" in properties), "only a calling thread can receive a completion wake");
+      assert.ok(!("reviewPullRequest" in properties), "launch must not create dedicated PR review threads");
       assert.ok("message" in properties && "scratch" in properties && "projectId" in properties);
     }
     if (tool.name === "orchestrator_capabilities") assert.equal((properties.refresh as Json).type, "boolean");
@@ -1432,6 +1434,7 @@ export async function checkShaping(call: T3Call, fake: FakeT3): Promise<void> {
     runtimeMode: "approval-required",
     delegatedFrom: { threadId: "caller-thread" },
     notifyOnCompletion: true,
+    reviewPullRequest: "https://github.com/octocat/Hello-World/pull/1",
     workflowRun: { environmentId: "other-machine", runId: "run-1", workflow: "deploy", step: "agent" },
   });
   const [launchArgs] = forwarded(fake, "t3_thread_launch", mark);
@@ -1443,6 +1446,7 @@ export async function checkShaping(call: T3Call, fake: FakeT3): Promise<void> {
   );
   assert.ok(!("delegatedFrom" in launchArgs) && !("workflowRun" in launchArgs) && !("environmentId" in launchArgs));
   assert.ok(!("notifyOnCompletion" in launchArgs));
+  assert.ok(!("reviewPullRequest" in launchArgs));
   assert.deepEqual(launchArgs.modelSelection, modelSelection);
 
   const threadId = String(launched.threadId);
