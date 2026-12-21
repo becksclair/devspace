@@ -16,7 +16,7 @@ full access to this machine through T3. See [Security](#security).
 
 - T3 Code running on the same machine as the DevSpace process that serves the tools. In gateway mode that is the gateway host; remote nodes are not involved.
 - The T3 CLI at `~/.t3/bin/t3`. The defaults assume DevSpace runs as the OS user that runs T3 Code.
-- Verified against T3 Code `v0.1.17-nightly.20261214.6235` with Claude Haiku. T3 Code ships nightly; run the live suite after T3 updates that touch MCP or auth.
+- Verified against T3 Code `v0.1.18-nightly.20261221.6574` with Codex Sol. T3 Code ships nightly; run the live suite after T3 updates that touch MCP or auth.
 
 ### Settings
 
@@ -71,10 +71,20 @@ Pass `settled: true` for settled threads, `settled: "all"` for both, and `includ
 subagents. When a provider runs a subagent directly,
 the list row and `t3_thread_read` detail carry `readOnly: true`. T3 refuses messages to that thread with
 `thread_not_sendable`. Use its `parentThreadId` when available to message the parent instead.
+Pass `archived: true` to list archived threads with their `archivedAt` timestamps. The settled-state
+filter defaults to both states for this query.
+Pass the launch's `clientRequestId` to `t3_thread_list` to find an active launch after a lost reply.
+The usual list filters still apply. A miss can mean the launch is still in flight. With linked machines,
+the lookup follows the usual project and machine filters.
+Advance with `nextCursor` when present. T3 can return a short page when its response reaches the byte budget.
 
 When `t3_thread_send` steers a running turn, `read` says whether the agent has read the message yet.
 Other deliveries omit the flag. To follow a launched thread, use `t3_thread_wait` or `t3_inbox`.
 DevSpace omits `notifyOnCompletion` from `t3_thread_launch` because only a calling T3 thread can receive the wake.
+DevSpace omits `reviewPullRequest` because dedicated review threads have their own PR-driven settlement behavior.
+Use the existing PR link and watch tools when orchestrating a review thread through DevSpace.
+
+For `t3_thread_organize` with `action: "snooze"`, omit `snoozedUntil` to snooze indefinitely.
 
 Use `orchestrator_capabilities` with `refresh: true` to recheck the provider catalogs before choosing a model.
 When launching a new worktree, omit `workspaceStrategy.baseRef` to use the project's default branch.
@@ -251,6 +261,8 @@ bun run tsx scripts/rust-t3/check.ts
 ```
 
 Any newly added upstream tool fails the Rust snapshot test until explicitly classified in `crates/devspace-t3/src/specs.rs` and `src/t3-bridge.ts`. `.github/workflows/rust-node.yml` runs `scripts/rust-t3/check.ts` in CI on Linux and macOS alongside `cargo test --workspace --locked`. See `scripts/rust-t3/README.md` for the full daily sync procedure.
+
+T3 Code v0.1.18 adds `t3_feedback`. DevSpace keeps it out of the bridge because sending reports to T3 is outside workspace orchestration and may include conversation context.
 
 ## Live verification
 
