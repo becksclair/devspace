@@ -7,6 +7,7 @@
 // relies only on DevSpace's shaped tool results, never on T3 internals.
 
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { Client } from "@modelcontextprotocol/client";
 
@@ -104,6 +105,7 @@ interface ThreadRow {
   title: string;
   status: string;
   settled: boolean;
+  archivedAt?: string;
   updatedAt: string;
   link: string;
 }
@@ -684,7 +686,8 @@ async function inboxOverview(run: ScenarioRun): Promise<Record<string, unknown>>
 // S2: find a thread by title, read its latest messages, see it in the recent list.
 async function findAndRead(run: ScenarioRun): Promise<Record<string, unknown>> {
   const { ctx } = run;
-  const launched = await launch(run, SCENARIO_PROMPTS.reply("OK"));
+  const clientRequestId = randomUUID();
+  const launched = await launch(run, SCENARIO_PROMPTS.reply("OK"), { scratch: true }, { clientRequestId });
   const threadId = launched.threadId;
   const wait = await waitForRun(run, threadId);
 
@@ -721,6 +724,12 @@ async function findAndRead(run: ScenarioRun): Promise<Record<string, unknown>> {
 
   const row = list.threads.find((entry) => entry.threadId === threadId);
   assert.ok(row, `t3_thread_list must include ${threadId}`);
+
+  const lookup = await callTool<ThreadListResult>(ctx, "t3_thread_list", { clientRequestId });
+  assert.deepEqual(
+    lookup.threads.map((entry) => entry.threadId),
+    [threadId],
+  );
 
   // With linked machines, each row also names its own.
   const keys = Object.keys(row).filter((key) => key !== "environmentId" && key !== "machine");
@@ -763,6 +772,14 @@ async function projectLifecycle(run: ScenarioRun): Promise<Record<string, unknow
   const list = await callTool<ThreadListResult>(ctx, "t3_thread_list", { settled: "all" });
   assert.ok(Array.isArray(list.threads), "t3_thread_list must return a threads array");
   assert.ok(!list.threads.some((entry) => entry.threadId === threadId), "an archived thread must not be listed");
+
+  const archive = await callTool<ThreadListResult>(ctx, "t3_thread_list", {
+    projectId: project.projectId,
+    archived: true,
+    titleContains: threadTitle(ctx, run.id),
+  });
+  const archived = archive.threads.find((entry) => entry.threadId === threadId);
+  assert.ok(archived?.archivedAt, "the archived list must include the thread and its archive timestamp");
 
   return {
     projectId: project.projectId,

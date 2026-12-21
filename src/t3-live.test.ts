@@ -97,6 +97,8 @@ const BRIDGE_PROPERTIES: Record<string, Record<string, string>> = {
   t3_project_list: { environmentId: "string", limit: "integer", cursor: "integer" },
   t3_thread_search: { environmentId: "string", query: "string", limit: "integer", projectId: "string" },
   t3_thread_list: {
+    archived: "boolean",
+    clientRequestId: "string",
     environmentId: "string",
     projectId: "string",
     allProjects: "boolean",
@@ -317,6 +319,7 @@ const EXPANSION_TEXT_FAILURES: Array<{ tool: string; args: Json }> = [
   { tool: "unwatch_pull_request", args: { url: CONTRACT_PULL_REQUEST } },
 ];
 const THREAD_REQUIRED_TEXT = "Pass threadId: this MCP client is not running inside a T3 thread.";
+const CALLING_THREAD_REQUIRED_TEXT = "This tool requires a T3 thread: this MCP client is not running inside one.";
 /**
  * Pull-request and CI tools that act on the calling thread's branch or repository. T3 lists them to
  * an outside client but gives them no `threadId` and refuses them outside a thread, so DevSpace
@@ -693,6 +696,8 @@ async function sampleShapes(call: T3Call, title: string, query: string, modelSel
   });
   const threadId = String(launch.threadId);
   const wait = await waitDone(call, threadId, SCENARIO_TIMEOUT_MS);
+  assert.equal(wait.status, "completed", "the sample run must complete before comparing run result shapes");
+
   const listEnvelope = await poll(`t3_thread_list to show ${threadId}`, async () => {
     const envelope = await ok(call, "t3_thread_list", {
       allProjects: true,
@@ -1076,7 +1081,7 @@ async function contractAssertions(options: {
       for (const { tool, args } of CALLING_THREAD_PR_PROBES) {
         const result = await realCall(tool, args);
         assert.equal(result.isError, true, `${tool} must fail outside a thread`);
-        assert.equal(resultText(result), THREAD_REQUIRED_TEXT, `${tool} outside a thread`);
+        assert.equal(resultText(result), CALLING_THREAD_REQUIRED_TEXT, `${tool} outside a thread`);
       }
     },
   );
@@ -1165,6 +1170,18 @@ async function contractAssertions(options: {
     const realNote = await truncatedNote(realCall, real);
     assert.equal(typeof realNote, "string", "T3 notes a read with cut-off items");
     assert.equal(await truncatedNote(fakeCall, fake), realNote, "the fake must note cut-off items like T3");
+
+    for (const [call, sample] of [
+      [realCall, real],
+      [fakeCall, fake],
+    ] as const) {
+      await ok(call, "t3_thread_organize", { threadId: sample.threadId, action: "snooze" });
+      const read = await ok(call, "t3_thread_read", { threadId: sample.threadId, limit: 1 });
+      assert.equal((read.thread as Json).snoozed, true);
+      assert.equal((read.thread as Json).snoozedUntil, "9999-12-31T23:59:59.000Z");
+
+      await ok(call, "t3_thread_organize", { threadId: sample.threadId, action: "unsnooze" });
+    }
 
     await ok(realCall, "t3_thread_organize", { threadId: real.threadId, action: "settle" });
     await ok(realCall, "t3_thread_organize", { threadId: real.threadId, action: "archive" });

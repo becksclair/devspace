@@ -1029,7 +1029,13 @@ impl<'a> Call<'a> {
             .collect();
         let (pages, unread) = self
             .each(hosts, |call, args| async move {
-                Ok(record(&call.run(args, principal).await?))
+                let offset = args["cursor"].as_u64().unwrap_or_default();
+                if call.label == "t3_thread_list" {
+                    return call.thread_page(args, principal, limit).await;
+                }
+
+                let data = record(&call.run(args, principal).await?);
+                Ok(ListingPage::from_data(&data, field, offset))
             })
             .await?;
         // An explicit machine was asked for by name, so its failure is the answer.
@@ -1049,7 +1055,7 @@ impl<'a> Call<'a> {
         let lists = pages
             .iter()
             .map(|(host, page)| {
-                let stamped = records(&page[field]).cloned().map(|mut row| {
+                let stamped = page.rows.iter().cloned().map(|mut row| {
                     host.stamp(&mut row);
                     row
                 });
@@ -1061,14 +1067,13 @@ impl<'a> Call<'a> {
         let mut total = places.finished;
         for ((host, page), taken) in pages.iter().zip(taken) {
             let id = host.id().unwrap_or_default();
-            let count = page["total"].as_u64().unwrap_or_default();
-            total += count;
-            if taken < records(&page[field]).count() || page["nextCursor"].is_number() {
-                *places.next.entry(id).or_default() += taken as u64;
+            total += page.total;
+            if let Some(offset) = page.resume(taken) {
+                places.next.insert(id, offset);
                 more = true;
             } else {
                 places.next.remove(&id);
-                places.finished += count;
+                places.finished += page.total;
             }
         }
 
@@ -1084,6 +1089,51 @@ impl<'a> Call<'a> {
         partial(&mut out, failed);
 
         Ok(output(out))
+    }
+
+    async fn thread_page(
+        &self,
+        mut args: Value,
+        principal: &str,
+        limit: u64,
+    ) -> Result<ListingPage> {
+        let mut offset = args["cursor"].as_u64().unwrap_or_default();
+        let mut page = ListingPage {
+            start: offset,
+            ..ListingPage::default()
+        };
+        let mut sparse_until = offset;
+        loop {
+            let remaining = limit.saturating_sub(page.rows.len() as u64);
+            args["limit"] = json!(if offset < sparse_until { 1 } else { remaining });
+            let data = record(&self.run(args.clone(), principal).await?);
+            let batch = ListingPage::from_data(&data, "threads", offset);
+            let end = batch.next.unwrap_or(batch.total.max(offset));
+            if batch.next.is_some_and(|next| next <= offset) {
+                return Err("T3 Code returned a thread-list cursor that did not advance.".into());
+            }
+            let count = batch.rows.len() as u64;
+            if count > 1 && end - offset != count {
+                // T3's offsets count candidates even when their shells are missing. Read this
+                // window a candidate at a time to locate the continuation after any visible row.
+                sparse_until = end;
+                continue;
+            }
+            if count == 1 {
+                page.after_rows.push(end);
+            } else {
+                page.after_rows
+                    .extend((1..=count).map(|index| offset.saturating_add(index)));
+            }
+            page.rows.extend(batch.rows);
+            page.total = batch.total;
+            page.next = batch.next;
+            if page.next.is_none() || page.rows.len() as u64 >= limit {
+                return Ok(page);
+            }
+            offset = end;
+            args["cursor"] = json!(offset);
+        }
     }
 
     async fn machine_status(&self, machines: &[&'a Host]) -> Result<Value> {
@@ -1325,6 +1375,42 @@ fn machine_bound(args: &Value) -> Option<&'static str> {
 fn ensure_request_id(args: &mut Value) {
     if string(&args["clientRequestId"]).is_none() {
         args["clientRequestId"] = json!(uuid::Uuid::new_v4().to_string());
+    }
+}
+
+#[derive(Default)]
+struct ListingPage {
+    start: u64,
+    rows: Vec<Value>,
+    after_rows: Vec<u64>,
+    next: Option<u64>,
+    total: u64,
+}
+
+impl ListingPage {
+    fn from_data(data: &Value, field: &str, start: u64) -> Self {
+        let rows: Vec<_> = records(&data[field]).cloned().collect();
+
+        Self {
+            start,
+            after_rows: vec![],
+            rows,
+            next: data["nextCursor"].as_u64(),
+            total: data["total"].as_u64().unwrap_or_default(),
+        }
+    }
+
+    fn resume(&self, taken: usize) -> Option<u64> {
+        if taken == self.rows.len() {
+            return self.next;
+        }
+
+        Some(
+            taken
+                .checked_sub(1)
+                .and_then(|index| self.after_rows.get(index).copied())
+                .unwrap_or_else(|| self.start.saturating_add(taken as u64)),
+        )
     }
 }
 

@@ -97,6 +97,18 @@ async fn main() -> anyhow::Result<()> {
         tasks.spawn(async move {
             let result = match request["name"].as_str().unwrap() {
                 "catalog" => Value::Array(bridge.tool_definitions().await),
+                "linked-threads" => {
+                    let args = &request["args"];
+                    json!(
+                        bridge
+                            .linked_threads(
+                                args["environmentId"].as_str().unwrap(),
+                                args["since"].as_i64().unwrap()
+                            )
+                            .await
+                            .unwrap()
+                    )
+                }
                 "seed" => {
                     let mut events = store.events.lock().unwrap();
                     for milestone in request["args"]["events"].as_array().unwrap() {

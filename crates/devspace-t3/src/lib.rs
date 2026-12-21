@@ -279,6 +279,7 @@ const LAUNCH_HIDDEN: &[&str] = &[
     "delegatedFrom",
     "workflowRun",
     "notifyOnCompletion",
+    "reviewPullRequest",
 ];
 const CREATE: &[&str] = &["title", "workspaceRoot", "createWorkspaceRootIfMissing"];
 const UPDATE: &[&str] = &["projectId", "title"];
@@ -313,7 +314,7 @@ fn shape(name: &str, args: &mut Value, local: bool) -> Result<()> {
             if args["includeSubagents"].is_null() {
                 args["includeSubagents"] = json!(false);
             }
-            if args["settled"] == "all" {
+            if args["settled"] == "all" || (args["archived"] == true && args["settled"].is_null()) {
                 remove(args, &["settled"]);
             } else if args["settled"].is_null() {
                 args["settled"] = json!(false);

@@ -393,7 +393,7 @@ mod tests {
             }
         }
         // New names need an explicit decision during nightly sync. Never expose them by default.
-        assert_eq!(upstream, HashSet::from(["t3_project_delete"]));
+        assert_eq!(upstream, CAPTURED_UNBRIDGED_TOOLS.iter().copied().collect());
     }
 
     #[test]

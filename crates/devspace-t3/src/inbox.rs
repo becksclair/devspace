@@ -167,6 +167,7 @@ const AWAY: &str = "away:";
 
 const STORE_ERROR: &str = "T3 inbox event store is unavailable.";
 const CONCURRENCY: usize = 4;
+const MAX_INBOX_ROWS: u64 = 1_000;
 const INVALID_PROJECTS: &str =
     "projectIds must be a non-empty array of non-empty T3 project ID strings.";
 
@@ -553,7 +554,7 @@ impl Call<'_> {
     pub(super) async fn threads_since(&self, since: i64) -> Result<Vec<Value>> {
         let mut rows = vec![];
         let mut args = json!({"allProjects":true,"includeSubagents":true,"limit":100});
-        for _ in 0..10 {
+        loop {
             let data = self.data("t3_thread_list", args.clone()).await?;
             for row in records(&data["threads"]) {
                 if time(&row["updatedAt"]).is_none_or(|at| at <= since) {
@@ -561,25 +562,30 @@ impl Call<'_> {
                 }
                 rows.push(row.clone());
             }
-            if !data["nextCursor"].is_number() {
-                break;
+            let Some(next) = data["nextCursor"].as_u64() else {
+                return Ok(rows);
+            };
+            // A successful poll advances its saved timestamp. Drain the time window first, even
+            // when the byte budget causes many short pages.
+            if next <= args["cursor"].as_u64().unwrap_or_default() {
+                return Err("T3 Code returned a thread-list cursor that did not advance.".into());
             }
-            args["cursor"] = data["nextCursor"].clone();
+            args["cursor"] = json!(next);
         }
-
-        Ok(rows)
     }
 
     async fn inbox_rows(&self, project: Option<String>) -> Result<(Vec<Value>, bool)> {
         let mut rows = vec![];
         let mut seen = HashSet::new();
-        let mut args = json!({"settled":false,"includeSubagents":false,"limit":100});
+        let mut args = json!({"settled":false,"includeSubagents":false});
         if let Some(id) = &project {
             args["projectId"] = json!(id);
         } else {
             args["allProjects"] = json!(true);
         }
-        for _ in 0..10 {
+        let mut cursor = 0;
+        while cursor < MAX_INBOX_ROWS {
+            args["limit"] = json!((MAX_INBOX_ROWS - cursor).min(100));
             let data = self.data("t3_thread_list", args.clone()).await?;
             for row in records(&data["threads"]) {
                 if project.as_ref().is_some_and(|id| row["projectId"] != *id) {
@@ -589,11 +595,14 @@ impl Call<'_> {
                     rows.push(row.clone());
                 }
             }
-            let next = data["nextCursor"].as_i64();
-            if next.is_none() || next <= args["cursor"].as_i64() {
+            let Some(next) = data["nextCursor"].as_u64() else {
                 return Ok((rows, false));
+            };
+            if next <= cursor {
+                return Ok((rows, true));
             }
-            args["cursor"] = json!(next);
+            cursor = next;
+            args["cursor"] = json!(cursor);
         }
         Ok((rows, true))
     }
