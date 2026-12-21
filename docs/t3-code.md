@@ -76,7 +76,7 @@ filter defaults to both states for this query.
 Pass the launch's `clientRequestId` to `t3_thread_list` to find an active launch after a lost reply.
 The usual list filters still apply. A miss can mean the launch is still in flight. With linked machines,
 the lookup follows the usual project and machine filters.
-Advance with `nextCursor` when present. T3 can return a short page when its response reaches the byte budget.
+Advance with `nextCursor` when present, including after a short or empty page. T3 limits the bytes in a page and can skip a thread whose details are unavailable.
 
 When `t3_thread_send` steers a running turn, `read` says whether the agent has read the message yet.
 Other deliveries omit the flag. To follow a launched thread, use `t3_thread_wait` or `t3_inbox`.

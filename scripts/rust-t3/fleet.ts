@@ -43,9 +43,23 @@ export async function checkFleetPaging(
   const first = add(local, long, 1);
   const second = add(local, long, 2);
   const third = add(remote, long, 3);
-  const page = await checks.ok(call, "t3_thread_list", { titleContains: "Byte budget", limit: 3 });
-  assert.deepEqual(ids(page.threads), [first, second, third]);
-  assert.equal(page.nextCursor, null);
+  const found: unknown[] = [];
+  let cursor: unknown;
+  for (let index = 0; index < 3; index++) {
+    const mark = local.calls.length;
+    const page = await checks.ok(call, "t3_thread_list", {
+      titleContains: "Byte budget",
+      limit: 3,
+      ...(cursor ? { cursor } : {}),
+    });
+    assert.ok(checks.forwarded(local, "t3_thread_list", mark).length <= 2, "one list request per host per page");
+
+    found.push(...ids(page.threads));
+    cursor = page.nextCursor;
+    if (cursor === null) break;
+  }
+  assert.deepEqual(found, [first, second, third]);
+  assert.equal(cursor, null);
 
   local.omitThreadListShell(add(local, "Sparse first", 1));
   const middle = add(local, "Sparse middle", 2);
@@ -57,14 +71,23 @@ export async function checkFleetPaging(
 
   const tail = await checks.ok(call, "t3_thread_list", {
     titleContains: "Sparse",
-    limit: 3,
+    limit: 1,
     cursor: sparse.nextCursor,
   });
   assert.deepEqual(ids(tail.threads), [later]);
   assert.equal(tail.nextCursor, null);
 
   const single = await checks.ok(call, "t3_thread_list", { titleContains: "Sparse", environmentId: "desk", limit: 1 });
-  assert.deepEqual(ids(single.threads), [middle], "an empty native page still advances");
+  assert.deepEqual(ids(single.threads), []);
+  assert.ok(single.nextCursor, "an empty native page carries its advanced cursor");
+
+  const next = await checks.ok(call, "t3_thread_list", {
+    titleContains: "Sparse",
+    environmentId: "desk",
+    limit: 1,
+    cursor: single.nextCursor,
+  });
+  assert.deepEqual(ids(next.threads), [middle]);
 
   const backlog = Array.from({ length: 12 }, (_, order) => add(remote, long, 10 + order));
   const recovered = ids(await linkedThreads(since));
