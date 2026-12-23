@@ -7,7 +7,7 @@
       "dependencies": {
         "@clack/prompts": "^1.8.1",
         "@earendil-works/pi-coding-agent": "^1.5.0",
-        "@heliasar/mcp-ui-kit": "github:becksclair/mcp-ui-kit#745bc4b775d923b1fc8c194c8f1c2fe04a2a717e",
+        "@heliasar/mcp-ui-kit": "github:becksclair/mcp-ui-kit#8c6dbb420c68d4fda0a9a47bc7d870c8e6cf507e",
         "@modelcontextprotocol/client": "^2.4.0",
         "@modelcontextprotocol/core": "^2.4.0",
         "@modelcontextprotocol/express": "^2.0.2",
@@ -185,7 +185,7 @@
 
     "@heliasar/mcp-kit": ["@heliasar/mcp-kit@github:becksclair/mcp-kit#b11f4a2", { "dependencies": { "@modelcontextprotocol/express": "2.0.2", "@modelcontextprotocol/node": "2.1.2", "@modelcontextprotocol/server": "2.4.0", "express": "5.3.0", "jose": "6.2.17", "zod": "4.6.7" }, "peerDependencies": { "@modelcontextprotocol/client": "^2.0.0", "@modelcontextprotocol/ext-apps": "^2.0.4" }, "optionalPeers": ["@modelcontextprotocol/client", "@modelcontextprotocol/ext-apps"], "hasInstallScript": true }, "becksclair-mcp-kit-b11f4a2", "sha512-tmLKvl7x0fzPA/SVQ7vZ0cK0BKLq6F3M6ozHYVyq7UDfC+8u1yOiwfZ6S6yz6cexEFlALtYnRIYXL/Wb1NS+9A=="],
 
-    "@heliasar/mcp-ui-kit": ["@heliasar/mcp-ui-kit@github:becksclair/mcp-ui-kit#745bc4b", { "dependencies": { "@ui-sdk/core": "0.1.0-beta.13", "@ui-sdk/react": "0.1.0-beta.13" }, "peerDependencies": { "react": "^19.0.0", "react-dom": "^19.0.0" } }, "becksclair-mcp-ui-kit-745bc4b", "sha512-LBuhxf6oOZsF7tu+P8BckBey3yjKoDvs5VWPywvrpdBPvbwrLhQ/LagGynUar2BT9p8M9TnFBMPVmsAyOMolPw=="],
+    "@heliasar/mcp-ui-kit": ["@heliasar/mcp-ui-kit@github:becksclair/mcp-ui-kit#8c6dbb4", { "dependencies": { "@ui-sdk/core": "0.1.0-beta.13", "@ui-sdk/react": "0.1.0-beta.13" }, "peerDependencies": { "react": "^19.0.0", "react-dom": "^19.0.0" } }, "becksclair-mcp-ui-kit-8c6dbb4", "sha512-fPT6mnLsGVzzG4wIzuLVzldEeJyll5yzdrmPGFL8bYYXKHMwL7uM13NUQptYQGpyXF2a0KNK5eDq2LrBKMmPdA=="],
 
     "@hono/node-server": ["@hono/node-server@2.1.6", "", { "peerDependencies": { "hono": "^4 || ^5.0.0-0" } }, "sha512-p/KH9MnfNcsm3sR6x4lNgm5j+QN4Et8srKredl9DZfXiyZ1UQ3aQ2YVpFLbqktYN5JI+DB+VZFKM2PqE5hLKjQ=="],
 
