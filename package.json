@@ -48,7 +48,7 @@
   "dependencies": {
     "@clack/prompts": "^1.8.1",
     "@earendil-works/pi-coding-agent": "^1.5.0",
-    "@heliasar/mcp-ui-kit": "github:becksclair/mcp-ui-kit#745bc4b775d923b1fc8c194c8f1c2fe04a2a717e",
+    "@heliasar/mcp-ui-kit": "github:becksclair/mcp-ui-kit#8c6dbb420c68d4fda0a9a47bc7d870c8e6cf507e",
     "@modelcontextprotocol/client": "^2.4.0",
     "@modelcontextprotocol/core": "^2.4.0",
     "@modelcontextprotocol/express": "^2.0.2",
