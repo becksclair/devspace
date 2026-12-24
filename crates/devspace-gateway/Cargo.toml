@@ -23,7 +23,7 @@ devspace-t3 = { path = "../devspace-t3" }
 futures-util = "0.3"
 getrandom = "0.4"
 http-body = "1"
-mcp-kit = { git = "https://github.com/becksclair/mcp-kit-rs", rev = "01c9e3714c341858192253be76fdab8a4b9ae1b7", features = [
+mcp-kit = { git = "https://github.com/becksclair/mcp-kit-rs", rev = "3ec3ed1cbb452d278411be13f302123e37b2ed09", features = [
   "events",
   "widget",
 ] }

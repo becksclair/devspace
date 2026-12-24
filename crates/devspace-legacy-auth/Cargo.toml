@@ -10,7 +10,7 @@ anyhow.workspace = true
 axum = "0.8"
 base64 = "0.23"
 getrandom = "0.4"
-mcp-kit = { git = "https://github.com/becksclair/mcp-kit-rs", rev = "01c9e3714c341858192253be76fdab8a4b9ae1b7" }
+mcp-kit = { git = "https://github.com/becksclair/mcp-kit-rs", rev = "3ec3ed1cbb452d278411be13f302123e37b2ed09" }
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde.workspace = true
 serde_json.workspace = true

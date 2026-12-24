@@ -1334,7 +1334,7 @@ checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 [[package]]
 name = "mcp-kit"
 version = "0.1.0"
-source = "git+https://github.com/becksclair/mcp-kit-rs?rev=01c9e3714c341858192253be76fdab8a4b9ae1b7#01c9e3714c341858192253be76fdab8a4b9ae1b7"
+source = "git+https://github.com/becksclair/mcp-kit-rs?rev=3ec3ed1cbb452d278411be13f302123e37b2ed09#3ec3ed1cbb452d278411be13f302123e37b2ed09"
 dependencies = [
  "axum",
  "base64",
