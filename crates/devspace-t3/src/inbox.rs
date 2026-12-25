@@ -544,6 +544,8 @@ impl Call<'_> {
             .into_iter()
             .flat_map(|(rows, _)| rows)
             .filter(|r| r["snoozed"] != true && r["settled"] != true && r["archived"] != true)
+            // The copy that a move left behind is out of date.
+            .filter(|r| !r["movedTo"].is_object())
             .collect();
         self.ensure_titles(&rows).await;
 

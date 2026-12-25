@@ -377,6 +377,7 @@ tools! {
         note: "`threadId` is required. Use it for one PR, whatever its state and even before T3 has read that state; unlink_pull_requests clears every PR in the given states. A watch on the PR ends with its link. Returns `{ host, repository, number, wasLinked }`.",
         rewrites: &[
             ("Remove a PR link from this thread.", "Remove one PR's link from a thread, named by `url`, or by `repository`, `number`, and `host`."),
+            ("Needs url or number.", "Succeeds with `wasLinked=false` when it was not linked."),
         ],
     },
     "t3_thread_configure" => {

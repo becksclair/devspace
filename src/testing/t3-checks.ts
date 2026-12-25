@@ -407,6 +407,9 @@ export function checkCatalog(
       const until = String((properties.until as Json | undefined)?.description ?? "");
       assert.match(until, /"merged": until the PR merges/, "watch_pull_request explains until");
       assert.doesNotMatch(until, /this thread|\byou\b/i, "watch_pull_request until must not use in-thread phrasing");
+
+      const number = properties.number as Json | undefined;
+      assert.equal(number?.description, undefined, "watch_pull_request offers no default pull request");
     }
     if (tool.name === "t3_thread_wait") {
       const timeout = (properties.timeoutMs as Json | undefined)?.description;
@@ -2210,6 +2213,11 @@ export async function checkPullRequests(call: T3Call, fake: FakeT3): Promise<voi
     false,
     "unlinking ended the watch",
   );
+  assert.deepEqual(
+    await ok(call, "unlink_pull_request", { threadId, number: 15 }),
+    { ...byNumber, wasLinked: false },
+    "a number alone means one in the project's repository",
+  );
   assert.equal(
     await fails(call, "unlink_pull_request", { threadId }),
     "Pass url, or number and repository (default: this project's).",
@@ -2629,6 +2637,31 @@ export async function checkWorkspaceReads(call: T3Call, fake: FakeT3): Promise<v
 
   for (const link of links)
     assert.deepEqual(sortedKeys(link), ["access", "environmentId", "expiresAt", "label", "lastError", "status"]);
+
+  // The copy that a finished move left behind says where the thread goes on; any other thread does not.
+  const moved = { environmentId: laptop.environmentId, label: "Laptop", threadId: `moved-${inRead.threadId}` };
+  const copy = async (): Promise<Json[]> => {
+    const detail = (await ok(call, "t3_thread_read", { threadId: inRead.threadId })).thread as Json;
+    const list = records((await ok(call, "t3_thread_list", { settled: "all", limit: 100 })).threads);
+
+    return [detail, list.find((row) => row.threadId === inRead.threadId)!];
+  };
+  for (const row of await copy()) assert.ok(!("movedTo" in row));
+
+  fake.setMoved(inRead.threadId, moved.environmentId, moved.threadId);
+  for (const row of await copy()) assert.deepEqual(row.movedTo, moved);
+
+  // The inbox leaves that copy out.
+  const since = new Date(Date.now() - 60_000).toISOString();
+  const finished = fake.addThread({ projectId: read.projectId, title: "Moved after finishing", status: "completed" });
+  const reported = async (): Promise<boolean> =>
+    JSON.stringify(await ok(call, "t3_inbox", { since })).includes(finished.threadId);
+  assert.equal(await reported(), true);
+
+  fake.setMoved(finished.threadId, moved.environmentId, "moved-finished");
+  assert.equal(await reported(), false);
+
+  await ok(call, "t3_thread_organize", { threadId: finished.threadId, action: "archive" });
 
   for (const id of [inRead.threadId, inRepo.threadId])
     await ok(call, "t3_thread_organize", { threadId: id, action: "archive" });

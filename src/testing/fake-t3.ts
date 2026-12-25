@@ -753,17 +753,20 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/** The `owner/name` of a git remote URL. */
+function ownerAndName(url: string): string {
+  return url
+    .replace(/\.git$/, "")
+    .split(/[/:]/)
+    .slice(-2)
+    .join("/");
+}
+
 /**
  * T3's identity of a GitHub checkout: the remote URL is stored as `git remote -v` prints it and
  * the key is lower-cased. With `originUrl` the primary remote is the upstream of a fork.
  */
 function repositoryIdentity(remoteUrl: string, rootPath: string, originUrl: string | null = null): JsonObject {
-  const ownerAndName = (url: string): string =>
-    url
-      .replace(/\.git$/, "")
-      .split(/[/:]/)
-      .slice(-2)
-      .join("/");
   const [owner = "owner", name = "repository"] = ownerAndName(remoteUrl).split("/");
 
   return {
@@ -1287,6 +1290,11 @@ export class FakeT3 {
   /** Puts a thread in the middle of a move, as one that takes long or waits for its turn to end. */
   setMove(threadId: string, state: "pending" | "departing", environmentId: string): void {
     this.controlThread(threadId).handoff = this.moveTo(environmentId, state);
+  }
+
+  /** Makes a thread the copy that a finished move left behind. */
+  setMoved(threadId: string, environmentId: string, movedThreadId: string): void {
+    this.controlThread(threadId).handoff = { ...this.moveTo(environmentId, "departed"), threadId: movedThreadId };
   }
 
   /** The pull request T3 found for the thread's branch, which can be in any repository. */
@@ -3122,15 +3130,17 @@ export class FakeT3 {
       return { host: parsed.host.toLowerCase(), repository: repository.toLowerCase(), number, url };
     }
 
-    if (repository === undefined || number === undefined)
+    const remote = thread ? this.projects.get(thread.projectId)?.remoteUrl : null;
+    // Since v0.1.18-nightly.20261224.6746 a number alone means one in the project's own repository.
+    const named = repository ?? (remote ? ownerAndName(remote) : undefined);
+    if (named === undefined || number === undefined)
       throw new TextFailure("Pass url, or number and repository (default: this project's).");
 
-    const remote = thread ? this.projects.get(thread.projectId)?.remoteUrl : null;
     // T3 keys a link by its lower-cased host, as `parsePullRequestUrl` does for a URL.
     const host = (optString(args.host) ?? (remote ? "github.com" : undefined))?.toLowerCase();
     if (host === undefined) throw new TextFailure("This thread's project has no recognised remote. Pass host or url.");
 
-    return { host, repository: repository.toLowerCase(), number, url: `https://${host}/${repository}/pull/${number}` };
+    return { host, repository: named.toLowerCase(), number, url: `https://${host}/${named}/pull/${number}` };
   }
 
   private factsOf(target: PullRequestTarget): PullRequestFacts {

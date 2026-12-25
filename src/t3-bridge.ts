@@ -509,6 +509,7 @@ const DESCRIPTION_RULES: Record<string, DescriptionRule> = {
         "Remove a PR link from this thread.",
         "Remove one PR's link from a thread, named by `url`, or by `repository`, `number`, and `host`.",
       ],
+      ["Needs url or number.", "Succeeds with `wasLinked=false` when it was not linked."],
     ],
   },
 };
@@ -1911,7 +1912,14 @@ export class T3Bridge {
       : [await this.inboxRows(undefined, signal)];
     const truncated = listings.some((listing) => listing.truncated);
     const rows = listings.flatMap(({ rows }) =>
-      rows.filter((row) => row.snoozed !== true && row.settled !== true && row.archived !== true),
+      rows.filter(
+        (row) =>
+          row.snoozed !== true &&
+          row.settled !== true &&
+          row.archived !== true &&
+          // The copy that a move left behind is out of date.
+          !isRecord(row.movedTo),
+      ),
     );
     await this.ensureProjectTitles(rows.map((row) => row.projectId));
     const summary = (row: Args) => ({
