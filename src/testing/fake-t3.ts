@@ -3131,13 +3131,15 @@ export class FakeT3 {
     }
 
     const remote = thread ? this.projects.get(thread.projectId)?.remoteUrl : null;
-    // Since v0.1.18-nightly.20261224.6746 a number alone means one in the project's own repository.
-    const named = repository ?? (remote ? ownerAndName(remote) : undefined);
+    // A number alone means one in the project's own repository, unless `host` names another server.
+    const askedHost = optString(args.host);
+    const onProjectHost = askedHost === undefined || URL.parse(`https://${askedHost}`)?.hostname === "github.com";
+    const named = repository ?? (remote && onProjectHost ? ownerAndName(remote) : undefined);
     if (named === undefined || number === undefined)
       throw new TextFailure("Pass url, or number and repository (default: this project's).");
 
     // T3 keys a link by its lower-cased host, as `parsePullRequestUrl` does for a URL.
-    const host = (optString(args.host) ?? (remote ? "github.com" : undefined))?.toLowerCase();
+    const host = (askedHost ?? (remote ? "github.com" : undefined))?.toLowerCase();
     if (host === undefined) throw new TextFailure("This thread's project has no recognised remote. Pass host or url.");
 
     return { host, repository: named.toLowerCase(), number, url: `https://${host}/${named}/pull/${number}` };

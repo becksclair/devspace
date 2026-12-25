@@ -341,7 +341,7 @@ tools! {
     "unwatch_pull_request" => {
         title: "Stop watching a pull request",
         read_only: false,
-        summary: "Stop a T3 Code thread (`threadId`) from watching a pull request, named by `url`, or by `repository`, `number`, and `host`. The PR stays linked to the thread. Returns `{ host, repository, number, url, watching, wasWatching, snoozedUntil? }`; `snoozedUntil` says until when a snoozed thread stays out of the inbox.",
+        summary: "Stop a T3 Code thread (`threadId`) from watching a pull request, named by `url`, or by `repository`, `number`, and `host`. A call that names none stops the watch on the PR of the thread's branch. The PR stays linked to the thread. Returns `{ host, repository, number, url, watching, wasWatching, snoozedUntil? }`; `snoozedUntil` says until when a snoozed thread stays out of the inbox.",
         own_description: true,
     },
     "link_pull_requests" => {

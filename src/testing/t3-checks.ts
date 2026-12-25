@@ -409,7 +409,11 @@ export function checkCatalog(
       assert.doesNotMatch(until, /this thread|\byou\b/i, "watch_pull_request until must not use in-thread phrasing");
 
       const number = properties.number as Json | undefined;
-      assert.equal(number?.description, undefined, "watch_pull_request offers no default pull request");
+      assert.deepEqual(
+        [number?.type, number?.minimum, number?.description],
+        ["integer", 1, undefined],
+        "watch_pull_request takes a number and offers no default pull request",
+      );
     }
     if (tool.name === "t3_thread_wait") {
       const timeout = (properties.timeoutMs as Json | undefined)?.description;
@@ -2219,6 +2223,10 @@ export async function checkPullRequests(call: T3Call, fake: FakeT3): Promise<voi
     "a number alone means one in the project's repository",
   );
   assert.equal(
+    await fails(call, "unlink_pull_request", { threadId, number: 15, host: "gitlab.com" }),
+    "Pass url, or number and repository (default: this project's).",
+  );
+  assert.equal(
     await fails(call, "unlink_pull_request", { threadId }),
     "Pass url, or number and repository (default: this project's).",
   );
@@ -2840,6 +2848,11 @@ export async function checkWatchScope(call: T3Call, fake: FakeT3): Promise<void>
 
   await ok(call, "watch_pull_request", { threadId, url: "https://GitHub.com/octocat/hello-world/pull/23/" });
 
+  // An unwatch that names none stops only the watch on the branch's pull request.
+  fake.setBranchPullRequest(threadId, "https://github.com/octocat/Hello-World/pull/23");
+  const branch = await ok(call, "unwatch_pull_request", { threadId });
+  assert.deepEqual([branch.number, branch.watching, branch.wasWatching], [23, false, true]);
+
   // A foreign pull request can still be linked and unwatched; only arming the trigger is scoped.
   await ok(call, "link_pull_requests", { threadId, urls: [foreign] });
   assert.equal((await ok(call, "unwatch_pull_request", { threadId, url: foreign })).watching, false);
@@ -2848,7 +2861,7 @@ export async function checkWatchScope(call: T3Call, fake: FakeT3): Promise<void>
     [
       ["octocat/hello-world", 21, true],
       ["octocat/hello-world", 22, true],
-      ["octocat/hello-world", 23, true],
+      ["octocat/hello-world", 23, false],
       ["becksclair/devspace", 21, false],
     ],
   );
