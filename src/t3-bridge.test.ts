@@ -499,7 +499,7 @@ try {
   assert.equal(rewordedLogs.length, 1, "one warning for the reworded tool");
   assert.equal(rewordedLogs[0]!.level, "warn");
   assert.equal(rewordedLogs[0]!.tool, "schedule_task");
-  assert.equal((rewordedLogs[0]!.unmatched as string[]).length, 3);
+  assert.equal((rewordedLogs[0]!.unmatched as string[]).length, 4);
 
   // B33: T3's descriptions with the in-thread sentences and the pointers to unexposed tools removed,
   // then DevSpace's note. The watch tools and the link listing use DevSpace's own description.
@@ -516,7 +516,7 @@ try {
     unlink_pull_requests:
       "Unlink a thread's PRs whose last known state is in `states`. Use it instead of one `unlink_pull_request` per PR. PRs with no known state stay linked. `threadId` is required.",
     unlink_pull_request:
-      "Remove one PR's link from a thread, named by `url`, or by `repository`, `number`, and `host`. Succeeds with `wasLinked=false` when it was not linked. `threadId` is required.",
+      "Remove one PR's link from a thread, named by `url`, or by `repository`, `number`, and `host`. Needs url or number. `threadId` is required.",
     t3_thread_configure:
       "Read a thread's provider, model, and modes, or set its provider, model, and options with `modelSelection`. Permission modes stay. Values from `orchestrator_capabilities`. `threadId` is required.",
     t3_thread_transfer:

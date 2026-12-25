@@ -295,8 +295,14 @@ fn trim_schema(name: &str, mut schema: Value) -> Value {
         "t3_thread_launch" => remove(&mut props, LAUNCH_HIDDEN),
         "t3_project_create" => props = pick(&props, CREATE),
         "t3_project_update" => props = pick(&props, UPDATE),
-        "watch_pull_request" if props["until"].is_object() => {
-            props["until"]["description"] = json!(WATCH_UNTIL_DESCRIPTION)
+        "watch_pull_request" => {
+            // T3's "Default: branch PR." does not hold here: `watch` refuses a call that names none.
+            if let Some(number) = props.get_mut("number") {
+                remove(number, &["description"]);
+            }
+            if props["until"].is_object() {
+                props["until"]["description"] = json!(WATCH_UNTIL_DESCRIPTION);
+            }
         }
         "t3_thread_wait" if props["timeoutMs"].is_object() => {
             props["timeoutMs"]["description"] = json!("Default 20000, max 25000.")
