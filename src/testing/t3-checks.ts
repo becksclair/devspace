@@ -2799,6 +2799,13 @@ export async function checkWatchScope(call: T3Call, fake: FakeT3): Promise<void>
     { repository: "becksclair/devspace", number: 21, host: "github.com" },
     { repository: "becksclair/devspace", number: 21 },
     { repository: "octocat/Hello-World", number: 21, host: "gitlab.com" },
+    // Another port is another server, and a host or repository must be the project's exactly.
+    { repository: "octocat/Hello-World", number: 21, host: "github.com:8443" },
+    { repository: "octocat/Hello-World", number: 21, host: "user@github.com" },
+    { repository: "octocat/Hello-World", number: 21, host: "https://github.com" },
+    { repository: "Hello-World", number: 21 },
+    { repository: "github.com/octocat/Hello-World", number: 21 },
+    { repository: "octocat/Hello-World/../../becksclair/devspace", number: 21 },
     // A URL names the pull request on its own; the other fields are not a second chance.
     { url: foreign, repository: "octocat/Hello-World", number: 21, host: "github.com" },
   ];
