@@ -506,6 +506,15 @@ export async function checkFleetMoves({ local, remote, excluded, call, catalog, 
   assert.deepEqual(starts(local).at(-1)!.payload, { threadId, environmentId: remote.environmentId });
   assert.equal((await checks.ok(call, "t3_thread_read", { threadId: to.link })).machine, "server");
 
+  // The copy left behind says where the thread goes on.
+  const movedTo = { environmentId: remote.environmentId, label: "server", threadId: to.threadId };
+  const left = (await checks.ok(call, "t3_thread_read", { threadId: from.link ?? threadId })).thread as Json;
+  assert.deepEqual(left.movedTo, movedTo);
+
+  const listed = rows((await checks.ok(call, "t3_thread_list", { titleContains: "Goes there" })).threads);
+  assert.deepEqual(listed.find((row) => row.threadId === threadId)?.movedTo, movedTo);
+  assert.ok(!("movedTo" in listed.find((row) => row.threadId === to.threadId)!));
+
   const issued = local.cliInvocations.findLast((entry) => entry.args[2] === "issue")!.args;
   assert.deepEqual(
     issued.filter((_, index) => issued[index - 1] === "--scope"),

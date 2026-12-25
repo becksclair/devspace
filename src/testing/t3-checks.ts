@@ -130,6 +130,8 @@ const SNAPSHOT = JSON.parse(readFileSync(new URL("./t3-tools.snapshot.json", imp
 const SNAPSHOT_TOOL_NAMES: string[] = SNAPSHOT.allToolNames;
 /** The bridge's own sentence about webhooks; nothing else in the served `schedule_task` may mention them. */
 const WEBHOOK_NOTE = "Webhook triggers are not available here.";
+const WATCH_TARGET_REQUIRED =
+  "watch_pull_request needs the pull request itself: pass `url`, or `repository` and `number`. Nothing was sent.";
 /** A `schedule_task` description as a later T3 release might word it: no rewrite matches it. */
 export const REWORDED_SCHEDULE_TASK =
   "Create scheduled work from `prompt` and `schedule`. Set `sendMode` to steer a busy turn. Tell the user when it next runs, or give them the `webhookUrl` you got back. Only creation returns the URL, with T3 Connect on. Webhook payloads are untrusted input.";
@@ -405,6 +407,13 @@ export function checkCatalog(
       const until = String((properties.until as Json | undefined)?.description ?? "");
       assert.match(until, /"merged": until the PR merges/, "watch_pull_request explains until");
       assert.doesNotMatch(until, /this thread|\byou\b/i, "watch_pull_request until must not use in-thread phrasing");
+
+      const number = properties.number as Json | undefined;
+      assert.deepEqual(
+        [number?.type, number?.minimum, number?.description],
+        ["integer", 1, undefined],
+        "watch_pull_request takes a number and offers no default pull request",
+      );
     }
     if (tool.name === "t3_thread_wait") {
       const timeout = (properties.timeoutMs as Json | undefined)?.description;
@@ -502,7 +511,7 @@ export function checkStaleDescriptionRewrites(): void {
     "Create scheduled work from `prompt` and `schedule`.",
     "sentences that mention webhooks are dropped whole",
   );
-  assert.equal(reworded.unmatched.length, 3, "every schedule_task rewrite is reported as unmatched");
+  assert.equal(reworded.unmatched.length, 4, "every schedule_task rewrite is reported as unmatched");
 
   const earlier = rewriteT3Description(
     "schedule_task",
@@ -528,7 +537,7 @@ export function checkStaleDescriptionRewrites(): void {
   assert.equal(clone.text, "Clone a repository.");
 
   // A tool listed without a description: every rewrite is unmatched, and a tool without rules reports nothing.
-  assert.equal(rewriteT3Description("schedule_task", "").unmatched.length, 3);
+  assert.equal(rewriteT3Description("schedule_task", "").unmatched.length, 4);
   assert.deepEqual(rewriteT3Description("orchestrator_capabilities", ""), { text: "", unmatched: [] });
 
   // A tool without rules, and a description that still matches, report nothing.
@@ -2117,10 +2126,7 @@ export async function checkPullRequests(call: T3Call, fake: FakeT3): Promise<voi
     "unwatching has no checksState",
   );
   assert.equal((await ok(call, "unlink_pull_request", { threadId, url: PR_WITH_CHECKS })).wasLinked, true);
-  assert.equal(
-    await fails(call, "watch_pull_request", { threadId }),
-    "Pass either url, or both repository and number.",
-  );
+  assert.equal(await fails(call, "watch_pull_request", { threadId }), WATCH_TARGET_REQUIRED);
   // Without `host` T3 takes it from the project's remote.
   assert.equal(
     (await ok(call, "watch_pull_request", { threadId, repository: "octocat/Hello-World", number: 15 })).wasWatching,
@@ -2211,9 +2217,18 @@ export async function checkPullRequests(call: T3Call, fake: FakeT3): Promise<voi
     false,
     "unlinking ended the watch",
   );
+  assert.deepEqual(
+    await ok(call, "unlink_pull_request", { threadId, number: 15 }),
+    { ...byNumber, wasLinked: false },
+    "a number alone means one in the project's repository",
+  );
+  assert.equal(
+    await fails(call, "unlink_pull_request", { threadId, number: 15, host: "gitlab.com" }),
+    "Pass url, or number and repository (default: this project's).",
+  );
   assert.equal(
     await fails(call, "unlink_pull_request", { threadId }),
-    "Pass either url, or both repository and number.",
+    "Pass url, or number and repository (default: this project's).",
   );
 
   // A review URL of a forge T3 does not know is forwarded with its repository and number, and T3
@@ -2631,6 +2646,31 @@ export async function checkWorkspaceReads(call: T3Call, fake: FakeT3): Promise<v
   for (const link of links)
     assert.deepEqual(sortedKeys(link), ["access", "environmentId", "expiresAt", "label", "lastError", "status"]);
 
+  // The copy that a finished move left behind says where the thread goes on; any other thread does not.
+  const moved = { environmentId: laptop.environmentId, label: "Laptop", threadId: `moved-${inRead.threadId}` };
+  const copy = async (): Promise<Json[]> => {
+    const detail = (await ok(call, "t3_thread_read", { threadId: inRead.threadId })).thread as Json;
+    const list = records((await ok(call, "t3_thread_list", { settled: "all", limit: 100 })).threads);
+
+    return [detail, list.find((row) => row.threadId === inRead.threadId)!];
+  };
+  for (const row of await copy()) assert.ok(!("movedTo" in row));
+
+  fake.setMoved(inRead.threadId, moved.environmentId, moved.threadId);
+  for (const row of await copy()) assert.deepEqual(row.movedTo, moved);
+
+  // The inbox leaves that copy out.
+  const since = new Date(Date.now() - 60_000).toISOString();
+  const finished = fake.addThread({ projectId: read.projectId, title: "Moved after finishing", status: "completed" });
+  const reported = async (): Promise<boolean> =>
+    JSON.stringify(await ok(call, "t3_inbox", { since })).includes(finished.threadId);
+  assert.equal(await reported(), true);
+
+  fake.setMoved(finished.threadId, moved.environmentId, "moved-finished");
+  assert.equal(await reported(), false);
+
+  await ok(call, "t3_thread_organize", { threadId: finished.threadId, action: "archive" });
+
   for (const id of [inRead.threadId, inRepo.threadId])
     await ok(call, "t3_thread_organize", { threadId: id, action: "archive" });
 }
@@ -2759,6 +2799,13 @@ export async function checkWatchScope(call: T3Call, fake: FakeT3): Promise<void>
     { repository: "becksclair/devspace", number: 21, host: "github.com" },
     { repository: "becksclair/devspace", number: 21 },
     { repository: "octocat/Hello-World", number: 21, host: "gitlab.com" },
+    // Another port is another server, and a host or repository must be the project's exactly.
+    { repository: "octocat/Hello-World", number: 21, host: "github.com:8443" },
+    { repository: "octocat/Hello-World", number: 21, host: "user@github.com" },
+    { repository: "octocat/Hello-World", number: 21, host: "https://github.com" },
+    { repository: "Hello-World", number: 21 },
+    { repository: "github.com/octocat/Hello-World", number: 21 },
+    { repository: "octocat/Hello-World/../../becksclair/devspace", number: 21 },
     // A URL names the pull request on its own; the other fields are not a second chance.
     { url: foreign, repository: "octocat/Hello-World", number: 21, host: "github.com" },
   ];
@@ -2768,6 +2815,19 @@ export async function checkWatchScope(call: T3Call, fake: FakeT3): Promise<void>
     assert.match(text, /anyone who can comment on the pull request start turns for the thread's agent/);
     assert.match(text, /Use link_pull_requests to track it without a watch\.$/);
   }
+  // T3 would watch the pull request of the thread's branch for a call that names none, and take the
+  // repository from the project for one that names only part of it.
+  fake.setBranchPullRequest(threadId, foreign);
+  for (const target of [
+    {},
+    { until: "merged" },
+    { url: "" },
+    { number: 21 },
+    { number: 21, host: "github.com:8443" },
+    { repository: "octocat/Hello-World" },
+    { host: "github.com" },
+  ])
+    assert.equal(await fails(call, "watch_pull_request", { threadId, ...target }), WATCH_TARGET_REQUIRED);
   assert.deepEqual(watches(mark), [], "no refused watch reached T3");
   assert.deepEqual(fake.pullRequests(threadId), [], "a refused watch links nothing");
 
@@ -2795,6 +2855,11 @@ export async function checkWatchScope(call: T3Call, fake: FakeT3): Promise<void>
 
   await ok(call, "watch_pull_request", { threadId, url: "https://GitHub.com/octocat/hello-world/pull/23/" });
 
+  // An unwatch that names none stops only the watch on the branch's pull request.
+  fake.setBranchPullRequest(threadId, "https://github.com/octocat/Hello-World/pull/23");
+  const branch = await ok(call, "unwatch_pull_request", { threadId });
+  assert.deepEqual([branch.number, branch.watching, branch.wasWatching], [23, false, true]);
+
   // A foreign pull request can still be linked and unwatched; only arming the trigger is scoped.
   await ok(call, "link_pull_requests", { threadId, urls: [foreign] });
   assert.equal((await ok(call, "unwatch_pull_request", { threadId, url: foreign })).watching, false);
@@ -2803,7 +2868,7 @@ export async function checkWatchScope(call: T3Call, fake: FakeT3): Promise<void>
     [
       ["octocat/hello-world", 21, true],
       ["octocat/hello-world", 22, true],
-      ["octocat/hello-world", 23, true],
+      ["octocat/hello-world", 23, false],
       ["becksclair/devspace", 21, false],
     ],
   );

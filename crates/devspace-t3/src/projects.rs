@@ -205,6 +205,10 @@ impl Call<'_> {
                 thread["parentThreadId"] = json!(parent);
             }
         }
+        // T3 sets it only on the copy that a finished move left behind.
+        if row["movedTo"].is_object() {
+            thread["movedTo"] = pick(&row["movedTo"], &["environmentId", "label", "threadId"]);
+        }
         let fields: &[&str] = if detail {
             &["runtimeMode", "pendingRequestCount", "archived"]
         } else {
@@ -300,6 +304,13 @@ impl Call<'_> {
     }
 
     pub(super) async fn watch(&self, args: Value) -> Result<Value> {
+        // T3 watches the pull request of the thread's branch when a call names none, and that one
+        // can be in any repository.
+        let url = string(&args["url"]);
+        let repo = string(&args["repository"]).filter(|_| !args["number"].is_null());
+        if url.is_none() && repo.is_none() {
+            return Err("watch_pull_request needs the pull request itself: pass `url`, or `repository` and `number`. Nothing was sent.".into());
+        }
         let keys = match self.repository_keys(&args).await {
             Err(Failure::Message(text))
                 if text.starts_with("T3 Code connection failed during ") =>
@@ -311,19 +322,14 @@ impl Call<'_> {
         let Some(first) = keys.first() else {
             return Err("watch_pull_request watches only pull requests of the thread's own repository, and this thread's project has no recognised git remote. Use link_pull_requests to track a pull request without a watch.".into());
         };
-        let by_name = &["threadId", "repository", "number", "host", "until"];
-        let (key, fields): (_, &[&str]) = if let Some(raw) = string(&args["url"]) {
+        let (key, fields): (_, &[&str]) = if let Some(raw) = url {
             (repository(raw.trim()), &["threadId", "url", "until"])
-        } else if let Some(repo) = string(&args["repository"])
-            && args.get("number").is_some()
-        {
+        } else {
             let host = string(&args["host"]).unwrap_or_else(|| first.split('/').next().unwrap());
             (
-                Some(format!("{}/{}", host.trim(), repo.trim()).to_lowercase()),
-                by_name,
+                Some(format!("{}/{}", host.trim(), repo.unwrap_or_default().trim()).to_lowercase()),
+                &["threadId", "repository", "number", "host", "until"],
             )
-        } else {
-            return Ok(pick(&args, by_name));
         };
         if key.is_some_and(|k| keys.contains(&k)) {
             return Ok(pick(&args, fields));

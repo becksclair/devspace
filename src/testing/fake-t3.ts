@@ -259,6 +259,8 @@ interface ThreadRecord {
   nextOrdinal: number;
   /** The thread's move to another machine, as T3's app shows it. */
   handoff: JsonObject | null;
+  /** The pull request T3 found for the thread's branch. */
+  branchPullRequest: PullRequestTarget | null;
 }
 
 interface OAuthClient {
@@ -751,17 +753,20 @@ async function readBody(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/** The `owner/name` of a git remote URL. */
+function ownerAndName(url: string): string {
+  return url
+    .replace(/\.git$/, "")
+    .split(/[/:]/)
+    .slice(-2)
+    .join("/");
+}
+
 /**
  * T3's identity of a GitHub checkout: the remote URL is stored as `git remote -v` prints it and
  * the key is lower-cased. With `originUrl` the primary remote is the upstream of a fork.
  */
 function repositoryIdentity(remoteUrl: string, rootPath: string, originUrl: string | null = null): JsonObject {
-  const ownerAndName = (url: string): string =>
-    url
-      .replace(/\.git$/, "")
-      .split(/[/:]/)
-      .slice(-2)
-      .join("/");
   const [owner = "owner", name = "repository"] = ownerAndName(remoteUrl).split("/");
 
   return {
@@ -1285,6 +1290,16 @@ export class FakeT3 {
   /** Puts a thread in the middle of a move, as one that takes long or waits for its turn to end. */
   setMove(threadId: string, state: "pending" | "departing", environmentId: string): void {
     this.controlThread(threadId).handoff = this.moveTo(environmentId, state);
+  }
+
+  /** Makes a thread the copy that a finished move left behind. */
+  setMoved(threadId: string, environmentId: string, movedThreadId: string): void {
+    this.controlThread(threadId).handoff = { ...this.moveTo(environmentId, "departed"), threadId: movedThreadId };
+  }
+
+  /** The pull request T3 found for the thread's branch, which can be in any repository. */
+  setBranchPullRequest(threadId: string, url: string): void {
+    this.controlThread(threadId).branchPullRequest = this.pullRequestTarget({ url });
   }
 
   /** A session of the app's own API, as `t3 auth session issue` gives. Returns its token. */
@@ -3115,15 +3130,19 @@ export class FakeT3 {
       return { host: parsed.host.toLowerCase(), repository: repository.toLowerCase(), number, url };
     }
 
-    if (repository === undefined || number === undefined)
-      throw new TextFailure("Pass either url, or both repository and number.");
-
     const remote = thread ? this.projects.get(thread.projectId)?.remoteUrl : null;
+    // A number alone means one in the project's own repository, unless `host` names another server.
+    const askedHost = optString(args.host);
+    const onProjectHost = askedHost === undefined || URL.parse(`https://${askedHost}`)?.hostname === "github.com";
+    const named = repository ?? (remote && onProjectHost ? ownerAndName(remote) : undefined);
+    if (named === undefined || number === undefined)
+      throw new TextFailure("Pass url, or number and repository (default: this project's).");
+
     // T3 keys a link by its lower-cased host, as `parsePullRequestUrl` does for a URL.
-    const host = (optString(args.host) ?? (remote ? "github.com" : undefined))?.toLowerCase();
+    const host = (askedHost ?? (remote ? "github.com" : undefined))?.toLowerCase();
     if (host === undefined) throw new TextFailure("This thread's project has no recognised remote. Pass host or url.");
 
-    return { host, repository: repository.toLowerCase(), number, url: `https://${host}/${repository}/pull/${number}` };
+    return { host, repository: named.toLowerCase(), number, url: `https://${host}/${named}/pull/${number}` };
   }
 
   private factsOf(target: PullRequestTarget): PullRequestFacts {
@@ -3256,7 +3275,11 @@ export class FakeT3 {
    */
   private setWatching(args: JsonObject, watching: boolean): JsonObject {
     const thread = this.pullRequestThread(args.threadId);
-    const target = this.pullRequestTarget(args, thread);
+    // Since v0.1.18-nightly.20261224.6746 a call that names no pull request means the branch's.
+    const named = ["url", "repository", "number", "host"].some((key) => args[key] !== undefined);
+    const target = named ? this.pullRequestTarget(args, thread) : thread.branchPullRequest;
+    if (!target)
+      throw new TextFailure("This thread's branch has no known PR. Pass number, or open one with pull_request_create.");
     if (watching && thread.relationshipToParent === "subagent") {
       throw new TextFailure(
         "This thread is a subagent, so it cannot watch pull requests. Its parent thread owns the pull request: finish your task and report back instead.",
@@ -3643,6 +3666,7 @@ export class FakeT3 {
       items: [],
       nextOrdinal: 1,
       handoff: null,
+      branchPullRequest: null,
     };
     this.threads.set(thread.threadId, thread);
 
@@ -3967,6 +3991,7 @@ export class FakeT3 {
       parentThreadId: thread.parentThreadId,
       relationshipToParent: thread.relationshipToParent,
       ...(isReadOnlySubagent(thread) ? { readOnly: true } : {}),
+      ...this.movedTo(thread),
       itemCount: thread.items.length,
       createdAt: thread.createdAt,
       updatedAt: thread.updatedAt,
@@ -4011,6 +4036,7 @@ export class FakeT3 {
       parentThreadId: thread.parentThreadId,
       relationshipToParent: thread.relationshipToParent,
       ...(isReadOnlySubagent(thread) ? { readOnly: true } : {}),
+      ...this.movedTo(thread),
       runCount: thread.runs.length,
       itemCount: thread.items.length,
       pendingRequestCount: pendingRequestCount(thread),
@@ -4023,6 +4049,15 @@ export class FakeT3 {
       createdAt: thread.createdAt,
       updatedAt: thread.updatedAt,
     };
+  }
+
+  /** Since v0.1.18-nightly.20261224.6746, on the copy a finished move left behind. */
+  private movedTo(thread: ThreadRecord): JsonObject {
+    if (thread.handoff?.state !== "departed") return {};
+
+    const { environmentId, label, threadId } = thread.handoff;
+
+    return { movedTo: { environmentId, label, threadId } };
   }
 
   private isSnoozed(thread: ThreadRecord): boolean {

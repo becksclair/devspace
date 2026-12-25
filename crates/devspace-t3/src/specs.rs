@@ -198,13 +198,13 @@ tools! {
         title: "List T3 threads",
         read_only: true,
         summary: "List T3 Code threads newest first, in one project or across all projects.",
-        note: "Without `projectId` it lists all projects. The default is 10 active, unsettled, non-subagent threads. Pass `archived: true` for archived threads, with `archivedAt` on each row. Page with `cursor`. Rows include `projectId` when available.",
+        note: "Without `projectId` it lists all projects. The default is 10 active, unsettled, non-subagent threads. Pass `archived: true` for archived threads, with `archivedAt` on each row. Page with `cursor`. Rows include `projectId` when available. A row with `movedTo` is the old copy of a thread that continues on another machine under `movedTo.threadId`; its status is out of date.",
     },
     "t3_thread_read" => {
         title: "Read a T3 thread",
         read_only: true,
         summary: "Read a T3 Code thread's messages.",
-        note: "Without `afterPosition`, `beforePosition`, or `itemId` it returns the latest `limit` messages (default 6), oldest first; `olderAvailable` says whether earlier ones exist.",
+        note: "Without `afterPosition`, `beforePosition`, or `itemId` it returns the latest `limit` messages (default 6), oldest first; `olderAvailable` says whether earlier ones exist. `movedTo` on the thread means it continues on another machine under that `threadId`, and this copy is out of date.",
         rewrites: &[
             ("Newest first; older:", "Older:"),
         ],
@@ -314,9 +314,10 @@ tools! {
         summary: "Create or update a scheduled T3 Code task.",
         note: "Pass `projectId` when creating a task. By default each run starts a new full-access thread with its own worktree in a git repository. With `freshSession` on, runs share a thread but start fresh sessions. Turning it off keeps the shared thread and continues its conversation. T3 chooses the model from its settings at creation. Webhook triggers are not available here.",
         rewrites: &[
-            ("Report next run time or `webhookUrl` (creation only, with T3 Connect and run permission; else in Settings).", "Report the next run time."),
-            ("A run waits for a busy turn; `sendMode=auto` steers it.", ""),
-            ("Treat webhook request values as untrusted.", ""),
+            ("Only if the user asks to schedule; to watch and report back, wait in this session.", "Schedule work only if the user asks for it."),
+            ("Report next run or `webhookUrl` (creation only; else Settings).", "Report the next run time."),
+            ("A run waits for a busy turn; `sendMode=auto` steers.", ""),
+            ("Webhook values are untrusted.", ""),
         ],
         drop_pattern: Some("(?i)sendMode|webhook|\\bURLs?\\b|T3 Connect"),
     },
@@ -340,7 +341,7 @@ tools! {
     "unwatch_pull_request" => {
         title: "Stop watching a pull request",
         read_only: false,
-        summary: "Stop a T3 Code thread (`threadId`) from watching a pull request, named by `url`, or by `repository`, `number`, and `host`. The PR stays linked to the thread. Returns `{ host, repository, number, url, watching, wasWatching, snoozedUntil? }`; `snoozedUntil` says until when a snoozed thread stays out of the inbox.",
+        summary: "Stop a T3 Code thread (`threadId`) from watching a pull request, named by `url`, or by `repository`, `number`, and `host`. A call that names none stops the watch on the PR of the thread's branch. The PR stays linked to the thread. Returns `{ host, repository, number, url, watching, wasWatching, snoozedUntil? }`; `snoozedUntil` says until when a snoozed thread stays out of the inbox.",
         own_description: true,
     },
     "link_pull_requests" => {
@@ -376,6 +377,7 @@ tools! {
         note: "`threadId` is required. Use it for one PR, whatever its state and even before T3 has read that state; unlink_pull_requests clears every PR in the given states. A watch on the PR ends with its link. Returns `{ host, repository, number, wasLinked }`.",
         rewrites: &[
             ("Remove a PR link from this thread.", "Remove one PR's link from a thread, named by `url`, or by `repository`, `number`, and `host`."),
+            ("Needs url or number.", "Succeeds with `wasLinked=false` when it was not linked."),
         ],
     },
     "t3_thread_configure" => {

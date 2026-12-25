@@ -499,7 +499,7 @@ try {
   assert.equal(rewordedLogs.length, 1, "one warning for the reworded tool");
   assert.equal(rewordedLogs[0]!.level, "warn");
   assert.equal(rewordedLogs[0]!.tool, "schedule_task");
-  assert.equal((rewordedLogs[0]!.unmatched as string[]).length, 3);
+  assert.equal((rewordedLogs[0]!.unmatched as string[]).length, 4);
 
   // B33: T3's descriptions with the in-thread sentences and the pointers to unexposed tools removed,
   // then DevSpace's note. The watch tools and the link listing use DevSpace's own description.

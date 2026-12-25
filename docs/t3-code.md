@@ -16,7 +16,7 @@ full access to this machine through T3. See [Security](#security).
 
 - T3 Code running on the same machine as the DevSpace process that serves the tools. In gateway mode that is the gateway host; remote nodes are not involved.
 - The T3 CLI at `~/.t3/bin/t3`. The defaults assume DevSpace runs as the OS user that runs T3 Code.
-- Verified against T3 Code `v0.1.18-nightly.20261221.6574` with Codex Sol. T3 Code ships nightly; run the live suite after T3 updates that touch MCP or auth.
+- Verified against T3 Code `v0.1.18-nightly.20261224.6746` with Claude Haiku. T3 Code ships nightly; run the live suite after T3 updates that touch MCP or auth.
 
 ### Settings
 
@@ -71,6 +71,8 @@ Pass `settled: true` for settled threads, `settled: "all"` for both, and `includ
 subagents. When a provider runs a subagent directly,
 the list row and `t3_thread_read` detail carry `readOnly: true`. T3 refuses messages to that thread with
 `thread_not_sendable`. Use its `parentThreadId` when available to message the parent instead.
+A list row or `t3_thread_read` detail with `movedTo` is the copy that a move to another machine left behind. The thread
+continues there under `movedTo.threadId`, and the status and settled state of the old copy are out of date.
 Pass `archived: true` to list archived threads with their `archivedAt` timestamps. The settled-state
 filter defaults to both states for this query.
 Pass the launch's `clientRequestId` to `t3_thread_list` to find an active launch after a lost reply.
@@ -104,7 +106,7 @@ A disconnected client can leave a running agent behind.
 
 ### Inbox
 
-The inbox excludes settled, archived and snoozed threads. Use a separate reader
+The inbox excludes settled, archived and snoozed threads, and the copy that a move to another machine left behind. Use a separate reader
 for webhook processing so automatic checks do not consume updates intended for a person.
 
 ### Linked machines
@@ -192,6 +194,8 @@ still waiting in the thread queue, even if `lastRunStatus` says `running`.
 ### Pull requests
 
 `watch_pull_request` wakes the thread's own agent and may spend credits. Watches require a pull request in the thread's repository. A link alone does not start a watch.
+Name the pull request with `url`, or with `repository` and `number`. T3 would otherwise watch the pull request of the
+thread's branch, which can be in another repository, so DevSpace refuses a watch that names none.
 
 ### Taking over in the T3 app
 
@@ -307,6 +311,8 @@ An Electron `CompileAndCall` warning on stderr is harmless. If the launcher repo
 **`Thread … was not found. These tools reach only the T3 Code of the machine DevSpace runs on; …`** The thread does not exist on this machine, and `t3.environments` is not set. T3's own text ends with advice to pass an `environmentId`, which DevSpace refuses, so DevSpace replaces it. Find the thread with `t3_thread_search`; if it lives on another machine, set up [linked machines](#linked-machines).
 
 **`watch_pull_request watches only pull requests of the thread's own repository …`** The pull request is in another repository, or the thread's project has no git remote that T3 recognises (see [Pull requests](#pull-requests)). Start the watch from a thread whose project is a checkout of that repository, or link the pull request with `link_pull_requests` and follow it with `list_thread_pull_requests`. If the URL is right and still refused, pass it in its plain form, `https://<host>/<owner>/<name>/pull/<number>`.
+
+**`watch_pull_request needs the pull request itself …`** The call named no pull request, or only a part of one. Pass `url`, or `repository` and `number`.
 
 **`Could not change whether the pull request is watched.`** from `watch_pull_request`. T3 refuses a watch from a thread that is settled or archived. Unsettle the thread with `t3_thread_organize` first; archiving also settles a thread, so an archived one needs `unarchive` and then `unsettle`. Or watch from a thread that is still in use.
 

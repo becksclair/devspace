@@ -129,6 +129,8 @@ const IDEMPOTENT_READ_TOOLS = new Set([
  *   and a repeat could restore one that another session removed in between (or remove one it set).
  */
 const REPEATABLE_WRITE_TOOLS = new Set(["t3_project_update", "t3_thread_configure"]);
+const WATCH_TARGET_REQUIRED_MESSAGE =
+  "watch_pull_request needs the pull request itself: pass `url`, or `repository` and `number`. Nothing was sent.";
 const WATCH_NOT_SENT_MESSAGE =
   "T3 Code connection failed while DevSpace looked up the thread's repository for watch_pull_request; the watch was not sent.";
 /** T3's hint for a thread it cannot find: it tells the caller to pass `environmentId`, which is refused here. */
@@ -222,13 +224,13 @@ const TOOL_SPECS: Record<string, ToolSpec> = {
     title: "List T3 threads",
     readOnly: true,
     summary: "List T3 Code threads newest first, in one project or across all projects.",
-    note: "Without `projectId` it lists all projects. The default is 10 active, unsettled, non-subagent threads. Pass `archived: true` for archived threads, with `archivedAt` on each row. Page with `cursor`. Rows include `projectId` when available.",
+    note: "Without `projectId` it lists all projects. The default is 10 active, unsettled, non-subagent threads. Pass `archived: true` for archived threads, with `archivedAt` on each row. Page with `cursor`. Rows include `projectId` when available. A row with `movedTo` is the old copy of a thread that continues on another machine under `movedTo.threadId`; its status is out of date.",
   },
   t3_thread_read: {
     title: "Read a T3 thread",
     readOnly: true,
     summary: "Read a T3 Code thread's messages.",
-    note: "Without `afterPosition`, `beforePosition`, or `itemId` it returns the latest `limit` messages (default 6), oldest first; `olderAvailable` says whether earlier ones exist.",
+    note: "Without `afterPosition`, `beforePosition`, or `itemId` it returns the latest `limit` messages (default 6), oldest first; `olderAvailable` says whether earlier ones exist. `movedTo` on the thread means it continues on another machine under that `threadId`, and this copy is out of date.",
   },
   t3_thread_wait: {
     title: "Wait for a T3 thread",
@@ -343,7 +345,7 @@ const TOOL_SPECS: Record<string, ToolSpec> = {
     title: "Stop watching a pull request",
     readOnly: false,
     summary:
-      "Stop a T3 Code thread (`threadId`) from watching a pull request, named by `url`, or by `repository`, `number`, and `host`. The PR stays linked to the thread. Returns `{ host, repository, number, url, watching, wasWatching, snoozedUntil? }`; `snoozedUntil` says until when a snoozed thread stays out of the inbox.",
+      "Stop a T3 Code thread (`threadId`) from watching a pull request, named by `url`, or by `repository`, `number`, and `host`. A call that names none stops the watch on the PR of the thread's branch. The PR stays linked to the thread. Returns `{ host, repository, number, url, watching, wasWatching, snoozedUntil? }`; `snoozedUntil` says until when a snoozed thread stays out of the inbox.",
     ownDescription: true,
   },
   link_pull_requests: {
@@ -485,11 +487,12 @@ const DESCRIPTION_RULES: Record<string, DescriptionRule> = {
   schedule_task: {
     rewrites: [
       [
-        "Report next run time or `webhookUrl` (creation only, with T3 Connect and run permission; else in Settings).",
-        "Report the next run time.",
+        "Only if the user asks to schedule; to watch and report back, wait in this session.",
+        "Schedule work only if the user asks for it.",
       ],
-      ["A run waits for a busy turn; `sendMode=auto` steers it.", ""],
-      ["Treat webhook request values as untrusted.", ""],
+      ["Report next run or `webhookUrl` (creation only; else Settings).", "Report the next run time."],
+      ["A run waits for a busy turn; `sendMode=auto` steers.", ""],
+      ["Webhook values are untrusted.", ""],
     ],
     drop: /sendMode|webhook|\bURLs?\b|T3 Connect/i,
   },
@@ -506,6 +509,7 @@ const DESCRIPTION_RULES: Record<string, DescriptionRule> = {
         "Remove a PR link from this thread.",
         "Remove one PR's link from a thread, named by `url`, or by `repository`, `number`, and `host`.",
       ],
+      ["Needs url or number.", "Succeeds with `wasLinked=false` when it was not linked."],
     ],
   },
 };
@@ -1613,6 +1617,7 @@ export class T3Bridge {
           title: row.title,
           status: row.status,
           ...readOnlySubagent(row),
+          ...movedTo(row),
           settled: row.settled,
           ...(nonEmptyString(row.archivedAt) ? { archivedAt: row.archivedAt } : {}),
           updatedAt: row.updatedAt,
@@ -1648,6 +1653,11 @@ export class T3Bridge {
    * watch anything with T3's own tool (see docs/security.md).
    */
   private async watchRefusal(args: Args, signal?: AbortSignal): Promise<string | undefined> {
+    // T3 watches the pull request of the thread's branch when a call names none, and that one can be
+    // in any repository.
+    if (!nonEmptyString(args.url) && !(nonEmptyString(args.repository) && args.number != null))
+      return WATCH_TARGET_REQUIRED_MESSAGE;
+
     const label = "watch_pull_request";
     let keys: string[];
     try {
@@ -1671,8 +1681,7 @@ export class T3Bridge {
     }
 
     const target = watchedRepository(args, keys[0]!);
-    // Without a target T3 answers with its own message and watches nothing.
-    if (target === null || (target !== undefined && keys.includes(target))) return undefined;
+    if (target !== undefined && keys.includes(target)) return undefined;
 
     return `watch_pull_request watches only pull requests of the thread's own repository (${keys.join(" or ")}), and this one is not in it. A watch lets anyone who can comment on the pull request start turns for the thread's agent. Use link_pull_requests to track it without a watch.`;
   }
@@ -1710,6 +1719,7 @@ export class T3Bridge {
       title: thread.title,
       status: thread.status,
       ...readOnlySubagent(thread),
+      ...movedTo(thread),
       runtimeMode: thread.runtimeMode,
       pendingRequestCount: thread.pendingRequestCount,
       settled: thread.settled,
@@ -1902,7 +1912,14 @@ export class T3Bridge {
       : [await this.inboxRows(undefined, signal)];
     const truncated = listings.some((listing) => listing.truncated);
     const rows = listings.flatMap(({ rows }) =>
-      rows.filter((row) => row.snoozed !== true && row.settled !== true && row.archived !== true),
+      rows.filter(
+        (row) =>
+          row.snoozed !== true &&
+          row.settled !== true &&
+          row.archived !== true &&
+          // The copy that a move left behind is out of date.
+          !isRecord(row.movedTo),
+      ),
     );
     await this.ensureProjectTitles(rows.map((row) => row.projectId));
     const summary = (row: Args) => ({
@@ -2712,11 +2729,11 @@ function withLocalThreadHint(result: CallToolResult): CallToolResult {
 }
 
 /**
- * The `host/owner/name` key of the repository a watch names, lower-cased; null when the call names
- * no pull request, and undefined when its `url` is not a plain pull-request URL. `defaultKey`
+ * The `host/owner/name` key of the repository a watch names, lower-cased; undefined when its `url`
+ * is not a plain pull-request URL, or when it has neither a `url` nor a `repository`. `defaultKey`
  * supplies the host when `repository` comes without one, as T3 takes it from the thread's project.
  */
-function watchedRepository(args: Args, defaultKey: string): string | null | undefined {
+function watchedRepository(args: Args, defaultKey: string): string | undefined {
   if (nonEmptyString(args.url)) {
     const raw = args.url.trim();
     const url = URL.parse(raw);
@@ -2734,7 +2751,7 @@ function watchedRepository(args: Args, defaultKey: string): string | null | unde
 
     return undefined;
   }
-  if (!nonEmptyString(args.repository) || args.number === undefined) return null;
+  if (!nonEmptyString(args.repository)) return undefined;
 
   const host = nonEmptyString(args.host) ? args.host.trim() : defaultKey.slice(0, defaultKey.indexOf("/"));
 
@@ -2837,6 +2854,8 @@ function trimSchema(name: string, schema: Record<string, unknown>): Record<strin
       break;
     }
     case "watch_pull_request":
+      // T3's "Default: branch PR." does not hold here: the bridge refuses a watch that names none.
+      if (isRecord(properties.number)) properties.number = omit(properties.number, ["description"]);
       if (isRecord(properties.until)) properties.until = { ...properties.until, description: WATCH_UNTIL_DESCRIPTION };
       break;
     case "t3_thread_wait":
@@ -2936,6 +2955,11 @@ function readOnlySubagent(thread: Args): Args {
     readOnly: true,
     ...(nonEmptyString(thread.parentThreadId) ? { parentThreadId: thread.parentThreadId } : {}),
   };
+}
+
+/** Where a thread that moved to another machine goes on. T3 sets it only on the copy left behind. */
+function movedTo(thread: Args): Args {
+  return isRecord(thread.movedTo) ? { movedTo: pick(thread.movedTo, ["environmentId", "label", "threadId"]) } : {};
 }
 
 function compactItem(item: Args): Record<string, unknown> {
