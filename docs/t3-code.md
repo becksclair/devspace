@@ -106,7 +106,7 @@ A disconnected client can leave a running agent behind.
 
 ### Inbox
 
-The inbox excludes settled, archived and snoozed threads. Use a separate reader
+The inbox excludes settled, archived and snoozed threads, and the copy that a move to another machine left behind. Use a separate reader
 for webhook processing so automatic checks do not consume updates intended for a person.
 
 ### Linked machines
