@@ -253,7 +253,3 @@ To turn push events off, set `t3.events.enabled` to `false` and restart the gate
    ```
 
 3. Verify public health and an authenticated default Asgard workspace. Reconnect ChatGPT if its credentials differ from those in Asgard’s original gateway database. Keep both hosts' active databases intact. Stop Svartal's gateway with `launchctl bootout gui/$(id -u)/com.rclair.devspace-gateway` after acceptance. Keep the shared Svartal tunnel running for its other routes.
-
-## Later return to Saga
-
-The older [Asgard gateway runbook](asgard-gateway.md) describes the Saga service, private node checks and DNS switch. Prepare Saga first, retain `asgard` as its remote target, and decide explicitly whether Svartal should remain a target before moving the gateway. The currently enabled Asgard node can serve Saga once its protocol and tool-contract hash match. Avoid starting Asgard's old gateway while the node is active. Verify the intended default machine after the move. Saga restoration has not been executed as part of this migration.

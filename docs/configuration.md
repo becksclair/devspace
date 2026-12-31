@@ -179,7 +179,7 @@ The two `openai/*` keys are documented by OpenAI as optional compatibility alias
 | `DEVSPACE_AGENT_DIR` | Skill/resource agent directory, defaulting to `~/.codex`. It is not used as DevSpace global instruction context. |
 | `DEVSPACE_SKILL_PATHS` | Optional comma-separated skill directories. Can also be set as `skillPaths` (string array) in `~/.devspace/config.json`. The environment variable overrides that array. |
 | `DEVSPACE_AUTOLOAD_SKILLS` | Optional comma-separated skill names to preload at **connection**; can also be configured as `autoLoadSkills` (string array) in `~/.devspace/config.json`. Defaults to none. Each skill found in the agent directory or skill paths has its entire `SKILL.md` appended to the MCP server instructions once per session, so it is available without opening a workspace. Skills larger than 64 KiB are skipped. `open_workspace` does not repeat the content; it names the autoloaded skills and makes their reference files readable without a separate skill activation. Skills unavailable in a workspace generate warnings there. Autoloaded sky-cua skills are omitted when sky-cua is disabled for the session. `DEVSPACE_SKILLS=0` disables preloading too. Clients may truncate long server instructions (Claude Code cuts at 4,096 characters by default), so keep autoloaded skills compact. |
-| `DISABLED_CAPABILITIES` | Comma-separated list of capabilities to hide for this instance or per-MCP-session. Hermes on Saga sets `DISABLED_CAPABILITIES=sky-cua` so ChatGPT sees phone/desktop/browser tools but Hermes does not. `t3` hides the T3 Code tools (see [T3 Code bridge](#t3-code-bridge)). Future values use same list: `DISABLED_CAPABILITIES=sky-cua,other-cap`. Per-session: client may send `X-Disabled-Capabilities: sky-cua` header or `?disabled_capabilities=sky-cua` query or `params._meta.disabledCapabilities` at `initialize`; evaluated at session creation — ChatGPT “refresh tools” re-initializes (new MCP session) without reauth and picks up the new set; plain `tools/list` on the same session does not change until next session. |
+| `DISABLED_CAPABILITIES` | Comma-separated list of capabilities to hide for this instance or per-MCP-session. For example, set `DISABLED_CAPABILITIES=sky-cua` on an instance that should not see the phone/desktop/browser tools. `t3` hides the T3 Code tools (see [T3 Code bridge](#t3-code-bridge)). Future values use same list: `DISABLED_CAPABILITIES=sky-cua,other-cap`. Per-session: client may send `X-Disabled-Capabilities: sky-cua` header or `?disabled_capabilities=sky-cua` query or `params._meta.disabledCapabilities` at `initialize`; evaluated at session creation — ChatGPT “refresh tools” re-initializes (new MCP session) without reauth and picks up the new set; plain `tools/list` on the same session does not change until next session. |
 | `DEVSPACE_SKY_CUA_PROJECT_ROOT` | Local checkout of sky-cua, default `~/projects/sky-cua`. Used to resolve `bin/sky-cua-client` and `skills/` for the live bridge. |
 | `DEVSPACE_SKY_CUA_BIN` | Override sky-cua MCP binary path, default `<projectRoot>/bin/sky-cua-client`. |
 | `SKY_CUA_SERVICE_SOCKET_PATH` | Overrides the Sky CUA service socket. On Linux, DevSpace defaults to `$XDG_RUNTIME_DIR/sky-cua/service.sock`, using `/run/user/<uid>` when the runtime directory is unset. Elsewhere Sky CUA chooses its own default, normally `~/.cache/sky-cua/service.sock` on macOS. DevSpace also forwards `SKY_CUA_PHONE_*` and `SKY_CUA_BROWSER` unchanged. |
@@ -286,41 +286,28 @@ The multi-machine roles use explicit JSON passed with `--config`; the optional
 `role` property may be `gateway` or `node` but is inferred from `machines` or
 `machineId` when omitted.
 
-The Saga gateway configuration is:
+A gateway configuration with a local executor and one private node looks like this:
 
 ```json
 {
   "host": "127.0.0.1",
-  "port": 7676,
+  "port": 7679,
   "publicBaseUrl": "https://devspace-saga.heliasar.com",
-  "stateDir": "/srv/services-state/devspace/gateway",
+  "stateDir": "~/.local/state/devspace-gateway",
   "machines": [
     {
-      "id": "asgard", "displayName": "Asgard", "aliases": ["home"],
-      "canonical": true, "kind": "remote",
-      "url": "https://devspace-asgard.heliasar.com",
-      "nodeTokenEnv": "DEVSPACE_ASGARD_NODE_TOKEN"
+      "id": "svartal", "displayName": "Svartal",
+      "canonical": true, "kind": "local",
+      "roots": [{ "path": "~/projects", "access": "read-write" }],
+      "stateDir": "~/.local/state/devspace-svartal",
+      "worktreeRoot": "~/.local/share/devspace-svartal/worktrees",
+      "shell": { "path": "/bin/zsh", "mode": "login" }
     },
     {
-      "id": "saga", "displayName": "Saga", "aliases": ["cloud"],
-      "canonical": false, "kind": "local",
-      "roots": [
-        {
-          "path": "/srv/pool/projects",
-          "aliases": ["/home/ubuntu/projects"],
-          "access": "read-write"
-        },
-        { "path": "/home/ubuntu", "access": "read-write" },
-        { "path": "/etc", "access": "read-only" },
-        { "path": "/var/log", "access": "read-only" }
-      ],
-      "stateDir": "/srv/services-state/devspace/executor",
-      "worktreeRoot": "/srv/services-state/devspace/worktrees",
-      "shell": { "path": "/bin/bash", "mode": "login" },
-      "terminals": {
-        "runtimeDir": "/run/user/1000/devspace",
-        "useUserSystemd": true
-      }
+      "id": "asgard", "displayName": "Asgard", "aliases": ["home"],
+      "canonical": false, "kind": "remote",
+      "url": "http://<asgard-tailnet-ip>:7679",
+      "nodeTokenEnv": "DEVSPACE_ASGARD_NODE_TOKEN"
     }
   ]
 }

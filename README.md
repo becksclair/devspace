@@ -191,8 +191,7 @@ devspace doctor
 - [Native Executor & Private Node](docs/rust-node.md)
 - [Native DevSpace Releases](docs/native-release.md)
 - [Svartal gateway with an Asgard node](docs/svartal-gateway.md)
-- [Earlier Asgard gateway and return to Saga](docs/asgard-gateway.md)
-- [Legacy Node Runtime Artifact](docs/runtime-artifact.md)
+- [Earlier Asgard gateway](docs/asgard-gateway.md)
 - [Troubleshooting Gotchas](docs/gotchas.md)
 
 ## Local Development
@@ -222,7 +221,7 @@ bun run build            # versioned build: bumps patch and updates CHANGELOG.md
 
 The TypeScript runtime (`src/`), `dist/cli.js`, T3 contract snapshots (`src/testing/t3-tools.snapshot.json`, `src/testing/t3-contract-samples.json`), and historical release helpers remain in the repository as contract oracles and rollback targets while the migration settles:
 
-- `bun run build:check` builds `dist/ui` and compiles the legacy TypeScript `dist/` tree (used by historical Gitea/Node artifact workflows and TS rollback).
+- `bun run build:check` builds `dist/ui` and compiles the legacy TypeScript `dist/` tree (used for TS rollback).
 - `just dev --connector ts` runs the widget dev-host against the TypeScript connector for side-by-side comparison.
 - `bun run release:prepare` / `bun run release:activate` (`scripts/local-release.mjs`) handle both native Rust releases and explicit rollback to prepared Node releases; see [Native DevSpace Releases](docs/native-release.md).
 - `bun run rebuild:local` is a Linux-only legacy helper for a user `devspace.service` running from a local `dist/` checkout; default developer commands never restart installed services.
