@@ -20,7 +20,6 @@
     "host:install": "node scripts/macos-host.mjs",
     "build:app": "vite build",
     "package:plugin": "bun plugin/package.mjs",
-    "package:runtime-artifact": "node scripts/package-runtime-artifact.mjs",
     "smoke:runtime-artifact": "node scripts/smoke-runtime-artifact.mjs",
     "rebuild:local": "node scripts/rebuild-local.mjs",
     "dev": "bun run build:rust >&2 && bun scripts/dev.ts",

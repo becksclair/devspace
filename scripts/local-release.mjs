@@ -67,9 +67,8 @@ export function assertReleaseNodeVersion(version, nodePath) {
 }
 
 /**
- * The replacement for dist/build-metadata.js in a release. The text is the one
- * scripts/package-runtime-artifact.mjs writes, so a release reports a baked
- * commit instead of asking git at runtime.
+ * The replacement for dist/build-metadata.js in a release, so a release reports
+ * a baked commit instead of asking git at runtime.
  */
 export function buildMetadataSource({ commit, packageVersion, toolContractHash }) {
   return `export const PROTOCOL_MAJOR = 1;\nexport function toolContractHash() { return ${JSON.stringify(toolContractHash)}; }\nexport function getBuildMetadata(role) { return { protocolMajor: 1, packageVersion: ${JSON.stringify(packageVersion)}, sourceCommit: ${JSON.stringify(commit)}, toolContractHash: ${JSON.stringify(toolContractHash)}, ...(role ? { role } : {}) }; }\n`;
